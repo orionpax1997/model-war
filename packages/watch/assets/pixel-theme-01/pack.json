@@ -13,7 +13,8 @@
     "bloom": "kits/bloom.png",
     "extra": "kits/extra.png",
     "creekLeft": "kits/creek-left.png",
-    "creekRight": "kits/creek-right.png"
+    "creekRight": "kits/creek-right.png",
+    "resultBackdrop": "kits/result-backdrop.png"
   },
   "tint": {
     "hueMin": 0.47,

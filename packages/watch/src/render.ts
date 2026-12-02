@@ -38,12 +38,13 @@ import {
   durationSecOf,
   FPS,
   framesOf,
+  RESULT_FRAMES,
   TICK_FRAMES,
   withOpening,
   type TimelineFrame,
   type TimelineMode,
 } from "./timeline.js";
-import { loadStage, type Portrait } from "./watch-screen.js";
+import { eliminationPlanOf, loadStage, type Portrait } from "./watch-screen.js";
 
 /** 退出码。与 hld §9 那张表同源,这里只列本命令会用到的三个。 */
 const EXIT_OK = 0;
@@ -52,7 +53,6 @@ const EXIT_INTERNAL = 4;
 
 /** 中文字体。`MW_FONT_FILE` 可覆盖(别的机器上字体路径不同)。 */
 const DEFAULT_FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
-const RESULT_HOLD_FRAMES = FPS * 3;
 
 /** 命令行用法。缺参时原样打出去,让人照抄。 */
 export const USAGE =
@@ -228,17 +228,19 @@ const renderNow = (options: Options): number => {
   // 开场帧在前,战斗帧在后;结算停留接在最后。三段共用一条时间轴与一个帧号序列。
   const staged = withOpening(battle);
   const last = staged.at(-1);
-  const hold = result === undefined || last === undefined ? 0 : RESULT_HOLD_FRAMES;
+  const hold = result === undefined || last === undefined ? 0 : RESULT_FRAMES;
   const outputFrames: readonly TimelineFrame[] =
     last === undefined || hold === 0
       ? staged
       : [
           ...staged,
+          // 结算帧是**另一块画面**(左栏颁奖 + 终局战场),不是战斗帧加叠层:
+          // `stage` 换掉,帧数不变,时长与音轨长度因此逐字节不变。
           ...Array.from({ length: hold }, (_, offset): TimelineFrame => ({
             index: staged.length + offset,
             timeSec: (staged.length + offset) / FPS,
             tick: last.tick,
-            stage: "battle",
+            stage: "result",
             hold: true,
           })),
         ];
@@ -259,7 +261,14 @@ const renderNow = (options: Options): number => {
       if (portrait !== undefined) portraits.set(seat.seat, portrait);
     }
   }
-  const surface = createSurface(map, seats, pack, portraits, stage);
+  const surface = createSurface(
+    map,
+    seats,
+    pack,
+    portraits,
+    stage,
+    eliminationPlanOf({ frames: outputFrames }),
+  );
 
   // 动效与音效读同一份事实:推导一次,两个消费者各挑自己那份。
   const colors = new Map(seats.map((seat) => [seat.seat, seat.color]));
@@ -329,6 +338,7 @@ const renderNow = (options: Options): number => {
           mode: options.mode,
           frames: outputFrames,
           seats,
+          result,
         }),
         null,
         2,

@@ -11,7 +11,7 @@ import type { ReplayTickLine } from "@model-war/replay";
 
 import type { SeatView } from "./replay-frame.js";
 import { renderManifestOf } from "./manifest.js";
-import { FPS, framesOf, OPENING_FRAMES, withOpening } from "./timeline.js";
+import { FPS, framesOf, OPENING_FRAMES, RESULT_FRAMES, withOpening } from "./timeline.js";
 
 const SEATS: readonly SeatView[] = [
   { seat: 0, model: "alpha", color: "#e74c3c" },
@@ -95,4 +95,63 @@ it("事件只有 kind + subjectId:不在这里编属主(属主要回查相邻 ti
   });
   const [first] = manifest.manifest;
   expect(Object.keys(first!.events[0]!).sort()).toEqual(["kind", "subjectId"]);
+});
+
+it("result 进帧表:结算段在成片尾部,第二段不许重新爬回放", () => {
+  const battle = framesOf([tick(0), tick(1)], "even", 1);
+  const result = {
+    type: "result" as const,
+    rankings: [1, 2, 3, 4],
+    reason: "victory" as const,
+    territoryScores: [12, 6, 2, 0],
+  };
+  const frames = [
+    ...withOpening(battle),
+    ...Array.from({ length: RESULT_FRAMES }, (_, at) => ({
+      index: OPENING_FRAMES + battle.length + at,
+      timeSec: (OPENING_FRAMES + battle.length + at) / FPS,
+      tick: battle.at(-1)!.tick,
+      stage: "result" as const,
+      hold: true as const,
+    })),
+  ];
+  const manifest = renderManifestOf({
+    replay: "r",
+    map: "m",
+    mapHash: "h",
+    mode: "even",
+    frames,
+    seats: SEATS,
+    result,
+  });
+  // 名次原样引用回放的那一栏:不另定一套名次语义,也不把 `type` 抄进帧表。
+  expect(manifest.result).toEqual({
+    rankings: [1, 2, 3, 4],
+    reason: "victory",
+    territoryScores: [12, 6, 2, 0],
+  });
+  expect(Object.keys(manifest.result ?? {}).sort()).toEqual([
+    "rankings",
+    "reason",
+    "territoryScores",
+  ]);
+  // 结算帧有自己的 stage:字幕层因此不会把尾部三秒当成末 tick 的战况播报。
+  const tail = manifest.manifest.slice(-RESULT_FRAMES);
+  expect(tail.every((frame) => frame.stage === "result")).toBe(true);
+  // 结算帧复用末 tick,但不再发生事件(与 hold 帧同一条理由)。
+  expect(tail.every((frame) => frame.events.length === 0)).toBe(true);
+});
+
+it("回放缺 result 行:帧表里没有这一栏(不编造一份空名次)", () => {
+  const frames = framesOf([tick(0)], "even", 1);
+  const manifest = renderManifestOf({
+    replay: "r",
+    map: "m",
+    mapHash: "h",
+    mode: "even",
+    frames,
+    seats: SEATS,
+  });
+  expect(manifest.result).toBeUndefined();
+  expect(Object.keys(manifest)).not.toContain("result");
 });

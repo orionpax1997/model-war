@@ -15,10 +15,11 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import type { ReplayLine } from "@model-war/replay";
+import type { ReplayLine, ReplayTickLine } from "@model-war/replay";
 
 import { renderWatchVideo } from "./render.js";
-import { OPENING_FRAMES } from "./timeline.js";
+import { framesOf, OPENING_FRAMES, withOpening, type TimelineFrame } from "./timeline.js";
+import { eliminationPlanOf, settledStateOf } from "./watch-screen.js";
 
 const repoRoot = join(import.meta.dirname, "../../..");
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"], { encoding: "utf8" }).status === 0;
@@ -240,9 +241,10 @@ it.skipIf(!hasFfmpeg)(
       fps: number;
       frames: number;
       map: string;
+      result?: { rankings: readonly number[]; reason: string; territoryScores: readonly number[] };
       manifest: readonly {
         tick: number;
-        stage: "opening" | "battle";
+        stage: "opening" | "battle" | "result";
         timeSec: number;
         events: unknown[];
       }[];
@@ -263,9 +265,15 @@ it.skipIf(!hasFfmpeg)(
     expect(battle.slice(0, 2).map((frame) => frame.tick)).toEqual([0, 1]);
     expect(battle[1]!.timeSec).toBeCloseTo((OPENING_FRAMES + 1) / 30, 6);
     expect(battle[1]!.events).toEqual([{ kind: "first-contact", subjectId: 1 }]);
-    expect(battle.slice(2).every((frame) => frame.tick === 1 && frame.events.length === 0)).toBe(
-      true,
-    );
+    // 头部是两个战斗 tick,尾部三秒是结算段。结算段是**另一块画面**,不是战斗帧再停三秒:
+    // `stage` 必须换掉,第二段才不会按末 tick 播报。
+    const result = battle.slice(2);
+    expect(result).toHaveLength(3 * manifest.fps);
+    expect(result.every((frame) => frame.stage === "result")).toBe(true);
+    expect(result.every((frame) => frame.tick === 1 && frame.events.length === 0)).toBe(true);
+    // 结算页要的名次与原因也落盘了:第二段不许为这一段回查回放。
+    expect(manifest.result?.rankings).toEqual([1, 2, 3, 4]);
+    expect(manifest.result?.reason).toBe("shortcut");
     expect(manifest.manifest.at(-1)?.timeSec).toBeCloseTo((manifest.frames - 1) / manifest.fps, 6);
   },
 );
@@ -358,5 +366,141 @@ it.skipIf(!hasFfmpeg)(
     const b: unknown = JSON.parse(readFileSync(join(scratch, "b.frames.manifest.json"), "utf8"));
     expect(a).toMatchObject({ mode: "skip", frames: OPENING_FRAMES + 2 });
     expect(b).toMatchObject({ mode: "even", frames: OPENING_FRAMES + 2 });
+  },
+);
+
+/**
+ * 真实回放的三行情况:tick 136 座位 2 已 `economy-dead`(资源 0、单位 0)但 `alive` 仍是
+ * `true`,tick 145 座位 0 才被淘汰。数字是逐字副本——编一组就证不了「经济耗尽不算淘汰」。
+ */
+const ELIMINATION_TICKS: readonly ReplayTickLine[] = [
+  {
+    type: "tick",
+    tick: 136,
+    players: [
+      { index: 0, resources: 12, alive: true, exceptionTicks: 0 },
+      { index: 1, resources: 4, alive: true, exceptionTicks: 0 },
+      { index: 2, resources: 0, alive: true, exceptionTicks: 0 },
+      { index: 3, resources: 0, alive: true, exceptionTicks: 0 },
+    ],
+    units: [],
+    sites: [
+      {
+        id: 0,
+        kind: "base",
+        x: 2,
+        y: 2,
+        owner: 2,
+        progressOwner: -1,
+        progress: 0,
+        producing: null,
+      },
+    ],
+    events: [{ kind: "economy-dead", subjectId: 2 }],
+    stateHash: "e".repeat(64),
+  },
+  {
+    type: "tick",
+    tick: 144,
+    players: [
+      { index: 0, resources: 12, alive: true, exceptionTicks: 0 },
+      { index: 1, resources: 0, alive: true, exceptionTicks: 0 },
+      { index: 2, resources: 0, alive: true, exceptionTicks: 0 },
+      { index: 3, resources: 0, alive: true, exceptionTicks: 0 },
+    ],
+    units: [],
+    sites: [
+      {
+        id: 0,
+        kind: "base",
+        x: 2,
+        y: 2,
+        owner: 2,
+        progressOwner: -1,
+        progress: 0,
+        producing: null,
+      },
+    ],
+    events: [],
+    stateHash: "f".repeat(64),
+  },
+  {
+    type: "tick",
+    tick: 145,
+    players: [
+      { index: 0, resources: 16, alive: false, exceptionTicks: 0 },
+      { index: 1, resources: 20, alive: true, exceptionTicks: 0 },
+      { index: 2, resources: 0, alive: true, exceptionTicks: 0 },
+      { index: 3, resources: 0, alive: true, exceptionTicks: 0 },
+    ],
+    units: [],
+    sites: [],
+    events: [
+      { kind: "site-captured", subjectId: 0 },
+      { kind: "player-eliminated", subjectId: 0 },
+    ],
+    stateHash: "g".repeat(64),
+  },
+];
+
+it.skipIf(!hasFfmpeg)(
+  "真跑一局:economy-dead(136)仍是在场态,tick 145 座位 0 进入出局态",
+  { timeout: 900_000 },
+  async () => {
+    const path = join(scratch, "elim.jsonl");
+    writeFileSync(
+      path,
+      `${[linesOf()[0] as ReplayLine, ...ELIMINATION_TICKS, linesOf().at(-1) as ReplayLine]
+        .map((line) => JSON.stringify(line))
+        .join("\n")}\n`,
+    );
+    const output = join(scratch, "elim.mp4");
+    const outcome = await capture([path, "-o", output, "--mode", "even", "--no-audio"]);
+    expect(outcome.code).toBe(0);
+
+    // 落盘产物里读得到判据本身:manifest 的 `alive` 就是绘制时读的那一列。
+    const manifest = JSON.parse(
+      readFileSync(join(scratch, "elim.frames.manifest.json"), "utf8"),
+    ) as {
+      manifest: readonly {
+        frame: number;
+        tick: number;
+        stage: string;
+        alive: readonly boolean[];
+      }[];
+    };
+    const atTick = (at: number) => manifest.manifest.filter((frame) => frame.tick === at);
+    expect(atTick(136).every((frame) => frame.alive[0] === true)).toBe(true);
+    expect(atTick(136).every((frame) => frame.alive[2] === true)).toBe(true);
+    expect(atTick(145).every((frame) => frame.alive[0] === false)).toBe(true);
+
+    // 同一份帧序列喂进绘制层的取值器:这就是 `paintFrame` 递给 `drawSettled` 的那一份。
+    const frames: readonly TimelineFrame[] = withOpening(framesOf(ELIMINATION_TICKS, "even", 6));
+    const plan = eliminationPlanOf({ frames });
+    const first = (at: number): TimelineFrame => {
+      const frame = frames.find((candidate) => candidate.tick.tick === at);
+      if (frame === undefined) throw new Error(`帧序列里没有 tick ${String(at)}`);
+      return frame;
+    };
+    // tick 136(economy-dead):座位 2 与座位 0 都是在场态。
+    expect(settledStateOf(first(136).tick, 0, plan.ageOf(first(136).index, 0)).eliminated).toBe(
+      false,
+    );
+    expect(settledStateOf(first(136).tick, 2, plan.ageOf(first(136).index, 2)).eliminated).toBe(
+      false,
+    );
+    // tick 145:座位 0 出局,且该 tick 的首帧就淡入 1/5(不是突然切换)。
+    const start = first(145);
+    expect(settledStateOf(start.tick, 0, plan.ageOf(start.index, 0))).toEqual({
+      eliminated: true,
+      fade: 1 / 5,
+    });
+    // 同一 tick 的第 5 帧起是全量;其余座位始终在场。
+    expect(settledStateOf(start.tick, 0, plan.ageOf(start.index + 4, 0)).fade).toBe(1);
+    for (const seat of [1, 2, 3]) {
+      expect(settledStateOf(start.tick, seat, plan.ageOf(start.index + 4, seat)).eliminated).toBe(
+        false,
+      );
+    }
   },
 );

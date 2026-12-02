@@ -65,9 +65,19 @@ it("包里缺某个角色:按角色取图返回 undefined,不抛错(外观缺图
   expect(pack.art("nobody-defined-this")).toBeUndefined();
 });
 
-it("真实素材包:十个角色都在,且都能取到方图 bytes", () => {
+it("真实素材包:各角色都在(含结算页底纹),且都能取到方图 bytes", () => {
   const pack = loadPack();
-  for (const role of ["base", "outpost", "resource", "wall", "worker", "melee", "bush", "rock"]) {
+  for (const role of [
+    "base",
+    "outpost",
+    "resource",
+    "wall",
+    "worker",
+    "melee",
+    "bush",
+    "rock",
+    "resultBackdrop",
+  ]) {
     expect(pack.art(role), role).toBeDefined();
     expect(pack.art(role)?.width).toBeGreaterThan(0);
   }

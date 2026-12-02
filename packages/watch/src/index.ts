@@ -27,6 +27,7 @@ export {
   framesOf,
   OPENING_FRAMES,
   openingVeilAt,
+  RESULT_FRAMES,
   showcaseAt,
   withOpening,
   type FrameStage,
@@ -88,7 +89,12 @@ export {
 
 export { fxPlanOf, type FxPlan } from "./battle-fx-layer.js";
 
-export { renderManifestOf, type FrameManifest, type RenderManifest } from "./manifest.js";
+export {
+  renderManifestOf,
+  type FrameManifest,
+  type RenderManifest,
+  type ResultManifest,
+} from "./manifest.js";
 
 export {
   FRAME_HEIGHT,
@@ -116,16 +122,38 @@ export {
 } from "./pixel-assets.js";
 
 export {
+  boardCallOf,
   boothsOf,
   countsOf,
   drawOpening,
   drawSettled,
+  ELIMINATION_FADE,
+  eliminatedArtOf,
+  eliminatedOf,
+  eliminationPlanOf,
   loadStage,
   openingVeil,
+  settledStateOf,
+  STANDING,
   type Booth,
+  type EliminationPlan,
   type Portrait,
+  type SettledState,
   type StageAssets,
+  type StagePose,
 } from "./watch-screen.js";
+
+export {
+  championArtOf,
+  championPoseOf,
+  drawResult,
+  rankingRowsOf,
+  RESULT_SLIDE_FRAMES,
+  resultViewOf,
+  type RankingRow,
+  type ResultPaint,
+  type ResultView,
+} from "./result-screen.js";
 
 export { loadRenderRules, RulesetLookupError, type RenderRules } from "./rules.js";
 

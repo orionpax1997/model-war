@@ -31,13 +31,17 @@ import { paintBattleFx } from "./battle-fx-draw.js";
 import type { FxPlan } from "./battle-fx-layer.js";
 import { loadPack, type Pack } from "./pixel-assets.js";
 import type { FrameView, SeatView } from "./replay-frame.js";
+import { drawResult } from "./result-screen.js";
+import { RESULT_FRAMES } from "./timeline.js";
 import {
   boothsOf,
   drawOpening,
   drawSettled,
   loadStage,
   openingVeil,
+  settledStateOf,
   type Booth,
+  type EliminationPlan,
   type Portrait,
   type StageAssets,
 } from "./watch-screen.js";
@@ -70,6 +74,11 @@ export type Surface = Battlefield & {
   readonly booths: readonly Booth[];
   readonly portraits: ReadonlyMap<number, Portrait>;
   readonly stage: StageAssets | undefined;
+  /**
+   * 出局时间表:座位 → 已经出局了几帧。装载一局时算一次(它读帧序列与 `alive`)。
+   * 没传时每个座位都按在场画——单帧绘图与截图对比因此仍然只吃「战场 + 展位」。
+   */
+  readonly eliminations?: EliminationPlan;
   veil?: Canvas;
 };
 
@@ -80,6 +89,7 @@ export const createSurface = (
   pack?: Pack,
   portraits: ReadonlyMap<number, Portrait> = new Map(),
   stage?: StageAssets,
+  eliminations?: EliminationPlan,
 ): Surface => {
   const loaded = pack ?? loadPack();
   const canvas = createCanvas(LOGIC_W, LOGIC_H);
@@ -107,6 +117,7 @@ export const createSurface = (
     booths: boothsOf(seats),
     portraits,
     stage,
+    ...(eliminations === undefined ? {} : { eliminations }),
   };
 };
 
@@ -122,8 +133,11 @@ export const stageOf = (pack: Pack): StageAssets | undefined => {
 export const encodePng = (surface: Surface): Buffer =>
   surface.frame.toBuffer("image/png", { compressionLevel: 1 });
 
-/** 成片阶段。`opening` 画亮相与归位,`battle` 画稳态战场与展位。 */
-export type Pace = "opening" | "battle";
+/**
+ * 成片阶段。`opening` 画亮相与归位,`battle` 画稳态战场与展位,`result` 画结算画面
+ * (左栏颁奖 + 终局战场,另一块画面,不是战斗帧加叠层)。
+ */
+export type Pace = "opening" | "battle" | "result";
 
 export type Paint = {
   readonly view: FrameView;
@@ -162,12 +176,34 @@ export const paintFrame = (
   ctx.clearRect(0, 0, LOGIC_W, LOGIC_H);
   ctx.imageSmoothingEnabled = false;
 
+  // 结算帧的战场层不画动效层重绘的农民:结算帧根本没有动效层。
+  const resultStage = paint.stage === "result" && paint.result !== undefined;
+  const fieldPaint: Paint = resultStage ? { ...paint, skipWorkers: false } : paint;
+
   // 战场底板只覆盖中央区;两侧留给浅溪。
   ctx.save();
   ctx.translate(SIDE, 0);
   ctx.drawImage(surface.backdrop, 0, 0);
-  drawBattlefield(surface, paint);
+  drawBattlefield(surface, fieldPaint);
   ctx.restore();
+
+  // 结算帧到此为止:成片帧是另一块画面(整幅覆盖),浅溪、动效层与展位都不属于它。
+  // 逻辑画布只用来提供「终局战场」那张图,缩放着贴进结算页的地图框。
+  if (resultStage && paint.result !== undefined) {
+    const drawn = drawResult({
+      ctx: surface.frameCtx,
+      stage: surface.stage,
+      backdrop: surface.pack.art("resultBackdrop"),
+      map: surface.canvas,
+      mapName: surface.map.name,
+      endTick: paint.view.tick.tick,
+      result: paint.result,
+      seats: surface.seats,
+      // 结算段就是帧序列的尾 `RESULT_FRAMES` 帧:画内进度由它算,不另外传一份。
+      at: paint.view.index - (paint.frameCount - RESULT_FRAMES),
+    });
+    if (drawn) return;
+  }
 
   // 2× 放大到成片。之后一切都在成片坐标里画。
   const frame = surface.frameCtx;
@@ -214,6 +250,8 @@ export const paintFrame = (
     for (const booth of surface.booths) {
       const seat = surface.seats.find((candidate) => candidate.seat === booth.seat);
       if (seat === undefined) continue;
+      // 判据只有一条:`tick.players[seat].alive`。它由 `settledStateOf` 读,
+      // 这里只负责把「出局了几帧」递进去——数事件或数单位都会把 economy-dead 误判成淘汰。
       drawSettled(
         frame,
         surface.stage,
@@ -221,6 +259,11 @@ export const paintFrame = (
         booth,
         paint.view.tick,
         surface.portraits.get(booth.seat),
+        settledStateOf(
+          paint.view.tick,
+          booth.seat,
+          surface.eliminations?.ageOf(paint.view.index, booth.seat) ?? 0,
+        ),
       );
     }
   }

@@ -25,7 +25,8 @@ import type { ReplayTickLine } from "@model-war/schema";
 
 import { FRAME_H, FRAME_W } from "./battlefield.js";
 import { type PackImage } from "./pixel-assets.js";
-import type { SeatView } from "./replay-frame.js";
+import { familyOf, type SeatView } from "./replay-frame.js";
+import type { TimelineFrame } from "./timeline.js";
 import { FONT_FAMILY } from "./watch-style.js";
 
 /** 展位中心(成片坐标)。与原型一致:左列 x=87、右列 1833,上排 y=236、下排 858。 */
@@ -59,17 +60,43 @@ const BOARD = { width: 150, height: 102, dx: 75, dy: 42 } as const;
 const HEADER_BOTTOM = 36;
 const FACE_BOTTOM = 92;
 
-/** 字号(成片像素)。原型:名字 21 自适应缩小,标签 13,数字 23 等宽。 */
+/** 字号(成片像素)。原型:名字 21 自适应缩小,标签 13,数字 23 等宽,出局文案 27。 */
 const NAME_SIZE = 21;
 const LABEL_SIZE = 13;
 const NUMBER_SIZE = 23;
 const NOTE_SIZE = 32;
+const CALL_SIZE = 27;
+
+/**
+ * 出局转场:5 帧淡入。
+ *
+ * 第 `age` 帧的不透明度是 `(age + 1) / 5`,于是 `age = 4` 起就是全量,不会留下半透明的稳态。
+ * 换成突然切换的话,四座展位里的任何一座会在两帧之间整体换人,读起来像卡了一帧。
+ */
+export const ELIMINATION_FADE = 5;
 
 const font = (size: number, weight = "700"): string =>
   `${weight} ${String(size)}px "${FONT_FAMILY}"`;
 
 const numberFont = (size: number): string =>
   `700 ${String(size)}px "DejaVu Sans Mono", "${FONT_FAMILY}", monospace`;
+
+/**
+ * 一个座位此刻是不是出局了。**判据只有这一条**:`tick.players[seat].alive === false`。
+ *
+ * 不数事件:淘汰确实由 `player-eliminated` 标出,但那条事件与这条状态是同一天的两种记法,
+ * 数它等于给同一件事建第二份判据。更要紧的是数不对:`economy-dead` 里资源归零、单位也可能
+ * 为 0,而那只是经济耗尽、席位尚存(`alive` 不变);拿单位数或资源数推断出局会把它当成淘汰。
+ */
+export const eliminatedOf = (tick: ReplayTickLine, seat: number): boolean =>
+  tick.players.find((player) => player.index === seat)?.alive === false;
+
+/**
+ * 数据牌下半画什么。`undefined` = 单位/基地/资源点三组数字(在场时唯一画法),
+ * 返回文案 = 整块换成居中一行。文案是判据,不随素材缺席变化。
+ */
+export const boardCallOf = (eliminated: boolean): string | undefined =>
+  eliminated ? "出局" : undefined;
 
 const roundRect = (
   ctx: SKRSContext2D,
@@ -129,7 +156,21 @@ type StageFamily = {
   readonly width: number;
   readonly height: number;
   readonly anchorOverride?: { readonly x?: number; readonly y?: number };
+  /** 附加姿态(`victory` / `eliminated`):各自一套图与自己的缩略图脚锚。 */
+  readonly poses?: Readonly<Record<string, StagePoseArt>>;
 };
+
+/** 一种姿态的图与它的缩略图几何:脚锚是**这张缩略图**上的像素,与本族在场态无关。 */
+type StagePoseArt = {
+  readonly file: string;
+  readonly large: string;
+  readonly anchor: readonly [number, number];
+  readonly width: number;
+  readonly height: number;
+};
+
+/** 结算画面要的两种姿态。在场态不在此列:它由 `portraitOf` 解析。 */
+export type StagePose = "victory" | "eliminated";
 
 type StageManifest = {
   readonly families: Readonly<Record<string, StageFamily>>;
@@ -149,6 +190,11 @@ export type StageAssets = {
   readonly manifest: StageManifest;
   readonly dir: string;
   readonly portraitOf: (family: string) => Portrait | undefined;
+  /**
+   * 附加姿态的解析。与 `portraitOf` **分开**两处:在场态的脚锚被演算成像素,一处改动会让
+   * 四个展位集体偏位;姿态图自带自己的缩略图几何,不走 `anchorOverride`。
+   */
+  readonly poseOf: (family: string, pose: StagePose) => Portrait | undefined;
   readonly platform: PackImage;
   readonly board: PackImage;
 };
@@ -170,15 +216,30 @@ export const loadStage = (dir: string): StageAssets => {
     cache.set(relative, decoded);
     return decoded;
   };
+  const familyOfAsset = (family: string): StageFamily | undefined =>
+    Object.values(manifest.families).find((candidate) => candidate.aliases.includes(family));
   return {
     manifest,
     dir,
     platform: imageOf(manifest.c2.platform),
     board: imageOf(manifest.c2.board),
+    poseOf: (family, pose) => {
+      const entry = familyOfAsset(family);
+      const art = entry?.poses?.[pose];
+      if (entry === undefined || art === undefined) return undefined;
+      const image = imageOf(art.file);
+      return {
+        image,
+        large: imageOf(art.large),
+        displayName: entry.displayName,
+        anchor: {
+          x: Math.round((art.anchor[0] / art.width) * image.width),
+          y: Math.round((art.anchor[1] / art.height) * image.height),
+        },
+      };
+    },
     portraitOf: (family) => {
-      const entry = Object.values(manifest.families).find((candidate) =>
-        candidate.aliases.includes(family),
-      );
+      const entry = familyOfAsset(family);
       if (entry === undefined) return undefined;
       const image = imageOf(entry.file);
       const large = imageOf(entry.large);
@@ -293,6 +354,32 @@ const drawStats = (
   ctx.textAlign = "left";
 };
 
+/**
+ * 下半的出局文案:一行居中。与 `drawStats` 同一个纵向重心,只是整块换一句话。
+ *
+ * 抽成函数而不是把字塞进 `drawStats` 的某个分支:两件事的形状不同(一份是三列对齐的包围盒,
+ * 一份是一行居中),共用一个函数会让两边互相迁就。
+ */
+const drawCall = (
+  ctx: SKRSContext2D,
+  cx: number,
+  top: number,
+  bottom: number,
+  text: string,
+  ink: string,
+): void => {
+  ctx.font = font(CALL_SIZE);
+  const metrics = ctx.measureText(text);
+  const ascent = metrics.actualBoundingBoxAscent || CALL_SIZE * 0.74;
+  const descent = metrics.actualBoundingBoxDescent || CALL_SIZE * 0.22;
+  const y = top + Math.floor((bottom - top - (ascent + descent)) / 2) + ascent;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = ink;
+  ctx.fillText(text, cx, y);
+  ctx.textAlign = "left";
+};
+
 const mixCss = (
   a: readonly [number, number, number],
   b: readonly [number, number, number],
@@ -330,6 +417,7 @@ const drawBoard = (
   seat: SeatView,
   booth: Booth,
   tick: ReplayTickLine,
+  call: string | undefined,
 ): void => {
   const palette = paletteOf(stage);
   const cx = Math.round(booth.cx);
@@ -353,19 +441,23 @@ const drawBoard = (
   });
   ctx.fillStyle = mixCss(palette.ramp[0]!, palette.ramp[1]!, 0.69);
   ctx.fillRect(cx - 63, divider, 126, 1);
-  drawStats(
-    ctx,
-    cx,
-    divider + 1,
-    top + FACE_BOTTOM,
-    countsOf(tick).get(seat.seat) ?? [0, 0, 0],
-    palette.ink,
-    palette.dim,
-  );
+  if (call === undefined) {
+    drawStats(
+      ctx,
+      cx,
+      divider + 1,
+      top + FACE_BOTTOM,
+      countsOf(tick).get(seat.seat) ?? [0, 0, 0],
+      palette.ink,
+      palette.dim,
+    );
+  } else {
+    drawCall(ctx, cx, divider + 1, top + FACE_BOTTOM, call, palette.ink);
+  }
 };
 
 /** 画一座立绘缺席时的印记:一块阵营色身体 + 一个头,不画空框。 */
-const drawStandIn = (
+export const drawStandIn = (
   ctx: SKRSContext2D,
   seat: SeatView,
   cx: number,
@@ -400,15 +492,83 @@ const portraitFoot = (booth: Booth, stage: StageAssets | undefined): readonly [n
 };
 
 /**
- * 稳态展位:石板 + 立绘 + 数据牌。开屏终帧也走这里,保证两侧逐像素一致。
+ * 该族的出局姿态。素材缺席(族里没有 `poses.eliminated`)时返回 `undefined`,由调用方退回在场态。
+ *
+ * **不拿在场态的图改用它的锚**:两套锚点已经分别炸好(在场态的锚被演算成像素、姿态图自带
+ * 自己的缩略图几何),混用会让立绘偏半个身位,而那是不会报错的。
  */
-export const drawSettled = (
+export const eliminatedArtOf = (
+  stage: StageAssets | undefined,
+  seat: SeatView,
+): Portrait | undefined => stage?.poseOf(familyOf(seat.model), "eliminated");
+
+/** 一座展位此刻的状态:在场,或出局(带 5 帧淡入的进度)。 */
+export type SettledState = {
+  readonly eliminated: boolean;
+  /** 出局变体的不透明度:出局第 `age` 帧是 `(age+1)/5`,1 起全量。在场态恒为 1。 */
+  readonly fade: number;
+};
+
+/** 在场态。开场终帧与未出局的座位都传它。 */
+export const STANDING: SettledState = { eliminated: false, fade: 1 };
+
+/**
+ * 一个座位这一刻的展位状态。判据只取 `alive`(`eliminatedOf`),`age` 只影响淡入进度。
+ *
+ * 单独抽出来:它是「判据 + 转场进度」合成一件事的那一处,而两件都能单独断言——
+ * `alive === false` 必须是出局,`economy-dead` 不得被当成出局。
+ */
+export const settledStateOf = (tick: ReplayTickLine, seat: number, age: number): SettledState =>
+  eliminatedOf(tick, seat)
+    ? { eliminated: true, fade: Math.min(1, (Math.max(0, age) + 1) / ELIMINATION_FADE) }
+    : STANDING;
+
+/**
+ * 出局时间表:每个座位「已经出局了多少帧」。
+ *
+ * 淡入的分母是**帧**而不是 tick:一 tick 占 `--speed` 帧,按 tick 计数会让 5 帧淡入在不同
+ * 倍速下变成不同的长度。起点取该座位出局的**首个渲染帧**(与原型一样在同一 tick 内往前走到首帧),
+ * 于是 `age = 0` 的那一帧就是出局那一刻。
+ *
+ * 开场帧不参与:开场时还没有人出局,这一段的终帧必须与稳态未出局帧逐像素一致。
+ */
+export type EliminationPlan = {
+  /** 该座位这一刻出局了几帧。没出过局(或入口未传本计划)时是 0。 */
+  readonly ageOf: (index: number, seat: number) => number;
+};
+
+export const eliminationPlanOf = (input: {
+  readonly frames: readonly TimelineFrame[];
+}): EliminationPlan => {
+  const starts = new Map<number, number>();
+  for (const frame of input.frames) {
+    if (frame.stage === "opening" || frame.hold === true) continue;
+    for (const player of frame.tick.players) {
+      if (player.alive || starts.has(player.index)) continue;
+      starts.set(player.index, frame.index);
+    }
+  }
+  return {
+    ageOf: (index, seat) => {
+      const start = starts.get(seat);
+      return start === undefined ? 0 : Math.max(0, index - start);
+    },
+  };
+};
+
+/**
+ * 一座展位的完整画法:石板 + 立绘 + 数据牌。`call` 是数据牌下半的文案(undefined = 三组数字)。
+ *
+ * 在场与出局只差立绘与数据牌下半两块,其余几何长得一样——这也是淡入能拿两版叠出来的前提。
+ */
+const paintBooth = (
   ctx: SKRSContext2D,
   stage: StageAssets | undefined,
   seat: SeatView,
   booth: Booth,
   tick: ReplayTickLine,
   portrait: Portrait | undefined,
+  call: string | undefined,
 ): void => {
   const cx = Math.round(booth.cx);
   const top = Math.round(booth.cy) - PLATFORM.dy;
@@ -435,7 +595,46 @@ export const drawSettled = (
     drawStandIn(ctx, seat, cx, footY);
   }
 
-  drawBoard(ctx, stage, seat, booth, tick);
+  drawBoard(ctx, stage, seat, booth, tick, call);
+};
+
+/**
+ * 稳态展位:石板 + 立绘 + 数据牌。开屏终帧也走这里,保证两侧逐像素一致。
+ *
+ * 出局是**原位谢幕**:只在展位内换立绘与数据牌文案,石台、位置、名次一律不动。
+ * 淡入按原型 `Image.blend(raw, card, (age+1)/5)` 同一式子:先在在场态上整座画一遍,
+ * 再把出局态按当前不透明度叠上去——两版相同的部分(石板、位置、名字)叠上去等于没动。
+ */
+export const drawSettled = (
+  ctx: SKRSContext2D,
+  stage: StageAssets | undefined,
+  seat: SeatView,
+  booth: Booth,
+  tick: ReplayTickLine,
+  portrait: Portrait | undefined,
+  state: SettledState = STANDING,
+): void => {
+  if (!state.eliminated) {
+    paintBooth(ctx, stage, seat, booth, tick, portrait, boardCallOf(false));
+    return;
+  }
+  const fade = Math.max(0, Math.min(1, state.fade));
+  if (fade < 1) {
+    paintBooth(ctx, stage, seat, booth, tick, portrait, boardCallOf(false));
+  }
+  // 出局姿态缺席时退回在场态的图,但文案照改——文案是判据,不能因为缺图就不显示。
+  ctx.save();
+  ctx.globalAlpha = fade;
+  paintBooth(
+    ctx,
+    stage,
+    seat,
+    booth,
+    tick,
+    eliminatedArtOf(stage, seat) ?? portrait,
+    boardCallOf(true),
+  );
+  ctx.restore();
 };
 
 // ---------------------------------------------------------------------------
@@ -591,11 +790,11 @@ export const drawOpening = (
       drawNameTag(ctx, tag, seat.color, tagX, start[1]! - 172, 1 - tagOff);
     }
 
-    // 数据牌:在最后 34% 位移里淡入。
+    // 数据牌:在最后 34% 位移里淡入。开场不表现任何出局态——还没有人出局,文案恒为三组数字。
     if (plateIn > 0) {
       ctx.save();
       ctx.globalAlpha = plateIn;
-      drawBoard(ctx, stage, seat, booth, tick);
+      drawBoard(ctx, stage, seat, booth, tick, boardCallOf(false));
       ctx.restore();
     }
   }

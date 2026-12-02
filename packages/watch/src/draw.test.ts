@@ -122,3 +122,63 @@ it("不同 tick 画出来不同:不是把同一帧复用了 N 次", () => {
   paintFrame(surface, paint(5, 4), "even", "runs/x/y/replay.jsonl");
   expect(sha(encodePng(surface))).not.toBe(head);
 });
+
+// ---------------------------------------------------------------------------
+// 出局:原位谢幕——只改该展位,旁边的战场一格不动。
+// ---------------------------------------------------------------------------
+
+/** 与 `SEATS` 同形,但座位 0 已出局;其余一切逐字相同。 */
+const fallen = (at: number, x: number): ReplayTickLine => {
+  const line = tick(at, x);
+  return {
+    ...line,
+    players: line.players.map((player) =>
+      player.index === 0 ? { ...player, alive: false } : player,
+    ),
+  };
+};
+
+/** 一张图的原始像素(RGBA)。比较按**字节**,不按「看起来差不多」。 */
+const pixelsOf = (surface: ReturnType<typeof createSurface>): Uint8ClampedArray =>
+  surface.frameCtx.getImageData(0, 0, FRAME_WIDTH, FRAME_HEIGHT).data;
+
+/** 座位 0 的展位包围盒(成片坐标):石台 + 立绘 + 数据牌都落在里面,留一圈余量。 */
+const BOOTH_BOX = { left: 0, top: 20, right: 180, bottom: 400 } as const;
+
+it("出局只改自己的展位:其余像素逐字节相同,展位内真的变了", () => {
+  // 判据是「原位谢幕」:被淘汰的人在原展位换姿态与文案,旁边的战场不该跟着动。
+  // 做成两帧同一 tick 的唯一差别是座位 0 的 `alive`——别的任何差异都是泄漏。
+  const alive = createSurface(MAP, SEATS);
+  paintFrame(
+    alive,
+    { ...paint(4, 2), view: { ...paint(4, 2).view, tick: tick(4, 2) } },
+    "skip",
+    "r",
+  );
+  const dead = createSurface(MAP, SEATS);
+  paintFrame(
+    dead,
+    { ...paint(4, 2), view: { ...paint(4, 2).view, tick: fallen(4, 2) } },
+    "skip",
+    "r",
+  );
+
+  const a = pixelsOf(alive);
+  const b = pixelsOf(dead);
+  expect(a.length).toBe(b.length);
+
+  let outside = 0;
+  let inside = 0;
+  for (let at = 0; at < a.length; at += 4) {
+    if (a[at] === b[at] && a[at + 1] === b[at + 1] && a[at + 2] === b[at + 2]) continue;
+    const pixel = at / 4;
+    const x = pixel % FRAME_WIDTH;
+    const y = Math.floor(pixel / FRAME_WIDTH);
+    const box = BOOTH_BOX;
+    if (x >= box.left && x < box.right && y >= box.top && y < box.bottom) inside += 1;
+    else outside += 1;
+  }
+  // 展位内换了姿态与文案,所以必然有像素变化;展位外一格不该动。
+  expect(inside, "出局态没画出任何变化").toBeGreaterThan(0);
+  expect(outside, "出局波及了战场:它只该改自己的展位").toBe(0);
+});

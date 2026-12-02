@@ -22,11 +22,20 @@
  * 而它会被 `craft` 出来的值悄悄改写。
  */
 
-import type { ReplayTickLine } from "@model-war/replay";
+import type { ReplayResultLine, ReplayTickLine } from "@model-war/replay";
 
 import type { SeatView } from "./replay-frame.js";
 import { FPS } from "./timeline.js";
 import type { TimelineFrame } from "./timeline.js";
+
+/**
+ * 终局事实:名次、原因、领土分。**原样引用回放的 `result` 行**(只去掉 `type`),
+ * 不在这里另定一套名次语义——`rankings[i]` 就是座位 i 的名次。
+ *
+ * 它必须进帧表:结算段在成片尾部,而第二段(字幕/解说)**不许重新爬回放**。没有这一份,
+ * 结算帧就是一段没人知道谁赢了的三秒钟画面。
+ */
+export type ResultManifest = Omit<ReplayResultLine, "type">;
 
 /** 一帧在成片里的元数据。字段名即 JSON 键名,后一段按名读。 */
 export type FrameManifest = {
@@ -34,9 +43,10 @@ export type FrameManifest = {
   readonly tick: number;
   /**
    * 成片阶段。开场帧的 `tick` 是 0,但它是**亮相**不是第 0 回合的战况;
+   * 结算帧的 `tick` 是末 tick,但它画的是另一块画面、不带战况事件。
    * 消费者必须先看这一栏再决定是否把 `events` 当战况播报。
    */
-  readonly stage: "opening" | "battle";
+  readonly stage: "opening" | "battle" | "result";
   /** 该帧在成片里的起点(秒)。跳段之后**不是** `tick / FPS`(理由见 `timeline.ts`)。 */
   readonly timeSec: number;
   readonly events: readonly {
@@ -57,6 +67,8 @@ export type RenderManifest = {
   readonly mode: string;
   readonly fps: number;
   readonly frames: number;
+  /** 回放末行 `result`(去掉 `type`)。缺 `result` 行的回放不出结算段,所以这一栏可选。 */
+  readonly result?: ResultManifest;
   readonly manifest: readonly FrameManifest[];
 };
 
@@ -88,6 +100,7 @@ export const renderManifestOf = (input: {
   readonly mode: string;
   readonly frames: readonly TimelineFrame[];
   readonly seats: readonly SeatView[];
+  readonly result?: ReplayResultLine | undefined;
 }): RenderManifest => ({
   replay: input.replay,
   map: input.map,
@@ -95,5 +108,14 @@ export const renderManifestOf = (input: {
   mode: input.mode,
   fps: FPS,
   frames: input.frames.length,
+  ...(input.result === undefined
+    ? {}
+    : {
+        result: {
+          rankings: input.result.rankings,
+          reason: input.result.reason,
+          territoryScores: input.result.territoryScores,
+        },
+      }),
   manifest: input.frames.map((frame) => manifestOf(frame, input.seats)),
 });

@@ -64,7 +64,7 @@ const frameKeyOf = (tick: ReplayTickLine): string =>
  * `timeSec` 由帧号算出而不是由 tick 算出:跳段之后 tick 与时间不再线性对应,字幕/音效要挂的是
  * **成片时间轴**。因此这里给的是权威时间轴,后一段(解说对齐)直接消费它。
  */
-export type FrameStage = "opening" | "battle";
+export type FrameStage = "opening" | "battle" | "result";
 
 export type TimelineFrame = {
   readonly index: number;
@@ -75,7 +75,7 @@ export type TimelineFrame = {
    * 但**不是**战斗帧:字幕/解说按 `stage` 分流,不把开场当第 0 回合的战况。
    */
   readonly stage?: FrameStage;
-  /** 结算停留帧复用最后一个 tick，但该 tick 的事件不再发生。 */
+  /** 结算停留帧复用最后一个 tick，但该 tick 的事件不再发生。此时 `stage` 是 `result`。 */
   readonly hold?: true;
   /** 开场帧的暗罩强度(0..1),由开场进度算出;战斗帧不填。 */
   readonly veil?: number;
@@ -139,6 +139,15 @@ export const durationSecOf = (frames: readonly TimelineFrame[]): number => frame
  * (字幕/解说)因此不会把亮相当成开局战况。
  */
 export const OPENING_FRAMES = FPS * 5;
+
+/**
+ * 结算停留的帧数:3 秒。
+ *
+ * 它同时是两个数的来源:成片尾部要复制几帧,以及结算段第一帧落在全局帧号的哪个位置
+ * (结算帧的画内进度 = 全局帧号 −(总帧数 − 本数))。两处各写一份会在改时长时静默错位,
+ * 而画面上看起来只是「过渡早了一点」。
+ */
+export const RESULT_FRAMES = FPS * 3;
 
 /**
  * 开场暗罩的不透明度:从 0.66 起(战场已隐约可见,不是黑场),到 3.87s 降到 0。
