@@ -12,10 +12,10 @@
  * ── 模型没有那条路径,而不是「敲不到别的路径」 ──
  *
  * 旧世界靠「沙箱里只有薄壳 + 薄壳只能打宿主」保住这条前提:模型能用 `sh` 语法绕过 PATH,能往
- * 继承的 fd 上写任意字节,宿主只能逐字节校验它。现在 `check` / `evaluate` / `finish` **不在
- * 沙箱里**:rootfs 的 `bin/` 里没有这三个名字,模型够得着的只有一次工具调用,而工具调用由宿主
- * 分派。前提因此从「敲不到别的路径」升级成「没有那个路径」——这里不再需要解析任何人写的字节,
- * 入参是**结构化的**,不是一段可能被伪造的文本。
+ * 继承的 fd 上写任意字节,宿主只能逐字节校验它。现在 `write` / `edit` / `check` / `probe` /
+ * `evaluate` / `finish` **不在沙箱里**:rootfs 的 `bin/` 里没有这六个名字,模型够得着的只有一次
+ * 工具调用,而工具调用由宿主分派。前提因此从「敲不到别的路径」升级成「没有那个路径」——这里
+ * 不再需要解析任何人写的字节,入参是**结构化的**,不是一段可能被伪造的文本。
  *
  * ── 为什么仍然不信请求里的任何东西 ──
  *
@@ -44,6 +44,7 @@ import {
 import { HOST_SERVICE_TOOLS, acceptsArgumentsOf, type ToolCall, type ToolName } from "../tools.js";
 import type { CheckService } from "./check-service.js";
 import type { EvaluateService } from "./evaluate-service.js";
+import { editScript, writeScript, type EditService, type WriteService } from "./file-service.js";
 import type { ProbeService } from "./probe-service.js";
 
 /** 拒绝时用的退出码:与「命令跑了但失败」同档(模型看到的是一次失败的工具调用)。 */
@@ -78,14 +79,17 @@ export const SESSION_EXPIRED_MESSAGE = "工具不可用:会话墙钟已到点,�
 export const UNKNOWN_TOOL_MESSAGE = `工具不可用:不在受限工具白名单里(${HOST_SERVICE_TOOLS.join(" / ")})。`;
 
 /**
- * 两个服务型工具的用法。**都不接受参数**:它们做什么由「当前的 `/workspace/script.ts`」唯一
- * 决定,命令行没有可填的东西。
+ * 工具参数误用时回的那一句用法。**全部工具都有一条**,包括收参数的那三个:模型的参数写坏时,
+ * 它需要的是「这个工具的参数格长什么样」而不是「你别传参数」。
  *
  * ── 为什么要有这一条 ──
  *
  * 模型偶尔会先试探用法(`evaluate --help`)。旧世界里那会被当成一次真评测执行——白花 91 秒与
- * 一次额度(`archive/mimo-v2.6-flash/2026-11-18T08-12-18-087Z` 第 8 步)。而「不接受参数」是
- * 一条**结构性**事实,不是可以商量的输入:放行多余参数只会让它以为那些参数生效了。
+ * 一次额度(`archive/mimo-v2.6-flash/2026-11-18T08-12-18-087Z` 第 8 步)。而「收不收参数」「收什么
+ * 形状」是**结构性**事实,不是可以商量的输入:放行多余参数只会让它以为那些参数生效了。
+ *
+ * 不收参数的四个(`check` / `probe` / `evaluate` / `finish`)那几条写“不接受参数”;`write` / `edit`
+ * 这两条写各自的参数格——它们确实收参数,所以用法句子的内容反过来。
  */
 export const TOOL_USAGE = {
   check: "用法:check(不接受参数)——检查当前 /workspace/script.ts 的类型与静态校验,计一步。",
@@ -94,6 +98,13 @@ export const TOOL_USAGE = {
     "回每一条预算轨的最坏占用读数,计一步、占用一次探针额度。",
   evaluate:
     "用法:evaluate(不接受参数)——把当前 /workspace/script.ts 送去跑一次完整评测,计一步、占用一次配额。",
+  write:
+    "用法:write——把当前工作区的 /workspace/script.ts **整份覆盖**。" +
+    '只收 {"content": "<整份新内容>"},不传路径,计一步。',
+  edit:
+    "用法:edit——在当前的 /workspace/script.ts 上做多块替换。" +
+    '只收 {"edits": [{"oldText": "…", "newText": "…"}, …]},不传路径,计一步;' +
+    "同一份快照上全部块命中才落盘,任一块对不上则零改写。",
 } as const;
 
 /** 带参数时的拒绝:一句用法 + 点名多出来的参数(不执行、不吃配额)。 */
@@ -107,6 +118,36 @@ const argumentRefusal = (
       `参数不被接受:${argumentsJson}。` +
       "这些工具都只看当前的 /workspace/script.ts,没有可传的参数。",
   );
+
+/**
+ * 收参数那两个工具在执行侧遇到读不懂的参数:一句用法 + 原文(不执行、不吃配额)。
+ *
+ * 它与 `argumentRefusal` 是两件事而不是一份:那边的主语是「你不该带参数」,这边是「你带的参数
+ * 宿主读不了」(坏 JSON、或者 `write` 没给 `content`)。两句话的处方不同。
+ */
+const argumentShapeRefusal = (tool: "write" | "edit", argumentsJson: string): ToolOutcome =>
+  refusal(PROTOCOL_EXIT_CODE, `${tool}: ${TOOL_USAGE[tool]}\n参数读不懂:${argumentsJson}。`);
+
+/**
+ * 把 `argumentsJson` 解析成一个普通对象;解不了就回 `undefined`(`write` / `edit` 用)。
+ *
+ * 为什么在这里解析一次而不是交给服务:
+ * 1. `write` 要的是 `content` 那一格本身,而服务只认拼好的对象;
+ * 2. 动作层已经把坏 JSON 判成 `malformed-arguments` 了,但那一步**可以被绕过**(跨包的字面量桥
+ *    直接 `tools.dispatch`,以及将来的任何非 loop 调用方),所以执行侧是第二道而不是第一道;
+ * 3. 解不了时回一句话而不是让 `JSON.parse` 抡出去——那个异常会被折成「工具服务内部错误」,
+ *    把一个模型能自己修的格式错记成宿主 env 故障。
+ */
+const parsedArgumentsOf = (argumentsJson: string): Record<string, unknown> | undefined => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(argumentsJson.trim());
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+  return parsed as Record<string, unknown>;
+};
 
 /**
  * 声明里「不收参数」的那个形状,`arguments` 原文是不是就是它。
@@ -134,6 +175,14 @@ export type SessionToolsOptions = {
    * 当成 `finish`),于是那条桥上"没有探针"这件事与"探针被拒"在读侧是同一件事。
    */
   readonly probe?: ProbeService;
+  /**
+   * 写通路(`write` / `edit` 的服务体)。**可选且有缺省**:两者只需要 `workspaceDir`,没有 root /
+   * model / plan 那类依赖,所以不传就是 `file-service.ts` 的默认实现。
+   *
+   * 为什么不做成必填:`packages/tools` 的 `executor-bridge.ts` 那段字面量胶水造工具面时也调这个
+   * 入口,而它是一段 tsc 看不见的字符串(改它的风险高于收益)。有缺省值的话那边一句都不用动。
+   */
+  readonly file?: { readonly write: WriteService; readonly edit: EditService };
   /** `evaluate` 的会话上限;缺省 `EVALUATE_CALL_LIMIT`(3)。 */
   readonly evaluateLimit?: number;
   /** `probe` 的会话上限;缺省 `PROBE_CALL_LIMIT`(5)。与 `evaluate` 的额度互不侵占。 */
@@ -186,6 +235,8 @@ const refusal = (exitCode: number, stderr: string): ToolOutcome => ({
 export const createSessionTools = (options: SessionToolsOptions): SessionTools => {
   const limit = options.evaluateLimit ?? EVALUATE_CALL_LIMIT;
   const probeLimit = options.probeLimit ?? PROBE_CALL_LIMIT;
+  // 写通路的缺省实现:它们只读 `workspaceDir`,所以“不传就用真的”在这里不是直觉而是事实。
+  const file = options.file ?? { write: writeScript, edit: editScript };
   const now = options.now ?? Date.now;
   let evaluateCalls = 0;
   let probeCalls = 0;
@@ -219,6 +270,21 @@ export const createSessionTools = (options: SessionToolsOptions): SessionTools =
     }
 
     switch (tool) {
+      // 两个写通路是**显式分支**,不是“不是 bash 就去宿主”的兼底:它们各自有服务、各自要参数面。
+      // “声明了但宿主没实现”与“宿主实现了但没声明”两种分岔因此都能被测出来。
+      case "write": {
+        const parsed = parsedArgumentsOf(call.argumentsJson);
+        const content = parsed?.["content"];
+        if (typeof content !== "string") return argumentShapeRefusal("write", call.argumentsJson);
+        return await file.write({ workspaceDir: options.workspaceDir, content });
+      }
+      case "edit": {
+        const parsed = parsedArgumentsOf(call.argumentsJson);
+        if (parsed === undefined) return argumentShapeRefusal("edit", call.argumentsJson);
+        // 归一是**服务的**事(票 02 的 `normalizeEdits`):这里只把解析后的参数**摊开**,
+        // 于是顶层 `{oldText,newText}` 与 `{edits}` 两种写法同时到得了服务,不必先判形状。
+        return await file.edit({ workspaceDir: options.workspaceDir, ...parsed });
+      }
       case "check":
         return await options.check({ workspaceDir: options.workspaceDir });
       case "probe": {
@@ -254,7 +320,7 @@ export const createSessionTools = (options: SessionToolsOptions): SessionTools =
         finish = true;
         return { exitCode: 0, stdout: "", stderr: "" };
       default:
-        // 四个宿主工具都已接线,只剩 `bash` 落在这里(它在白名单外,见上面那条 `find`)。
+        // 六个宿主工具都已接线,只剩 `bash` 落在这里(它在白名单外,见上面那条 `find`)。
         // fail-closed:一个走不到的分支也不许静默成功。
         return refusal(REFUSAL_EXIT_CODE, `${String(tool)}: ${UNKNOWN_TOOL_MESSAGE}`);
     }

@@ -12,7 +12,7 @@
  *   probe: createProbeService({ root, model, plan: () => plan, probe: runTrialProbeScript }),
  * });
  *
- * // `bash` 由执行器交给沙箱;其余四个由宿主受理。
+ * // `bash` 由执行器交给沙箱;其余六个(`write`/`edit`/`check`/`probe`/`evaluate`/`finish`)由宿主受理。
  * const outcome =
  *   call.name === "bash"
  *     ? await sandbox.run({ command, workspaceDir })   // 一步一次 bash -c,宿主不切块

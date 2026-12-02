@@ -63,14 +63,15 @@ import {
 export const HARNESS_VERSION = "tool-call/1.0";
 
 /**
- * 宿主受理的工具名:**从工具声明派生**(`tools.ts` 的 `HOST_SERVICE_TOOLS` = 五个声明减 `bash`)。
+ * 宿主受理的工具名:**从工具声明派生**(`tools.ts` 的 `HOST_SERVICE_TOOLS` = 七个声明减 `bash`)。
  *
  * 本文件以前在这里手写一份 `["check","evaluate","finish"]`,与 `tool-channel.ts` 的那一份同名
  * 双份;两份各说一遍「必须是沙箱里真实存在的薄壳」。薄壳已删(票 03),清单与声明现在是同一个
  * 集合的两个投影,所以只留声明那一份。
  *
- * 新世界里宿主受理的是**四个**名字(`check` / `probe` / `evaluate` / `finish`),它们都不在沙箱
- * 的 `bin/` 里——「敲不到」升级成「没有那个路径」(修订②)。
+ * 新世界里宿主受理的是**六个**名字(`write` / `edit` / `check` / `probe` / `evaluate` / `finish`),
+ * 它们都不在沙箱的 `bin/` 里——「敲不到」升级成「没有那个路径」(修订②)。其中两个收参数
+ * (`write` / `edit`,答案在 `toolSurface.acceptsArguments`),四个不收。
  */
 export { HOST_SERVICE_TOOLS };
 
@@ -138,7 +139,7 @@ export type HarnessManifest = {
     readonly check: "counts-as-step";
   };
   /**
-   * **工具面**:模型这一轮请求里真的看见的那五个声明。
+   * **工具面**:模型这一轮请求里真的看见的那七个声明。
    *
    * 它进清单的理由与别的格一样——它是模型面对的世界的一部分:工具名、谁收参数、并行调用被拒、
    * 探针回什么形状的读数。这些都在 API 层写得下,比叙述文档里一段散文更硬。
@@ -164,24 +165,30 @@ export type HarnessManifest = {
     /**
      * 宿主侧工具:`bash` 之外的全部声明(由 `tools.ts` 的 `HOST_SERVICE_TOOLS` 派生)。
      *
-     * 它们**不在沙箱里**:rootfs 的 `bin/` 里没有这四个名字,模型够得着的只有一次工具调用。
+     * 它们**不在沙箱里**:rootfs 的 `bin/` 里没有这六个名字,模型够得着的只有一次工具调用。
      */
     readonly tools: readonly string[];
     readonly shape: "host-side-service";
     /**
-     * 参数面:四个服务型工具(`check` / `probe` / `evaluate` / `finish`)**都不收参数**。
+     * 参数面:**逐工具**区分,不再是一句「都不收参数」。
      *
-     * 它们做什么由「当前的 `/workspace/script.ts`」唯一决定,命令行没有可填的东西。所以
-     * `evaluate --help` 这类试探是一条**被拒**的请求:模型看到一句用法 + 非零退出码,评测不执行、
-     * 配额也不消耗(判据在 `host/dispatcher.ts`,这里记录模型撞得到的那一面)。
+     * ── 为什么这一格从前是 `accepted: false` ──
      *
-     * 旧清单里还有一格 `exitCode`:它记的是「被拒时会撞到 shell 退出码」。工具调用没有退出码
-     * 这一层(结果是一条 `isError: true` 的工具结果),那一格已删。
+     * 旧世界里四个服务型工具(`check` / `probe` / `evaluate` / `finish`)没有一个收参数,所以
+     * 「收不收」是一个**布尔值**事实。`write` / `edit` 进来之后它变成了集合事实:一部分收
+     * (`write` 收 `{content}`、`edit` 收 `{edits}`),一部分不收。写成 `accepted: false` 就是清单
+     * 在说谎——它会让读侧以为 `write {"content": …}` 是一次该被拒的调用。
+     *
+     * 于是拆成三件:谁收、被拒的那一类叫什么、被拒的一次吃不吃配额。名字全部从 `TOOL_NAMES` /
+     * `acceptsArgumentsOf` 派生,不另手抄一份(手抄的那一份会在声明改名时悄悄分叉)。
      */
     readonly args: {
-      readonly accepted: false;
+      /** 收参数的工具(声明里 `acceptsArgumentsOf` 为真的那些)。 */
+      readonly accepted: readonly string[];
+      /** 不收参数的那些收到的参数一律拒掉:它们做什么由 `/workspace/script.ts` 唯一决定。 */
+      readonly rejected: "no-arguments-for-service-tools";
       /** 被拒的那一次不执行、不占 `evaluate` / `probe` 配额。 */
-      readonly consumesQuota: false;
+      readonly consumesQuotaOnRefusal: false;
     };
   };
   readonly observation: {
@@ -257,7 +264,12 @@ export const harnessManifest = (): HarnessManifest => {
       // 名字取自工具声明(`tools.ts` 的 `HOST_SERVICE_TOOLS`),不是本文件的手写副本。
       tools: HOST_SERVICE_TOOLS,
       shape: "host-side-service",
-      args: { accepted: false, consumesQuota: false },
+      args: {
+        // 收不收参数是**逐工具**的事实:从声明派生,不手写第二份。
+        accepted: TOOL_NAMES.filter((name) => acceptsArgumentsOf(name)),
+        rejected: "no-arguments-for-service-tools",
+        consumesQuotaOnRefusal: false,
+      },
     },
     observation: {
       keys: ["stdout", "stderr"],
@@ -324,9 +336,18 @@ export const digestOf = (manifest: HarnessManifest): string =>
  * `quotas` 多了 `probe`,并新增了整格 `toolSurface`。旧世界与新世界不共用一个身份:同一个称号下的
  * 成绩跨越这个点不可比。
  *
+ * ⚠️ 这一版是**工具面断代那一版**:`AGENT_TOOLS` 从五个变七个,多了 `write` / `edit` 两条
+ * 声明与它们的描述文本(描述是协议的一部分:它进 digest),`services.args` 从
+ * `{accepted:false, consumesQuota:false}` 换成「哪几个收参数」的集合事实。工具名、谁收参数、
+ * 拒什么——模型面对的世界在这三处变了,所以同一串模型下的成绩跨越这个点不可比。
+ *
+ * `HARNESS_VERSION` **不动**:`tool-call/1.0` 说的是**协议形状**(一步一次原生工具调用),
+ * 而工具面增删不改协议形状——仍然是「一步一个调用、恰好一次」。代号是给人看的叙事,它只该在
+ * 协议换代时换。
+ *
  * 票 07 的五场真会话必须附上**这一个数**:工具面或提示词任何一处再动,它们就全部作废。
  */
-export const HARNESS_DIGEST = "e0ead2a99e9c7f0a09b43678fe6253f43756a3b8a7b4d9f399a5b2993ed459fe";
+export const HARNESS_DIGEST = "4b62f76e5fb77e2fc65f163b5f8cca976cac6802fcf2d886c36505809fb982af";
 
 /** 现算的身份:`harnessVersion` + `harnessDigest`,落进档案的就是这两个。 */
 export const harnessIdentity = (): { version: string; digest: string } => ({
