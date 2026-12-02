@@ -31,6 +31,7 @@
 
 import type { ArchiveStepRejectReason } from "@model-war/schema";
 
+import { isRecord } from "../record.js";
 import { TOOL_NAMES, acceptsArgumentsOf, type ToolCall, type ToolName } from "./tools.js";
 
 /**
@@ -105,16 +106,13 @@ type ArgumentsVerdict =
   | { readonly kind: "ok"; readonly command?: string }
   | { readonly kind: "bad" };
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** 「非空字符串」:声明里的 `content` / `oldText` / `newText` 都只写 `type: "string"`,空串在这里判坏。 */
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0;
 
 /** 一块替换的形状:恰好 `oldText` / `newText` 两个键,两个都是非空字符串(`additionalProperties: false`)。 */
 const isEditBlock = (value: unknown): boolean => {
-  if (!isObject(value)) return false;
+  if (!isRecord(value)) return false;
   const keys = Object.keys(value);
   return (
     keys.length === 2 && isNonEmptyString(value["oldText"]) && isNonEmptyString(value["newText"])
@@ -165,7 +163,7 @@ const argumentsOf = (tool: ToolName, argumentsJson: string): ArgumentsVerdict =>
       return { kind: "bad" };
     }
   }
-  if (!isObject(parsed)) return { kind: "bad" };
+  if (!isRecord(parsed)) return { kind: "bad" };
   const keys = Object.keys(parsed);
   // 「收不收参数」只在这一行回答(`acceptsArgumentsOf` 是唯一真源,dispatcher 与身份清单读的也是它):
   // 不收参数的四个,空对象才算没带参数。空串(`""` / 空白)已在上面归一成 `{}`——不少渠道对不收
@@ -191,7 +189,7 @@ const argumentsOf = (tool: ToolName, argumentsJson: string): ArgumentsVerdict =>
       if (Array.isArray(edits))
         return edits.length > 0 && edits.every(isEditBlock) ? { kind: "ok" } : { kind: "bad" };
       // 单个对象 / JSON 字符串:是**待归一**的异形形状,归一在 file-service,本层放行。
-      if (isObject(edits) || typeof edits === "string") return { kind: "ok" };
+      if (isRecord(edits) || typeof edits === "string") return { kind: "ok" };
       return { kind: "bad" };
     }
     // 这四档上面已经返回过了,永远走不到;列在这里是为了让 switch 对 `ToolName` 穷尽——

@@ -110,6 +110,26 @@ it("工具面取自声明:名字、谁收参数、并行调用与探针读数都
     nearLimitRatio: PROBE_NEAR_LIMIT_RATIO,
     returns: "peak-usage",
   });
+  // 描述**逐字**取自声明:它是模型在请求里真的读到的那几段字节,所以与工具名同档进身份。
+  // 反证:改一个字 digest 就变(下一条用例钉住),所以这一格不是摆设。
+  expect(surface.descriptions).toEqual(
+    Object.fromEntries(AGENT_TOOLS.map((tool) => [tool.name, tool.description])),
+  );
+  expect(Object.keys(surface.descriptions)).toEqual([...TOOL_NAMES]);
+});
+
+it("改一段工具描述就断代:描述是协议的一部分,不是注释", () => {
+  // 这条钉的是 `tools.ts` 与 `identity.ts` 都写过的那句话:描述文本进 digest。曾经不进——
+  // 改一段模型每天读到的处方而身份一动不动,那意味着「同一个 harness」覆盖了两个不同的世界。
+  const base = manifest();
+  const renamed = {
+    ...base,
+    toolSurface: {
+      ...base.toolSurface,
+      descriptions: { ...base.toolSurface.descriptions, edit: "换了一句完全不同的话。" },
+    },
+  };
+  expect(digestOf(renamed)).not.toBe(HARNESS_DIGEST);
 });
 
 it("收工语义与实现同义:它是一次工具调用,不是沙箱里的命令", () => {

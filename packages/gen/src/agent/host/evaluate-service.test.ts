@@ -83,7 +83,7 @@ describe("提交面:评的是当前 `/workspace/script.ts`", () => {
   it("交回源路径、源与产物两个哈希、tsc 版本与观测出口", async () => {
     const dir = workspace(SOURCE);
     const service = createEvaluateService(depsOf());
-    const outcome = await service({ workspaceDir: dir, call: 1, step: 2 });
+    const outcome = await service({ workspaceDir: dir, call: 1, limit: 3, step: 2 });
 
     expect(outcome.exitCode).toBe(0);
     const submission = outcome.submission;
@@ -106,7 +106,7 @@ describe("快照即提交:两份字节在跑之前落定", () => {
     const root = installRoot();
     const dir = workspace(SOURCE);
     const service = createEvaluateService(depsOf({ root }));
-    const outcome = await service({ workspaceDir: dir, call: 1, step: 2 });
+    const outcome = await service({ workspaceDir: dir, call: 1, limit: 3, step: 2 });
     const observationsFile = candidateObservationsFile("r1", 2);
 
     const archiveDir = join(root, "archive", "alpha");
@@ -139,7 +139,7 @@ describe("快照即提交:两份字节在跑之前落定", () => {
       return compileOk(options);
     };
     const service = createEvaluateService(depsOf({ root, compile: compileWhileRewriting }));
-    const outcome = await service({ workspaceDir: dir, call: 1, step: 2 });
+    const outcome = await service({ workspaceDir: dir, call: 1, limit: 3, step: 2 });
     expect(outcome.exitCode).toBe(0);
 
     const observationsFile = candidateObservationsFile("r1", 2);
@@ -157,11 +157,11 @@ describe("快照即提交:两份字节在跑之前落定", () => {
     const root = installRoot();
     const dir = workspace(SOURCE);
     const service = createEvaluateService(depsOf({ root }));
-    const first = await service({ workspaceDir: dir, call: 1, step: 2 });
+    const first = await service({ workspaceDir: dir, call: 1, limit: 3, step: 2 });
     expect(first.submission).toBeDefined();
 
     // 同一块 bash 里连叫两次:第二次是一次**模型侧**的重复提交,回一条话说清楚。
-    const second = await service({ workspaceDir: dir, call: 2, step: 2 });
+    const second = await service({ workspaceDir: dir, call: 2, limit: 3, step: 2 });
     expect(second.exitCode).toBe(1);
     expect(second.submission).toBeUndefined();
     expect(second.stderr).toContain("已经评过一次了");
@@ -183,7 +183,7 @@ describe("观测外置:stdout = 头条 + 对差表 + 一行导航", () => {
     const calls: Array<{ artifactPath: string; observationsPath: string }> = [];
     const service = createEvaluateService(depsOf({ trial: completeGridTrial({ calls }) }));
 
-    const outcome = await service({ workspaceDir: dir, call: 1, step: 1 });
+    const outcome = await service({ workspaceDir: dir, call: 1, limit: 3, step: 1 });
     const stdout = outcome.stdout;
 
     // ── 首行 = 可读的头条 ──
@@ -228,8 +228,8 @@ describe("观测外置:stdout = 头条 + 对差表 + 一行导航", () => {
     const dir = workspace(SOURCE);
     const service = createEvaluateService(depsOf());
 
-    const first = await service({ workspaceDir: dir, call: 1, step: 1 });
-    const second = await service({ workspaceDir: dir, call: 2, step: 3 });
+    const first = await service({ workspaceDir: dir, call: 1, limit: 3, step: 1 });
+    const second = await service({ workspaceDir: dir, call: 2, limit: 3, step: 3 });
 
     expect(first.stdout).toContain("与上一次评测同一格：无上一次评测。");
     expect(second.stdout.match(/与上一次评测同一格：Δ平均名次积分 [+-]/g)).toHaveLength(8);
@@ -244,7 +244,7 @@ describe("完整性:缺场的网格不产出候选", () => {
     const dir = workspace(SOURCE);
     const service = createEvaluateService(depsOf({ trial: completeGridTrial({ matches: 28 }) }));
 
-    const outcome = await service({ workspaceDir: dir, call: 1, step: 1 });
+    const outcome = await service({ workspaceDir: dir, call: 1, limit: 3, step: 1 });
 
     expect(outcome.exitCode).toBe(1);
     expect(outcome.submission).toBeUndefined();
@@ -261,7 +261,7 @@ describe("完整性:缺场的网格不产出候选", () => {
       depsOf({ trial: completeGridTrial({ writeEvidence: false }) }),
     );
 
-    const outcome = await service({ workspaceDir: dir, call: 1, step: 1 });
+    const outcome = await service({ workspaceDir: dir, call: 1, limit: 3, step: 1 });
     expect(outcome.submission).toBeUndefined();
     expect(outcome.stderr).toContain("试跑没有写观测文件");
   });
@@ -276,7 +276,7 @@ describe("空状态:第一次跑这个席位不是异常", () => {
     const dir = workspace(SOURCE);
     const service = createEvaluateService(depsOf({ root }));
 
-    const outcome = await service({ workspaceDir: dir, call: 1, step: 1 });
+    const outcome = await service({ workspaceDir: dir, call: 1, limit: 3, step: 1 });
     expect(outcome.exitCode).toBe(0);
     expect(outcome.submission).toBeDefined();
     // 跑完就把目录建出来并落下候选证据族（首次评测的产物与第二次同一形状）。
@@ -298,7 +298,7 @@ describe("拒绝语义:不白花一次信息机会", () => {
     const calls: Array<{ artifactPath: string; observationsPath: string }> = [];
     const service = createEvaluateService(depsOf({ root, trial: completeGridTrial({ calls }) }));
 
-    const outcome = await service({ workspaceDir: dir, call: 1, step: 1 });
+    const outcome = await service({ workspaceDir: dir, call: 1, limit: 3, step: 1 });
     expect(outcome.exitCode).toBe(1);
     expect(outcome.stderr).toContain("/workspace/script.ts 不存在");
     expect(outcome.submission).toBeUndefined();
@@ -313,7 +313,7 @@ describe("拒绝语义:不白花一次信息机会", () => {
       depsOf({ trial: completeGridTrial({ calls }), compile: compileFail }),
     );
 
-    const outcome = await service({ workspaceDir: dir, call: 1, step: 1 });
+    const outcome = await service({ workspaceDir: dir, call: 1, limit: 3, step: 1 });
     expect(outcome.exitCode).toBe(1);
     expect(outcome.stderr).toContain("编译不过");
     expect(outcome.stderr).toContain("error TS1005");
@@ -334,7 +334,7 @@ describe("拒绝语义:不白花一次信息机会", () => {
       }),
     );
 
-    const outcome = await service({ workspaceDir: dir, call: 1, step: 1 });
+    const outcome = await service({ workspaceDir: dir, call: 1, limit: 3, step: 1 });
     expect(outcome.exitCode).toBe(1);
     expect(outcome.submission).toBeUndefined();
     expect(outcome.stdout).toContain("evaluate: 拦下 · 试跑未通过");
@@ -355,7 +355,9 @@ describe("基础设施:计划是网格的身份", () => {
     // 类型上 `step` 已经必填;这一条拦的是契约外的调用(0 / NaN)。
     const dir = workspace(SOURCE);
     const service = createEvaluateService(depsOf());
-    await expect(service({ workspaceDir: dir, call: 1, step: 0 })).rejects.toThrow(/正整数/);
+    await expect(service({ workspaceDir: dir, call: 1, limit: 3, step: 0 })).rejects.toThrow(
+      /正整数/,
+    );
   });
 
   it("试跑子进程抛错原样上抛(计划重建不符 / 入口异常都是 infra)", async () => {
@@ -368,7 +370,9 @@ describe("基础设施:计划是网格的身份", () => {
         },
       }),
     );
-    await expect(service({ workspaceDir: dir, call: 1, step: 1 })).rejects.toThrow(/计划/);
+    await expect(service({ workspaceDir: dir, call: 1, limit: 3, step: 1 })).rejects.toThrow(
+      /计划/,
+    );
   });
 });
 

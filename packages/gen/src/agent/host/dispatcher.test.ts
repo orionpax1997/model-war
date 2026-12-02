@@ -72,6 +72,7 @@ const okEvaluate =
     rec.requests.push({
       workspaceDir: request.workspaceDir,
       call: request.call,
+      limit: request.limit,
       step: request.step,
     });
     return {
@@ -213,9 +214,11 @@ describe("步号:随调用绑进来,不经过会话级槽位", () => {
     // 正确性靠「先写进去、执行完再取走」的时序——错位时证据会挂到另一步上,而读侧看不出来。
     const { tools, evaluate } = session();
     await ask(tools, callOf("evaluate"), 7);
+    // 上限也随调用交进来:服务印出的 M 必须是 dispatcher 执行的那个数(注入别的数时不能印 3)。
     expect(evaluate.requests[0]).toEqual({
       workspaceDir: "/tmp/ws",
       call: 1,
+      limit: 3,
       step: 7,
     });
   });

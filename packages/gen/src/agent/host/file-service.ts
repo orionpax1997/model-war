@@ -22,10 +22,15 @@
  * 文件还是它以为的那一份,下一轮按同一份快照再试就行,不必先去看文件被改成了什么样,也不会
  * 在「不确定的中间版本」上继续盲改。
  *
- * 三条失败都在**块**上点名,一条调用里报全部对不上的块(第一条就是最靠前的那块):
+ * 四条失败都在**块**上点名,一条调用里报全部对不上的块(第一条就是最靠前的那块):
  * - `block 2: not found` —— 那一段文本不在文件里;
  * - `block 3: matched 2x, ambiguous` —— 那段文本出现多次,改哪一处有歧义;
- * - `block 2: overlaps block 3` —— 两块在原文件里的区间相交或嵌套。
+ * - `block 2: overlaps block 3` —— 两块在原文件里的区间相交或嵌套;
+ * - `block 2: oldText 是空串…` —— 空串在文件里匹配每一处,无从定位。
+ *
+ * 第四条与那三种不在同一层(前三条都是「定位/重叠」的结果,它是「这一块根本不能拿去定位」),
+ * 但读侧看到的是同一种形状:哪个块、为什么。所以它走同一个归口(`blocksFailure`),而不是
+ * 单独一句散文——否则「块上的失败都点名」这条在四种里有一种不成立。
  *
  * ── 相邻允许,交叉/嵌套拒绝 ──
  *
@@ -69,6 +74,7 @@ import { dirname, join } from "node:path";
 import type { ToolOutcome } from "@model-war/schema";
 
 import { SCRIPT_SOURCE_NAME } from "../../archive.js";
+import { isRecord } from "../../record.js";
 import { WORKSPACE_SCRIPT_PATH } from "./check-service.js";
 
 /** 一次 `write` / `edit` 的入参:**工作区由宿主持有**,模型看不见这个形参。 */
@@ -132,24 +138,22 @@ const excerpt = (value: unknown, limit = 60): string => {
 /** 一块替换:`oldText` 是要找的原文,`newText` 是替换上去的。 */
 type EditBlock = { readonly oldText: string; readonly newText: string };
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /**
  * 一块替换的**形状**判据:恰好 `oldText` / `newText` 两个键,两个都是字符串。
  *
- * ── 为什么与声明面同一口径 ──
+ * ── 为什么先在这里判,而且与声明面同一口径 ──
  *
  * 工具声明的块写的是 `additionalProperties: false`,即**恰好**两键;`agent/action.ts` 的
- * `isEditBlock` 在动作层判的就是它。这里曾经宽松一条(「多余键不影响落盘」),于是同一个事实
- * 有了两个家:动作层报「形状不符」的形状,执行层却默默按两个键落盘。以**声明面**为准。
+ * `isEditBlock` 在动作层判的就是它。曾经这里宽松一条(「多余键不影响落盘」),于是同一个事实
+ * 有了两个家:动作层报「形状不符」的形状,执行层却默默按两个键落盘——两个家各说各的,
+ * 模型照回显以为改了它没说要改的东西。以**声明面**为准:多余键在这里就被点名。
  */
 type BlockVerdict =
   | { readonly kind: "ok"; readonly block: EditBlock }
   | { readonly kind: "bad"; readonly problem: string };
 
 const blockVerdictOf = (value: unknown): BlockVerdict => {
-  if (!isObject(value)) return { kind: "bad", problem: "不是 {oldText, newText} 的形状" };
+  if (!isRecord(value)) return { kind: "bad", problem: "不是 {oldText, newText} 的形状" };
   const extra = Object.keys(value).filter((key) => key !== "oldText" && key !== "newText");
   if (extra.length > 0) return { kind: "bad", problem: `有多余的键(${extra.join(" / ")})` };
   const oldText = value["oldText"];
@@ -178,6 +182,13 @@ const SHAPE_HINT = "{edits: [{oldText, newText}]}";
  * 递归是有意的:第 2、4 种都只是「再往里一层」,分开写会让同一套判据有两个家。顶层摊开的那
  * 一块与 `edits` 同时出现时**两块都在**(而不是只认其中一个):那是零成本就能保住的输入,
  * 而默默丢掉一半会让回显说「改成了」的文件不是模型想的那份。
+ *
+ * ── 第 4 种的顶层摊开只取两格,不整体当块 ──
+ *
+ * `{edits: […], oldText, newText}` 是**接线方的对象形状**(`EditService` 的入参),不是一块:
+ * 那个 `edits` 键是结构而不是噪声。所以顶层那一块按「只取 `oldText` / `newText` 两格」重判,
+ * 不把 `edits` 算成多余键。反过来,第 3 种(没有 `edits` 键的单个对象)**整体**按块判——
+ * 那时任何一个多余的键都是真的多余,与 `action.ts` 的 `isEditBlock` 同一口径。
  */
 const normalizeEdits = (value: unknown): readonly EditBlock[] | string => {
   if (typeof value === "string") {
@@ -201,7 +212,7 @@ const normalizeEdits = (value: unknown): readonly EditBlock[] | string => {
     }
     return blocks;
   }
-  if (isObject(value)) {
+  if (isRecord(value)) {
     const nested = value["edits"];
     // 摊在顶层的那一块（`{edits, oldText, newText}` 的接线形状）：只取那两格重判一次，
     // 不把 `edits` 这个**结构的**键算成块的多余键。

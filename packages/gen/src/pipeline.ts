@@ -368,6 +368,8 @@ const observeServices = (options: {
     evaluate: async (request: {
       readonly workspaceDir: string;
       readonly call: number;
+      /** `evaluate` 的会话上限(dispatcher 执行的那个数);服务用它拼「第 N/M 次」。 */
+      readonly limit: number;
       readonly step: number;
     }) => {
       let outcome: Awaited<ReturnType<typeof evaluate>>;
@@ -375,6 +377,7 @@ const observeServices = (options: {
         outcome = await evaluate({
           workspaceDir: request.workspaceDir,
           call: request.call,
+          limit: request.limit,
           // 步号由执行器请求带进来(dispatcher 把它绑进这一步的应答端),不经过任何槽。
           step: request.step,
         });

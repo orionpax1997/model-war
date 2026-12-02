@@ -421,7 +421,7 @@ const renderDiffTable = (
     }
   }
   return [
-    "一、对差表（座位 × 地图聚合；Δ = 本次评测 − 上一次评测，分差 = 第一名领土分 − 候选领土分，末位 = 名次为本场最差名次、含并列、四方全并列时不算）",
+    `${sectionHead(FEEDBACK_SECTIONS.diff)}（座位 × 地图聚合；Δ = 本次评测 − 上一次评测，分差 = 第一名领土分 − 候选领土分，末位 = 名次为本场最差名次、含并列、四方全并列时不算）`,
     ...rows,
   ].join("\n");
 };
@@ -502,7 +502,7 @@ const renderMatchList = (
     return `  #${String(fact.match.matchIndex).padStart(2, "0")} | ${fact.match.map} | 座位${String(fact.match.candidateSeat)} | 组合${combo} | ${value.join(" | ")}${mirror}`;
   });
   return [
-    "二、逐场一行（列序：场次 | 图 | 候选座位 | 组合（该场轮空的陪练） | 候选名次 | 四方领土分（按座位 0..3） | 结束原因；「本场对手与你字节相同」= 候选编译产物与该场某位对手的脚本摘要相同，镜像局照跑）",
+    `${sectionHead(FEEDBACK_SECTIONS.matches)}（列序：场次 | 图 | 候选座位 | 组合（该场轮空的陪练） | 候选名次 | 四方领土分（按座位 0..3） | 结束原因；「本场对手与你字节相同」= 候选编译产物与该场某位对手的脚本摘要相同，镜像局照跑）`,
     ...rows,
   ].join("\n");
 };
@@ -545,11 +545,31 @@ const renderWorst = (facts: readonly MatchFacts[]): string => {
   });
   const empty = worst.length === 0 ? ["  （没有可展开的场次：既无终局事实，也无观测行。）"] : [];
   return [
-    "三、最差三场（排序：候选名次积分升序 → 候选领土分升序 → 场次升序；终局未知的场次不进排序、不足三场时按场次补足，不当作零分）",
+    `${sectionHead(FEEDBACK_SECTIONS.worst)}（排序：候选名次积分升序 → 候选领土分升序 → 场次升序；终局未知的场次不进排序、不足三场时按场次补足，不当作零分）`,
     ...empty,
     ...blocks,
   ].join("\n");
 };
+
+/**
+ * 完整观测的三节：**节号**（`sed` 的锚点）与**节名**。
+ *
+ * 这份常量有两个读者，而它们必须逐字一致：`renderScoreSourceFeedback` 拼的那三行标题行
+ * （`sectionHead(...)` 之后接各自的括注），与 `renderObservationsNav` 那行导航——导航教模型
+ * 用 `sed -n '/^二、/,/^三、/p'` 取某一节，锚的就是节号。曾经两者各抄一份：改标题时导航不会
+ * 跟着改，于是模型照着导航取到一个已经不存在的节名，而 stdout 里看不出这件事。
+ *
+ * 节号只以「锚点」的身份出现在这里（它是 `sed` 用来切段的东西），不是给人读的序号。
+ */
+const FEEDBACK_SECTIONS = {
+  diff: { mark: "一、", title: "对差表" },
+  matches: { mark: "二、", title: "逐场一行" },
+  worst: { mark: "三、", title: "最差三场" },
+} as const;
+
+/** 一节的标题行开头（节号 + 节名）；三个渲染函数都在它后面接自己的括注。 */
+const sectionHead = (section: { readonly mark: string; readonly title: string }): string =>
+  `${section.mark}${section.title}`;
 
 /** 口径尾注：解释各栏怎么读，不解释为什么。 */
 const FEEDBACK_TRAILER =
@@ -596,9 +616,20 @@ export const scoreHeadlineOf = (
   };
 };
 
-/** 分数的写法：整数不带小数点，半数写一位（`48` / `47.5` / `1.4583` → `1.46`）。 */
+/**
+ * 总分的写法：整数原样、半数写一位（`48` / `47.5`）。
+ *
+ * 总分是「Σ 每场名次积分」，场数固定、单场 0..3，所以它只可能是整数或 `x.5`——两位小数在这
+ * 一格里没有信息量（`47.50` 与 `47.5` 是同一个数，却多一位噪声）。头注以前写的就是「半数写
+ * 一位」，实现却是 `toFixed(2)`：`47.5` 印成 `47.50`。这里以头注为准改实现。其余情况（理论
+ * 上不该出现）落回 `number2`，不在这里断言「不可能」。均分才是 `1.4583` 那一种，仍走 `number2`。
+ */
 const pointsLabel = (value: number): string =>
-  Number.isInteger(value) ? String(value) : number2(value);
+  Number.isInteger(value)
+    ? String(value)
+    : Number.isInteger(value * 2)
+      ? value.toFixed(1)
+      : number2(value);
 
 /**
  * `evaluate` 回显的**头条**：本次总分、名次积分平均与「第几次」。
@@ -640,12 +671,15 @@ export const renderScoreHeadline = (
  * 且知道怎么读那一段」。所以声明与 stdout 靠这一行**同形**：承诺的每一项都有一个明确的到达
  * 方式，而不是凭空没写。
  *
- * 节名与 `renderScoreSourceFeedback` 里的标题共用它们那一族渲染函数，这里只重述节号与关键词——
- * 改节标题时这条导航要跟着改（它描述的是那几个标题怎么被 `sed` 取到）。
+ * 节名与节号**只从 `FEEDBACK_SECTIONS` 取**：那一份就是三个标题行的真源，`sed` 的锚点与
+ * 导航里列的三节同源，所以改标题不会让这条导航指向一个取不到的节名。
  */
 export const renderObservationsNav = (observationsPath: string): string =>
-  `完整观测:${observationsPath}（一、对差表 / 二、逐场一行 / 三、最差三场 / 末段是口径尾注；` +
-  `前三节各有一行节标题，取某一节用 \`sed -n '/^二、/,/^三、/p' ${observationsPath}\`，` +
+  `完整观测:${observationsPath}（` +
+  `${sectionHead(FEEDBACK_SECTIONS.diff)} / ${sectionHead(FEEDBACK_SECTIONS.matches)} / ` +
+  `${sectionHead(FEEDBACK_SECTIONS.worst)} / 末段是口径尾注；` +
+  `前三节各有一行节标题，取某一节用 ` +
+  `\`sed -n '/^${FEEDBACK_SECTIONS.matches.mark}/,/^${FEEDBACK_SECTIONS.worst.mark}/p' ${observationsPath}\`，` +
   "把两个节号换成想取的那一段；尾注是文件最后一段，tail 就够）。";
 
 /**

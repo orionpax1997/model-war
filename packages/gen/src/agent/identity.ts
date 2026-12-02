@@ -41,7 +41,7 @@ import { ACTION_REJECT_REASONS, type ActionRejectReason } from "./action.js";
 import { AGENT_MAX_STEPS, AGENT_TOTAL_WALL_CLOCK_MS, CONTEXT_GUARD } from "./limits.js";
 import { bwrapArgv } from "./sandbox/argv.js";
 import { DEFAULT_STEP_WALL_CLOCK_MS } from "./sandbox/execute.js";
-import { HOST_SERVICE_TOOLS, TOOL_NAMES, acceptsArgumentsOf } from "./tools.js";
+import { AGENT_TOOLS, HOST_SERVICE_TOOLS, TOOL_NAMES, acceptsArgumentsOf } from "./tools.js";
 import {
   OBSERVATION_LIMITS,
   RAW_PATHOLOGICAL_LIMIT_BYTES,
@@ -144,8 +144,13 @@ export type HarnessManifest = {
    * 它进清单的理由与别的格一样——它是模型面对的世界的一部分:工具名、谁收参数、并行调用被拒、
    * 探针回什么形状的读数。这些都在 API 层写得下,比叙述文档里一段散文更硬。
    *
-   * 三格各自回答一件事:
+   * 四格各自回答一件事:
    * - `tools` / `acceptsArguments`:声明了什么(`AGENT_TOOLS` 派生,不手写第二份);
+   * - `descriptions`:声明里那七段**给模型读的散文**(`AGENT_TOOLS` 派生)。它在清单里是因为
+   *   它是模型认知面里最直接的那一层:`edit` 的「区间相接是允许的」与「几块相邻请合并成一块」
+   *   是两套处方,模型照着后者去拼块,行为就不一样。所以描述文本与工具名同档——改一段描述
+   *   就是换了一个模型面对的世界,旧成绩不跨这个点可比(与 `tools.ts` 头注「描述是协议的一部分」
+   *   同一句判据;两处曾经不一致:那边说它进 digest,这边根本没进);
    * - `parallelCalls`:一步多次调用的**判据**是拒绝(不是排版偏好);
    * - `probe`:探针的读数事实。它属于**工具面**而不是配额面:模型要知道的不是「能调几次」,
    *   而是「它回的是最坏占用读数、不是二值判定」——后者把「探针绿 = 整张网格通过」变成了
@@ -154,6 +159,7 @@ export type HarnessManifest = {
   readonly toolSurface: {
     readonly tools: readonly string[];
     readonly acceptsArguments: Readonly<Record<string, boolean>>;
+    readonly descriptions: Readonly<Record<string, string>>;
     readonly parallelCalls: "rejected";
     readonly probe: {
       readonly matchLimit: number;
@@ -253,6 +259,8 @@ export const harnessManifest = (): HarnessManifest => {
       acceptsArguments: Object.fromEntries(
         TOOL_NAMES.map((name) => [name, acceptsArgumentsOf(name)]),
       ),
+      // 描述也派生自声明(不手抄):它就是模型在请求里读到的那几段字节。
+      descriptions: Object.fromEntries(AGENT_TOOLS.map((tool) => [tool.name, tool.description])),
       parallelCalls: "rejected",
       probe: {
         matchLimit: PROBE_MATCH_LIMIT,
@@ -341,13 +349,18 @@ export const digestOf = (manifest: HarnessManifest): string =>
  * `{accepted:false, consumesQuota:false}` 换成「哪几个收参数」的集合事实。工具名、谁收参数、
  * 拒什么——模型面对的世界在这三处变了,所以同一串模型下的成绩跨越这个点不可比。
  *
+ * ⚠️ 这一版是**描述进清单那一版**:`toolSurface.descriptions` 补上了七段工具描述,于是
+ * `edit` 的那一句改动(「几块相邻请合并成一块」删掉)真的断代了。之前清单里只有名字与「收不收
+ * 参数」,而 `tools.ts` 与上一段都写着「描述是协议的一部分:它进 digest」——那句话当时是假的:
+ * 改一段模型每天读到的处方,digest 一个字节都不动。判据以那句头注为准,补上这一格。
+ *
  * `HARNESS_VERSION` **不动**:`tool-call/1.0` 说的是**协议形状**(一步一次原生工具调用),
  * 而工具面增删不改协议形状——仍然是「一步一个调用、恰好一次」。代号是给人看的叙事,它只该在
  * 协议换代时换。
  *
  * 票 07 的五场真会话必须附上**这一个数**:工具面或提示词任何一处再动,它们就全部作废。
  */
-export const HARNESS_DIGEST = "4b62f76e5fb77e2fc65f163b5f8cca976cac6802fcf2d886c36505809fb982af";
+export const HARNESS_DIGEST = "d995385fe07f292c776bf1a54886bec7f6e2cdc75104945594a57da8a90ab7bc";
 
 /** 现算的身份:`harnessVersion` + `harnessDigest`,落进档案的就是这两个。 */
 export const harnessIdentity = (): { version: string; digest: string } => ({

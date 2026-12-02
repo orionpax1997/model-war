@@ -159,7 +159,7 @@ export const AGENT_TOOLS = [
       "在当前的 /workspace/script.ts 上做**多块替换**:同一份快照上先匹配全部块,任一块对不上则整个调用" +
       "零改写(不会留下半改的文件,你可以从同一份快照重试)。每块给 {oldText, newText};失败会点名第几" +
       "块与原因(block i: not found / matched 2x, ambiguous / overlaps),下一轮据此改那一块。" +
-      "**交叉或嵌套的块会报 overlaps(区间相接的相邻块允许),几块相邻请合并成一块。**成功回显带改了几块与新的 (N chars, M lines)。" +
+      "**交叉或嵌套的块会报 overlaps;区间相接的相连块是允许的,不用合并。**成功回显带改了几块与新的 (N chars, M lines)。" +
       "不收路径参数,计一步。",
     parameters: {
       type: "object",
