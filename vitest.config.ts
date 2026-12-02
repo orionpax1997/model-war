@@ -91,7 +91,7 @@ const VM_TESTS = [
 /** 各 project 通用的排除项:`tsc -b` 会把测试一并编译进各包的 dist,产物绝不能被二次拾取。 */
 const NEVER_TEST = ["**/node_modules/**", "**/dist/**"];
 /**
- * 观测器的标签来源(ADR-0038):把「这段 I/O 属于哪个测试文件」写进环境变量。
+ * 观测器的标签来源:把「这段 I/O 属于哪个测试文件」写进环境变量。
  *
  * 它平时是 no-op(只有 `MODELWAR_TEST_INPUTS_FILE` 存在时动手),所以装在常跑的 project 上
  * 不需要额外的开关;反过来说,不装它,`observe:inputs` 录到的就是一堆无主数据。
@@ -134,7 +134,7 @@ export default defineConfig({
     globalSetup: ["./vitest.global-setup.ts"],
     // 两个 project 的 include 都限定在源码目录:`tsc -b` 会把测试一并编译进各包的 dist,
     // 编译产物绝不能被二次拾取(hld §2.2.4 的禁令同样适用于测试范围)。
-    // 观测器的标签来源(ADR-0038):把「这段 I/O 属于哪个测试文件」写进环境变量。
+    // 观测器的标签来源:把「这段 I/O 属于哪个测试文件」写进环境变量。
     // 只在 `MODELWAR_TEST_INPUTS_FILE` 存在时生效,平时的运行里它是 no-op。
     projects: [
       {

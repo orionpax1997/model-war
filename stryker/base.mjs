@@ -1,6 +1,6 @@
 // StrykerJS 变异测试：全仓分片配置的共享底座。
 //
-// 归属:hld §2.2.7 门禁表的「按需 → 夜间」层。Stryker 当初不在工具链里,是随变异棘轮一起装进来的(ADR-0026)。
+// 供按需或夜间运行的 `mutate:<分片>` 使用。Stryker 当初不在工具链里,是随变异棘轮一起装进来的(ADR-0026)。
 // 从仓库根跑(`pnpm run mutate:<package>`):Stryker 只在 cwd 找配置,mutate 的 glob 与插件解析
 // 也都相对 cwd。分片配置文件在 `stryker/*.mjs`,一个文件 = 一次 `stryker run`。
 //
@@ -109,7 +109,7 @@ const shared = {
   },
 
   // 不设阈值:`break: null` 决定退出码(恒 0),high/low 只影响 reporter 配色。
-  // 三个值一起给是为了让「这条门禁不设红线」在配置里可 grep、可 review(hld §2.2.7)。
+  // 三个值一起给是为了让「Stryker 不设绝对红线」在配置里可 grep、可 review(ADR-0026)。
   thresholds: { high: 0, low: 0, break: null },
 
   // 夜间 runner 是共享的,留一半核给同机的其它 job。

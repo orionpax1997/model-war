@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import type { MapDefinition } from "@model-war/schema";
 import { CLI_TEST_CACHE_ROOT } from "./build-externals.js";
 import { bundleCli } from "./bundle-cli.js";
-// 直接 import 入口(ADR-0038 第一条)。两件事:
+// 直接 import 入口。两件事:
 // 1. 依赖图上多一条**最直接的边**:测试文件 → 入口源码。跨包的边指向产物(`dist/`),而
 //    `git diff` 给的是 `src/`——所以选择器(scope/)还要把源码展开成产物才看得见跨包依赖;
 //    这条边省掉的那一跳是「包内」。两者互补,不是替代。

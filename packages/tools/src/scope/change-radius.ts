@@ -19,7 +19,7 @@
  * 用例,映射见 `GATES_CASES`)。**边界在文件上,不在目录上**:目录是人的组织方式。
  *
  * 表**只在这个范围内是判据**。给 `apps/cli`、`packages/engine` 这类代码目录写规则是多余且
- * 有害的——图的结论永远比人写的更准,两份并存时人写的那份只会腐烂(ADR-0038 的落选条目)。
+ * 有害的——图的结论永远比人写的更准,两份并存时人写的那份只会腐烂。
  *
  * ── 三条不能让步的性质 ──
  *
@@ -441,8 +441,7 @@ export const probeApplies = (path: string): boolean => !isTestCaseFile(path);
  * 出现一个说不过去的形状:清单里明明写着 `.gitignore` / `.workspaces` 不用登记,而改了它们
  * `decide` 照样抛 `UnregisteredPathError`。清单在骗人,而骗的方向是"读的人以为已经放过"。
  *
- * 现在它由 `isIgnoredArea` 消费:命中这里的路径**不进选择**,并在 `excluded` 里留一条证据行
- * (ADR-0038 长期约束 7:「跳过必须有证据行」)。
+ * 现在它由 `isIgnoredArea` 消费:命中这里的路径**不进选择**,并在 `excluded` 里留一条证据行。
  */
 export const IGNORED_AREAS: readonly string[] = [
   ".git",
@@ -488,7 +487,7 @@ export const GATES_CASES: Readonly<Record<string, readonly string[]>> = {
   "packages/tools/src/gate/run-quickjs-coupling-gate.ts": ["quickjs-wasi 版本耦合断言"],
   // `gate/*.test.ts` 不在表里:测试文件本身由豁免交给依赖图(改它就是跑它),
   // 只有它们的**被测试物**上面那几行才需要 `-t`。
-  // `scan` 不是门禁而是一条观测(hld §2.2.7):用例名也写成了观测的样子,两处都得跟上。
+  // `scan` 不是门禁而是一条观测:用例名也写成了观测的样子,两处都得跟上。
   "packages/tools/src/gate/scan-gate.ts": ["变异 / 扫描只在夜间", "scan 观测可调通"],
   "packages/tools/src/gate/run-scan-gate.ts": ["变异 / 扫描只在夜间", "scan 观测可调通"],
 };
@@ -513,7 +512,7 @@ export interface Decision {
    */
   readonly gatesPatterns: readonly string[];
   /**
-   * **被放过、且必须点名打印**的路径,以及放过的理由(ADR-0038 长期约束 7:跳过必须有证据行)。
+   * **被放过、且必须点名打印**的路径,以及放过的理由。
    *
    * 与 `hits` 分开:那一条说的是"为什么跑了这些",这一条说的是"为什么**没**跑这些"。
    * 两者挤在一起时,读者分不清某个文件是被覆盖了还是被跳过了。
@@ -645,7 +644,7 @@ export const decide = (input: DecisionInput): Decision => {
    * 打印出来。
    */
   const gone = new Set([...deleted, ...renamedFrom]);
-  /** 被放过的路径 + 理由。ADR-0038 长期约束 7:跳过必须有证据行。 */
+  /** 被放过的路径 + 理由,用于打印证据行。 */
   const excluded: ExcludedPath[] = [];
 
   for (const path of input.paths) {

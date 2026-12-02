@@ -1,11 +1,9 @@
 /**
- * `check [--full] [--since=<ref>] [--print]`:agent 面前**唯一**的入口。
- *
- * 没有档位,没有「这次算哪一档」的判断留给人或模型:
+ * `check [--full] [--since=<ref>] [--print]`:
  *
  * ```
- * pnpm run check            # 改完就跑:按改动半径选,只跑与这次改动有关的东西
- * pnpm run check -- --full  # 收口:与 CI 同一条定义(`FULL_CHAIN`),再补齐默认计划里链没覆盖的部分
+ * pnpm run check            # 执行按改动半径选出的计划
+ * pnpm run check -- --full  # 执行与 CI 相同的 `FULL_CHAIN`,再补齐默认计划里链没覆盖的部分
  * ```
  *
  * ── 基准默认是**工作区**(`--since=HEAD`),不是 `main` ──
@@ -21,7 +19,7 @@
  * 探针并发跑(`PROBE_CONCURRENCY`),但结论按文件顺序重放:红的处方指向具体文件,
  * “先报哪个”不能靠完成次序。
  *
- * 三源合流由 ADR-0038 定下,优先级从硬到软:
+ * 改动半径合并三种来源,优先级从硬到软:
  *
  * 1. **代码改动交给依赖图**(`vitest related`)。前提是拿**产物路径**去问:跨包边指向 `dist/`,
  *    而 `git diff` 给的是 `src/`。
@@ -51,7 +49,7 @@
  * ── 计划只有一处构造 ──
  *
  * `runsFor({scripts, decision})` 是**唯一**的计划构造函数,`main` 只负责执行与打印。好处不是
- * 好看:计划于是可以在测试里对真实改动(`decide()`)算出来,再断言"收口计划收下了默认计划的
+ * 好看:计划于是可以在测试里对真实改动(`decide()`)算出来,再断言"`--full` 计划收下了默认计划的
  * 每一步"——也就是 `D ⊆ F`。`--full` 不用另写一条链,它跑 `fullPlan({chain: FULL_CHAIN, runs})`:
  * 先跑链,再补链没覆盖的 extras,并打印哪些因去重被跳过(`plan.ts` 的头注说明了判据)。
  *
@@ -201,7 +199,7 @@ const readScripts = (): Scripts =>
 /**
  * 未覆盖登记。格式:`<路径>  # <为什么现在不测>`,空行与 `#` 开头为注释。
  *
- * 它是**负债表**,不是清零目标(ADR-0038):能做到的是让债务可见,做不到的是让债务为零。
+ * 它是**负债表**,不是清零目标:能做到的是让债务可见,做不到的是让债务为零。
  * 登记不校验"理由是假的"——那要人判断;校验的是路径真实存在,否则这张表自己会腐烂。
  */
 const loadDebt = (): ReadonlyMap<string, string> => {
@@ -492,7 +490,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
     // 是同一句话,而两者的处方相反(一个是去干活,一个是去看分支)。
     process.stdout.write(
       `\n这次没有任何改动进判据(基准是工作区:与 \`HEAD\` 比)。\n` +
-        `已提交的改动不在里面:分支级判定用 \`--since=main\`,收口用 \`pnpm run check -- --full\`。\n`,
+        `已提交的改动不在里面:分支级判定用 \`--since=main\`。\n`,
     );
   }
 
@@ -606,7 +604,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
     }
   }
 
-  // 依据行:每个改动一条,**算出来的**、**看出来的**与**表里的**分开写(ADR-0038 §四)。
+  // 依据行:每个改动一条,**算出来的**、**看出来的**与**表里的**分开写。
   // "表里的"取 `ruleFor`——与选择用的是**同一份**归属,否则依据行会与决定对不上。
   const evidenceLines = files.map((path) => {
     const outputs = buildOutputsOf(path, workspaces);
@@ -662,7 +660,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
         `${decision.notBuilt.length > 3 ? " …" : ""}),静态映射失效,已退回全量\n`,
     );
   }
-  // 被放过的路径**必须逐条点名**(ADR-0038 长期约束 7)。只印计数等于没印:读者要知道
+  // 被放过的路径**必须逐条点名**。只印计数等于没印:读者要知道
   // "哪个文件这次没进判据、凭什么",而"跳过 3 个"回答不了这个。
   //
   // 这条也是本文件曾经最贵的一处困惑的来源:工作区里别人留下的文件报「路径没有归属」时,
@@ -752,7 +750,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
    * 代码的答案必须**逐个问**,不能拿整条链的结论代答。
    *
    * 「`test:all` 跑过了」不等于「有人看着这个文件」:全量跑的是既有用例,一个没人 import 的新
-   * 模块在它里面照样是零候选。这一步就是 ADR-0038 §六那条红线的落点。
+   * 模块在它里面照样是零候选。
    *
    * 代价是每个未观测文件一次 `test:related`(实测:零候选约 3s——其中几乎全是 vitest 自己的
    * 启动,与选中几条无关)。所以先把成本说在前面——不说的话,agent 会以为进程卡死然后去杀它。
@@ -846,7 +844,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
     );
   }
 
-  process.stdout.write(`\n按改动半径要跑的都绿了。收口用 \`pnpm run check -- --full\`。\n`);
+  process.stdout.write(`\n按改动半径要跑的都绿了。\n`);
   return 0;
 };
 
@@ -874,7 +872,7 @@ const reportUnobserved = (
 };
 
 /**
- * 薄壳:只有「自己被当成命令跑」时才执行,被 import 时**无副作用**(ADR-0038 长期约束一)。
+ * 薄壳:只有「自己被当成命令跑」时才执行,被 import 时**无副作用**。
  *
  * 这条守卫不是形式主义:`ci.test.ts` 会 `import` 本文件去读 `FULL_CHAIN` 与 `runsFor`,
  * 没有它,一次 import 就等于在这个进程里跑一遍整条链——而那条链里又有 import 本文件的测试,

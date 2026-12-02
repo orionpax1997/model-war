@@ -6,7 +6,7 @@
 #
 # ── 无凭证、离线可跑 ──
 # 全部 step 只有 checkout / setup / `pnpm install` / 命名脚本,没有一处凭证引用。
-# 版本与写法见 hld §2.2.7;pnpm 版本由 packageManager 决定。
+# 版本见 `packageManager`。
 
 name: fast
 
@@ -65,7 +65,7 @@ jobs:
       # 于是给链加一条腿 CI 不会跟、也没有断言会红。
       #
       # 现在 yaml 只出现一个名字 `check --full`;这条链自己住 `scope/check.ts` 的 `FULL_CHAIN`,
-      # 本地与 CI 同一个定义、同一措辞(ADR-0038「一条命令,没有档位」)。
+      # 本地与 CI 共用 `FULL_CHAIN`。
       #
       # ── 基准要比**对的**那个对象:PR 比它的 base 分支 ──
       # `check` 的口径是「从分叉点以来你改了什么」。PR 上那个分叉点是 **base 分支**,不是 `main`:

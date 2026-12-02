@@ -35,7 +35,7 @@ const SHELL_PLUMBING = /^(?:set -[a-z]+|mkdir -p|printf |cat |echo )/u;
 /**
  * `pnpm run <字面脚本名>`,脚本名允许 `:` 与 `-`(`gate:cross-process` 这种形态)。
  *
- * 允许尾随 `-- <flag>`:收口是 `pnpm run check -- --full`(ADR-0038「一条命令,没有档位」),
+ * 允许尾随 `-- <flag>`,例如 `pnpm run check -- --full`,
  * 而 `--` 之后只许出现**开关**——带空格或引号的实参一旦放进来,这一步就又变回"yaml 里写命令",
  * 链定义会分叉。
  *

@@ -7,7 +7,6 @@
 ```
 pnpm install          # prepare 会自动装 git hooks;漏装就补 pnpm run setup:hooks
 pnpm run build
-pnpm run verify  # 唯一收口命令:快反馈门禁 + 快速测试
 ```
 
 装好后用户面是 `modelwar`(仓库唯一 bin,八个子命令 gen / run / report / match / replay / render / verify / map-lint):
@@ -63,5 +62,5 @@ cp -a <有存档的仓库>/archive/. ./archive/
 
 ## 工作约定
 
-- 实现期间跑 `pnpm run quick`,收口跑 `pnpm run verify`;全量门禁(check / test:gates / test:slow / mutate 等)不是默认流程,按需跑(理由见 [AGENTS.md](AGENTS.md))。
+- 本地检查时机见 [AGENTS.md](AGENTS.md)。
 - 提交信息禁 `Co-Authored-By`(单作者,commit-msg hook 强制)。

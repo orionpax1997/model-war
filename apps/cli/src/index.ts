@@ -58,7 +58,7 @@ const splitAtCommand = (argv: readonly string[]): { head: string[]; tail: string
 /**
  * 命令面的入口,**可被 import**。返回退出码而不是写 `process.exitCode`。
  *
- * 拆成「函数 + 薄壳」是 ADR-0038 的第一条:测试文件 import 它,于是「测试 → 命令面 → 各包
+ * 拆成「函数 + 薄壳」让测试文件能直接 import 入口,于是「测试 → 命令面 → 各包
  * → 引擎」在依赖图上连成一条**真实的边**。在这之前,进程级用例只是 `spawn` 一个路径字符串,
  * 图上没有边——改引擎的 tick 循环,选择器不会选中任何一个 CLI 用例,而输出是全绿。
  *

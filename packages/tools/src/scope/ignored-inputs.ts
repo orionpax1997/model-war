@@ -54,7 +54,7 @@
  *   才有东西可读的依赖。
  *
  * 一句话:这道门禁保证的是「map 说出来的东西里没有一条是本机状态」,不是「map 说全了」。
- * 后半句是 recorder 与 `observe:inputs` 的活(ADR-0038 第三条),不在这里重复一遍。
+ * 后半句是 recorder 与 `observe:inputs` 的活,不在这里重复一遍。
  */
 
 import type { InputsMap } from "./test-inputs.ts";
