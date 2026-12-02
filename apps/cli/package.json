@@ -3,12 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "唯一用户面与唯一 bin(modelwar,hld §9)",
+  "description": "\u552f\u4e00\u7528\u6237\u9762\u4e0e\u552f\u4e00 bin(modelwar,hld \u00a79)",
   "bin": {
     "modelwar": "./dist/modelwar.mjs"
   },
   "scripts": {
-    "build": "tsc -b && esbuild dist/index.js --bundle --platform=node --format=esm --target=node24 --outfile=dist/modelwar.mjs && chmod +x dist/modelwar.mjs"
+    "build": "tsc -b && node dist/build-cli.js"
   },
   "dependencies": {
     "@model-war/engine": "workspace:*",
@@ -16,6 +16,8 @@
     "@model-war/replay": "workspace:*",
     "@model-war/runner": "workspace:*",
     "@model-war/schema": "workspace:*",
+    "@model-war/watch": "workspace:*",
+    "@napi-rs/canvas": "1.2.1",
     "ajv": "^8.20.0"
   }
 }

@@ -60,7 +60,7 @@
 
 #### 2.2.2 工程结构与构建
 
-- pnpm workspace(锁 lockfile);拓扑 = `apps/cli` + `packages/{schema,replay,engine,runner,gen,tools}`。
+- pnpm workspace(锁 lockfile);拓扑 = `apps/cli` + `packages/{schema,replay,engine,runner,gen,watch,tools}`。
 - **包间类型引用一律走 workspace `exports` 的 `types` 条件 + TypeScript project references(`tsc -b`);全仓库一处不写 `paths` 与 `baseUrl`。** `paths` 会把对方源码并进引用方的 program,`baseUrl` 已被 TypeScript 7 移除。**`tsc -b`(从仓库根)是唯一的类型闸门命令**——`tsc -b --noEmit` 不行(被引用项目不得禁用 emit)。
 - 库包纯 `tsc -b` 产物;两个例外:`tools` 只产 `.d.ts`(运行面是源码,§3.1);VM 内 runtime bundle(入库产物,§4.5)。CLI 用 esbuild 打成单文件。
 - **参赛脚本是单文件 script-mode TS,顶层声明一个 `loop()` 入口,不写 `export` / `import`**(validator 对二者直接报错)。入口签名的形态归契约面 `docs/rules-v2/api.md`;工程侧只留三条约束:单文件、无模块语法、入口名固定为 `loop`。理由:VM 以 `evalCode` 载入脚本模式 JS,带模块语法的产物在**载入期**就取 `SyntaxError`,连执行都进不去。
@@ -104,20 +104,20 @@
 
 门禁以**命名脚本**为唯一执行入口;CI 只复核不新断言,失败等价于命名脚本失败。
 
-| 归属层 | 入口 | 一句话 |
-| --- | --- | --- |
-| 编辑循环(每轮) | `quick` | `fmt` + lint + 禁浮点 + 预算结构;**输入就在编辑面上**,所以零构建 |
-| 编辑循环 → 收口 | `gate:static` | 另八道零构建门禁,输入是**入库事实**(依赖版本、文档、契约字节、rootfs、观测 map) |
-| 编辑循环 → 收口(测试) | `test` | unit + property;真 VM 与进程级 e2e **不在这里**(写完就一起跑是它们的代价) |
-| 按改动选范围 | `check`(改完)/ `check --full`(收口) | **一条命令,没有档位**;判据由改动算出、由观测补上、由表兜住(ADR-0038) |
-| 收口(每任务) | `verify` | `quick` + `gate:static` + `test:all`;CI 快链跑的就是这一条 |
-| 主流水线(PR 与合入) | `gate:types` | `tsc -b` + `oxlint --type-aware`;类型检查本身是绿的,拦住的违规全来自类型感知规则 |
-| 提交前 / 合并前全量 | `verify:wide` | `verify` + 类型感知 lint + 依赖巡航 + 声明即依赖 + 末尾复核组 |
-| 按需 → 夜间 | `verify:kernel` · `gate:selfproof` · `gate:cross-process` · `gate:limits` · `gate:budget:recheck` · `test:gates` · `test:slow` · `test:mutation` | 慢门禁与契约自证;**不进 `verify:wide`、也不进默认 `test`** |
-| 夜间总聚合(本地复现) | `nightly` | 与 `nightly.yml` 矩阵等价的一条命令;CI 仍逐腿跑,红在哪一腿是归因的一部分 |
-| 按需 → 夜间 | `mutate:<分片>` / `observe:scan` | 棘轮:低于本分片入库基线即红;`observe:scan` 只观测、不设红线 |
-| 按需(不进任何链) | `observe:lint` · `observe:test` · `observe:history` · `observe:mutation` | 诊断报告(规则命中 / 慢测试与不稳定用例 / 变异趋势 / 变异低分成因),只读观测、不改判据 |
-| 按需 → 夜间 | `observe:inputs` | 每个测试文件读过哪些文件,落 `test-inputs/inputs.json` 并入库;**比对即红**,只能显式重录 |
+| 归属层                | 入口                                                                                                                                             | 一句话                                                                                 |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| 编辑循环(每轮)        | `quick`                                                                                                                                          | `fmt` + lint + 禁浮点 + 预算结构;**输入就在编辑面上**,所以零构建                       |
+| 编辑循环 → 收口       | `gate:static`                                                                                                                                    | 另八道零构建门禁,输入是**入库事实**(依赖版本、文档、契约字节、rootfs、观测 map)        |
+| 编辑循环 → 收口(测试) | `test`                                                                                                                                           | unit + property;真 VM 与进程级 e2e **不在这里**(写完就一起跑是它们的代价)              |
+| 按改动选范围          | `check`(改完)/ `check --full`(收口)                                                                                                              | **一条命令,没有档位**;判据由改动算出、由观测补上、由表兜住(ADR-0038)                   |
+| 收口(每任务)          | `verify`                                                                                                                                         | `quick` + `gate:static` + `test:all`;CI 快链跑的就是这一条                             |
+| 主流水线(PR 与合入)   | `gate:types`                                                                                                                                     | `tsc -b` + `oxlint --type-aware`;类型检查本身是绿的,拦住的违规全来自类型感知规则       |
+| 提交前 / 合并前全量   | `verify:wide`                                                                                                                                    | `verify` + 类型感知 lint + 依赖巡航 + 声明即依赖 + 末尾复核组                          |
+| 按需 → 夜间           | `verify:kernel` · `gate:selfproof` · `gate:cross-process` · `gate:limits` · `gate:budget:recheck` · `test:gates` · `test:slow` · `test:mutation` | 慢门禁与契约自证;**不进 `verify:wide`、也不进默认 `test`**                             |
+| 夜间总聚合(本地复现)  | `nightly`                                                                                                                                        | 与 `nightly.yml` 矩阵等价的一条命令;CI 仍逐腿跑,红在哪一腿是归因的一部分               |
+| 按需 → 夜间           | `mutate:<分片>` / `observe:scan`                                                                                                                 | 棘轮:低于本分片入库基线即红;`observe:scan` 只观测、不设红线                            |
+| 按需(不进任何链)      | `observe:lint` · `observe:test` · `observe:history` · `observe:mutation`                                                                         | 诊断报告(规则命中 / 慢测试与不稳定用例 / 变异趋势 / 变异低分成因),只读观测、不改判据   |
+| 按需 → 夜间           | `observe:inputs`                                                                                                                                 | 每个测试文件读过哪些文件,落 `test-inputs/inputs.json` 并入库;**比对即红**,只能显式重录 |
 
 > **快反馈优先**:`gate:types` 进主流水线、不进 `verify`——本地每轮都跑一遍全仓类型感知 lint,agent 就会「写完一起跑」。**门禁耗时是基线不是承诺**:本文不记具体秒数,否则后来者会为了凑数字去改覆盖面,那比慢几秒坏得多。
 > **分层省的是「平时」,不是「合并前」**:把全部测试拆成几个入口单独跑**反而更慢**(每个入口一次 vitest 启动,还丢掉跨族并行)。所以 `verify` 仍一次跑全;分层只回答「这次改动该付多少」——这也正是 `check` 存在的理由。
@@ -169,14 +169,14 @@
 
 **两个沙箱不是一件事,名字必须分开**:§5 讲的是**对局沙箱**(每方一个 QuickJS VM,同进程内、不给能力);本节讲**生成期沙箱**(模型在生成期执行 bash 的那层进程隔离)。混称会让「对照 §5 核对威胁模型」变成核对错了靶子。执行器选型归 ADR-0033,本节只留威胁与不可破坏约束。
 
-| #   | 威胁                                  | 防线                                                                                      | 边界                                                                                                                                                              |
-| --- | ------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T1  | 模型读到引擎源码或试跑入口,自己跑一遍 | 根文件系统从空开始,只挂入库 rootfs + 薄壳 + 只读契约;仓库路径与引擎不出现                 | 任何一条「沙箱内必须可读」的例外都会重新打开 T1                                                                                                                   |
-| T2  | 绕过配额(超次调用受限工具)            | 受限工具(**不在沙箱里**,宿主按调用次数计;沙箱只有 `bash` 与入库 rootfs) | 宿主不信请求参数,只信自己记的次数。工具清单的真源是 `packages/schema/src/tool-channel.ts` 的 `TOOL_NAMES` |
-| T3  | 后台进程活过一步(`cmd &`)             | PID 命名空间在步结束时回收整棵进程树                                                      | 一步之内合法(`cmd & sleep 1; wait` 是正常写法)                                                                                                                    |
-| T4  | 联网(外传契约、拉取外部依赖)          | 网络命名空间独立,连 loopback 都没有                                                       | 也让通道无法走 TCP,只能走继承 fd                                                                                                                                  |
-| T5  | 评测后改写交付物                      | 每步全新进程树;候选在提交时由宿主快照                                                     | 快照时点由宿主决定,不由沙箱决定                                                                                                                                   |
-| T6  | 资源耗尽(fork bomb、无限分配)         | 每步 shell 包一层逐进程 `ulimit`;墙钟到点杀整棵进程树                                     | 逐进程额度不等于聚合额度,能拖慢而不能根除(ADR-0033 残余风险 1)                                                                                                    |
+| #   | 威胁                                  | 防线                                                                      | 边界                                                                                                      |
+| --- | ------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| T1  | 模型读到引擎源码或试跑入口,自己跑一遍 | 根文件系统从空开始,只挂入库 rootfs + 薄壳 + 只读契约;仓库路径与引擎不出现 | 任何一条「沙箱内必须可读」的例外都会重新打开 T1                                                           |
+| T2  | 绕过配额(超次调用受限工具)            | 受限工具(**不在沙箱里**,宿主按调用次数计;沙箱只有 `bash` 与入库 rootfs)   | 宿主不信请求参数,只信自己记的次数。工具清单的真源是 `packages/schema/src/tool-channel.ts` 的 `TOOL_NAMES` |
+| T3  | 后台进程活过一步(`cmd &`)             | PID 命名空间在步结束时回收整棵进程树                                      | 一步之内合法(`cmd & sleep 1; wait` 是正常写法)                                                            |
+| T4  | 联网(外传契约、拉取外部依赖)          | 网络命名空间独立,连 loopback 都没有                                       | 也让通道无法走 TCP,只能走继承 fd                                                                          |
+| T5  | 评测后改写交付物                      | 每步全新进程树;候选在提交时由宿主快照                                     | 快照时点由宿主决定,不由沙箱决定                                                                           |
+| T6  | 资源耗尽(fork bomb、无限分配)         | 每步 shell 包一层逐进程 `ulimit`;墙钟到点杀整棵进程树                     | 逐进程额度不等于聚合额度,能拖慢而不能根除(ADR-0033 残余风险 1)                                            |
 
 不可破坏的约束:
 
@@ -198,6 +198,7 @@
 | `engine`   | 确定性内核 + 沙箱                                         | 除 `node:crypto` 外禁一切 `node:*`;不做磁盘 I/O                                           |
 | `runner`   | 赛季调度、进程池、排名、报告、叙事战报                    | **不得 import `engine`**:只以子进程 + 文件消费                                            |
 | `gen`      | 脚本生成管线(离线)                                        | 唯一联网包,永不进对局进程;不 import 引擎或赛季调度器                                      |
+| `watch`    | 观战渲染:单场回放 + 地图 → mp4                            | 只依赖 `schema` + `replay`;只读回放与地图,不跑引擎;引第三方绘图/编码后端                  |
 | `tools`    | 仓库自用静态校验器、门禁脚本、生成器                      | 以源码形态执行(`emitDeclarationOnly`),不产 JS、不设 bin;只允许 import `schema` 这一个根包 |
 | `apps/cli` | 唯一用户面与唯一 bin                                      | 只做路由;ajv 校验实例只在这一处                                                           |
 
@@ -209,14 +210,15 @@
 
 ```
 schema ←── replay ←── engine ←── apps/cli
-   ↑                    ↑           ↑
+   ↑         ↑          ↑           ↑
+   │         └ watch ───┤           │
    └──────── runner ────┘           │
    └──────── gen ───────────────────┘
 
 packages/tools ──→ @model-war/schema
 ```
 
-- `schema` 只含类型、常量与 JSON Schema;`replay` 只依赖 `schema`;**库包一律不得含 `bin`**,唯一 bin 在 `apps/cli`。
+- `schema` 只含类型、常量与 JSON Schema;`replay` 只依赖 `schema`;`watch` 只依赖 `schema` 与 `replay`(`load` 是动态 import,主命令面不碰它的绘图后端);**库包一律不得含 `bin`**,唯一 bin 在 `apps/cli`。
 - `runner` 与报告/叙事代码**不得 import `engine`**;`engine` 不 import `runner`/`gen`;`gen` 禁 import 任何 result 类型。
 - `engine` 内除 `node:crypto` 外禁一切 `node:*`;内部单向:`world → driver → processor → replay-writer`、`world → snapshot → runner → sandbox-runtime`。
 - `sandbox-runtime` 不 import 宿主代码,只消费 `schema` 生成的常量/API 名表。
@@ -384,7 +386,7 @@ v0 采用 `quickjs-wasi`(MIT、零第三方依赖),版本**精确锁版**到根 
 | 脚本入口   | 静态校验器         | 产物顶层必须声明一个引擎取得到的 `loop` 函数;顶层 `let` / `const` 的 `loop` 落在全局词法环境里,引擎取不到,一律拒                       |
 | 模块系统   | 静态校验器         | 禁 `export` / `import` / 动态 `import()` / `require` / 动态 `eval`                                                                     |
 | 名字级禁令 | 静态校验器         | `__*` 前缀全禁;禁 `Date`、`Math.random`、`performance`、`queueMicrotask` 等确定性污染源                                                |
-| API 误用   | **真源包的类型面** | 符号表给不出签名;承载方是公开的 `.d.ts` 类型面                   |
+| API 误用   | **真源包的类型面** | 符号表给不出签名;承载方是公开的 `.d.ts` 类型面                                                                                         |
 | 脚本体积   | 静态校验器         | 量测**编译后产物的字节数**;每轮迭代只提示不拦,冻结期才拦                                                                               |
 
 **五条规则统一跑在编译产物上,不在原始 TS 上跑**:模块语法、桥前缀、禁列、脚本入口在编译后仍逐条可判定,而在原始 TS 上跑会漏掉类型断言与类型标注这类 TS 特有形态。落点在**解析层**(`lang: "js"` + `.js` 文件名):任何一处漏传源形态,判据就会静默变宽——而**变宽正是这条要消除的方向**。
@@ -497,6 +499,7 @@ archive/<modelSlug>/<runId>/
 | `modelwar report [--model <slug>] [--run-id <id>] [--json]`                                              | runner          | 只读生成记录摘要;不联网                                                                                                                                                                                                                                      |
 | `modelwar match <input.json>`                                                                            | engine          | 执行一个对局(runner 与调试都走这条路径)                                                                                                                                                                                                                      |
 | `modelwar replay <replay.jsonl>`                                                                         | replay          | 终端 ASCII 回放,单步/暂停;只读回放,**不依赖 engine**                                                                                                                                                                                                         |
+| `modelwar render <replay.jsonl> -o <out.mp4> [--mode even\|skip] [--root <仓库根>]`                      | watch           | 观战渲染:单场回放 + 地图 → mp4(1080p / 30fps / h264);只读回放与地图,**不重跑引擎**;落 `frames.manifest.json` 供字幕/解说层消费                                                                                                                               |
 | `modelwar verify <replay.jsonl>`                                                                         | engine + replay | 重新执行并逐 tick hash 比对                                                                                                                                                                                                                                  |
 | `modelwar map-lint <maps/>`                                                                              | apps/cli        | 地图对称性与合法性校验                                                                                                                                                                                                                                       |
 
@@ -532,27 +535,27 @@ archive/<modelSlug>/<runId>/
 
 验收不写在需求编号里,而是写在**能被跑出来的东西**上:
 
-| 验收面 | 落点 |
-| --- | --- |
-| 重放确定性 | `packages/engine/src/determinism.test.ts` · `packages/replay/src/state-hash.prop.ts` · `modelwar verify` |
-| 四方对等 | `modelwar map-lint` · `apps/cli/src/map-lint/map-lint.test.ts` |
-| 只读隔离 | `packages/engine/src/snapshot/read-only-isolation.test.ts` |
-| 沙箱与预算 | `packages/engine/src/sandbox.test.ts` · `packages/engine/src/budget-mismatch.test.ts` · `gate:budget` · `gate:budget:recheck` |
-| 生成期沙箱执行器 | `verify:kernel`(七件事:preflight / 出不了网 / `cmd &` 不残留 / rootfs 漂移 / coreutils 最小调用 / 敲不到宿主工具名 / 宿主分派跑通一次 `check`) · `packages/gen/src/agent/sandbox/preflight.ts` |
-| 沙箱内容物可钉 | `gate:rootfs` · `packages/gen/sandbox-rootfs/PROVENANCE.md` |
-| 模型知道自己有什么命令 | `gate:prompt:commands` · `gate:prompt:tools` · `packages/tools/src/prompt-commands.test.ts` · `packages/tools/src/prompt-tools.test.ts` |
-| 宿主工具面 | `packages/gen/src/agent/host/dispatcher.test.ts` · `verify:kernel` |
-| 动作协议与收工命令 | `packages/gen/src/agent/action.test.ts` · `dispatcher.test.ts` · `loop.test.ts` · `identity.test.ts` |
-| 测试不依赖本机状态 | `gate:ignored-inputs` · `packages/tools/src/scope/ignored-inputs.test.ts` |
-| 契约可读性 | `benchmarks/` · `gate:selfproof` |
-| 可追溯与复算 | `apps/cli/src/validator.test.ts` · `packages/runner/src/scheduler.test.ts` · `packages/runner/src/archive-report.test.ts` |
-| 评测网格与选拔复算 | `packages/runner/src/trial-plan.test.ts` · `selection-grid.test.ts` · `archive-report-v2.test.ts` |
-| 一次 `evaluate` 真跑满一张网格 | `apps/cli/src/gen-cli.test.ts` |
-| 状态与数值确定性 | `packages/replay/src/state-hash.prop.ts` · `state-hash.test.ts` · `gate:no-float` |
-| 陪练身份与自指标记 | `packages/runner/src/archive-report-steps.test.ts`(v3 候选旁挂 `.grid.json` 的四份身份与「未记录」) |
-| 档案形状版本与旧档读兼容 | `apps/cli/src/archive-v3.test.ts` · `packages/runner/src/fixtures/archive/README.md` |
-| 传输韧性与限流处置 | `packages/gen/src/retry.test.ts` · `pipeline.test.ts` · `run.test.ts` |
-| 步级度量与受污染分层 | `packages/runner/src/archive-report-steps.test.ts` · `archive-report-v2.test.ts` |
+| 验收面                         | 落点                                                                                                                                                                                           |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 重放确定性                     | `packages/engine/src/determinism.test.ts` · `packages/replay/src/state-hash.prop.ts` · `modelwar verify`                                                                                       |
+| 四方对等                       | `modelwar map-lint` · `apps/cli/src/map-lint/map-lint.test.ts`                                                                                                                                 |
+| 只读隔离                       | `packages/engine/src/snapshot/read-only-isolation.test.ts`                                                                                                                                     |
+| 沙箱与预算                     | `packages/engine/src/sandbox.test.ts` · `packages/engine/src/budget-mismatch.test.ts` · `gate:budget` · `gate:budget:recheck`                                                                  |
+| 生成期沙箱执行器               | `verify:kernel`(七件事:preflight / 出不了网 / `cmd &` 不残留 / rootfs 漂移 / coreutils 最小调用 / 敲不到宿主工具名 / 宿主分派跑通一次 `check`) · `packages/gen/src/agent/sandbox/preflight.ts` |
+| 沙箱内容物可钉                 | `gate:rootfs` · `packages/gen/sandbox-rootfs/PROVENANCE.md`                                                                                                                                    |
+| 模型知道自己有什么命令         | `gate:prompt:commands` · `gate:prompt:tools` · `packages/tools/src/prompt-commands.test.ts` · `packages/tools/src/prompt-tools.test.ts`                                                        |
+| 宿主工具面                     | `packages/gen/src/agent/host/dispatcher.test.ts` · `verify:kernel`                                                                                                                             |
+| 动作协议与收工命令             | `packages/gen/src/agent/action.test.ts` · `dispatcher.test.ts` · `loop.test.ts` · `identity.test.ts`                                                                                           |
+| 测试不依赖本机状态             | `gate:ignored-inputs` · `packages/tools/src/scope/ignored-inputs.test.ts`                                                                                                                      |
+| 契约可读性                     | `benchmarks/` · `gate:selfproof`                                                                                                                                                               |
+| 可追溯与复算                   | `apps/cli/src/validator.test.ts` · `packages/runner/src/scheduler.test.ts` · `packages/runner/src/archive-report.test.ts`                                                                      |
+| 评测网格与选拔复算             | `packages/runner/src/trial-plan.test.ts` · `selection-grid.test.ts` · `archive-report-v2.test.ts`                                                                                              |
+| 一次 `evaluate` 真跑满一张网格 | `apps/cli/src/gen-cli.test.ts`                                                                                                                                                                 |
+| 状态与数值确定性               | `packages/replay/src/state-hash.prop.ts` · `state-hash.test.ts` · `gate:no-float`                                                                                                              |
+| 陪练身份与自指标记             | `packages/runner/src/archive-report-steps.test.ts`(v3 候选旁挂 `.grid.json` 的四份身份与「未记录」)                                                                                            |
+| 档案形状版本与旧档读兼容       | `apps/cli/src/archive-v3.test.ts` · `packages/runner/src/fixtures/archive/README.md`                                                                                                           |
+| 传输韧性与限流处置             | `packages/gen/src/retry.test.ts` · `pipeline.test.ts` · `run.test.ts`                                                                                                                          |
+| 步级度量与受污染分层           | `packages/runner/src/archive-report-steps.test.ts` · `archive-report-v2.test.ts`                                                                                                               |
 
 这张表**不由门禁守,是导航不是承诺**:判定以落点本身为准,表只回答「去哪里找」。曾有一道 `gate:landings` 逐行验落点的存在性,已删除——它要 658 行判据 + 14 条用例来维护,而它能验的只有「token 存在」,防不了「表里写的那件事其实没被验」。**所以每格只写落点,不写它断言什么**;写了就会与落点分叉,而分叉之后没有任何东西会响。
 

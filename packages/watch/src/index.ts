@@ -1,0 +1,55 @@
+/**
+ * watch 包:观战渲染(单场回放 + 地图 → mp4)。
+ *
+ * ── 它为什么是独立包而不是 `replay` 的一部分 ──
+ *
+ * `replay` 包的身份是「回放格式 + 解析 + stateHash 原语」,对外承诺的是一条**纯读入**的边
+ * (hld §3.1)。观战渲染要读地图文件、要 spawn `ffmpeg`、要引 `@napi-rs/canvas`——这三样任何一样
+ * 放进 `replay` 都会把那条边掰弯,而 `replay` 的依赖门禁正是这么写的
+ * (`.dependency-cruiser.js` 的 `replay-may-only-depend-on-schema`)。所以渲染住在新包,
+ * 依赖方向是 `schema ← replay ← watch`,单向。
+ *
+ * ── 它不依赖引擎 ──
+ *
+ * 观战视频读的是**回放**,不是重新跑一遍对局(hld §3.1 的「回放可复算」那一侧)。
+ * 因此本包不 import `engine`,也不 import `runner`。
+ *
+ * ── 这个文件导出的东西分三层 ──
+ *
+ * 1. **事实层**(纯函数,可单测):时间映射、逐帧切片、帧元数据;
+ * 2. **绘制层**(吃 canvas,输出 PNG):把一帧画成一张图;
+ * 3. **处理器**(`renderWatchVideo`):参数解析、读盘、串起前两层、spawn `ffmpeg`。
+ */
+
+export { durationSecOf, FPS, framesOf, type TimelineFrame, type TimelineMode } from "./timeline.js";
+
+export {
+  colorOfSeat,
+  findMapByHash,
+  MapLookupError,
+  NEUTRAL_COLOR,
+  resultOf,
+  SEAT_COLORS,
+  seatsOf,
+  subjectOwnerOf,
+  type FrameView,
+  type SeatView,
+} from "./replay-frame.js";
+
+export { renderManifestOf, type FrameManifest, type RenderManifest } from "./manifest.js";
+
+export {
+  FRAME_HEIGHT,
+  FRAME_WIDTH,
+  createSurface,
+  encodePng,
+  paintFrame,
+  registerFont,
+  shortModelName,
+  type Paint,
+  type Surface,
+} from "./draw.js";
+
+export { loadRenderRules, RulesetLookupError, type RenderRules } from "./rules.js";
+
+export { renderWatchVideo, USAGE } from "./render.js";

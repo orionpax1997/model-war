@@ -10,7 +10,7 @@ pnpm run build
 pnpm run verify  # 唯一收口命令:快反馈门禁 + 快速测试
 ```
 
-装好后用户面是 `modelwar`(仓库唯一 bin,七个子命令 gen / run / report / match / replay / verify / map-lint):
+装好后用户面是 `modelwar`(仓库唯一 bin,八个子命令 gen / run / report / match / replay / render / verify / map-lint):
 
 ```
 node apps/cli/dist/modelwar.mjs --help
@@ -51,6 +51,7 @@ cp -a <有存档的仓库>/archive/. ./archive/
 | packages/schema | 类型 / 常量 / 参数 key / JSON Schema 的唯一真源 |
 | packages/engine | 确定性内核 + quickjs-wasi 沙箱                  |
 | packages/replay | 回放格式与 stateHash 原语                       |
+| packages/watch  | 观战渲染:单场回放 + 地图 → mp4(只读,不跑引擎) |
 | packages/runner | 赛季调度、进程池、排名、报告、叙事战报          |
 | packages/gen    | 脚本生成管线(唯一联网包,永不进对局进程)         |
 | packages/tools  | 仓库自用门禁脚本与生成器(以源码执行,不进 dist)  |

@@ -31,11 +31,11 @@ afterAll(() => {
   cli.dispose();
 });
 
-it("帮助信息列出全部六条子命令", () => {
+it("帮助信息列出全部子命令", () => {
   const result = cli.run(["--help"]);
   expect(result.status).toBe(0);
-  for (const command of COMMANDS) {
-    expect(result.stdout).toContain(`modelwar ${command}`);
+  for (const { name } of COMMANDS) {
+    expect(result.stdout).toContain(`modelwar ${name}`);
   }
 });
 
@@ -45,11 +45,13 @@ it("未知子命令非零退出", () => {
   expect(result.stderr).toContain("未知子命令");
 });
 
-it("六条子命令都登记在册(帮助之外的入口也存在)", { timeout: 30_000 }, () => {
-  for (const command of COMMANDS) {
-    const result = cli.run([command, "--help"]);
-    expect(result.status, `${command} --help 应当成功`).toBe(0);
-    expect(result.stdout).toContain(`modelwar ${command}`);
+it("每条子命令都登记在册(帮助之外的入口也存在)", { timeout: 60_000 }, () => {
+  // 遍历的是 `commands.ts` 的**真实登记表**(`cli-harness` 原样再导出),不是手抄的名字清单:
+  // 手抄那份漏过 `report`,于是「每条都登记在册」这句话一直是假话。
+  for (const { name } of COMMANDS) {
+    const result = cli.run([name, "--help"]);
+    expect(result.status, `${name} --help 应当成功`).toBe(0);
+    expect(result.stdout).toContain(`modelwar ${name}`);
   }
 });
 

@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "fingerprint": "c0e6ce1420f10bc9",
+  "fingerprint": "8d1f0aff450a06a9",
   "files": {
     "apps/cli/src/agent-session-archive.test.ts": [
       "packages/tools/src/ast.ts",
@@ -19,6 +19,10 @@
       "packages/tools/src/validate/run-validate-script.ts",
       "rulesets/v2.json",
       "tsconfig.scripts.json"
+    ],
+    "apps/cli/src/build-cli.test.ts": [
+      "apps/cli/dist/build-externals.js",
+      "apps/cli/dist/bundle-cli.js"
     ],
     "apps/cli/src/cli-benchmark.test.ts": [
       "benchmarks/cell-a-melee-pressure/script.js",
@@ -442,6 +446,10 @@
       "apps/cli/dist/archive-v3.test.js",
       "apps/cli/dist/args.js",
       "apps/cli/dist/args.test.js",
+      "apps/cli/dist/build-cli.js",
+      "apps/cli/dist/build-cli.test.js",
+      "apps/cli/dist/build-externals.js",
+      "apps/cli/dist/bundle-cli.js",
       "apps/cli/dist/cli-benchmark.test.js",
       "apps/cli/dist/cli-harness.js",
       "apps/cli/dist/cli-match.test.js",
@@ -750,7 +758,21 @@
       "packages/schema/dist/trial-plan.js",
       "packages/schema/dist/trial-plan.test.js",
       "packages/schema/dist/usage-evidence.js",
-      "packages/schema/package.json"
+      "packages/schema/package.json",
+      "packages/watch/dist/draw.js",
+      "packages/watch/dist/draw.test.js",
+      "packages/watch/dist/index.js",
+      "packages/watch/dist/manifest.js",
+      "packages/watch/dist/manifest.test.js",
+      "packages/watch/dist/render.js",
+      "packages/watch/dist/render.test.js",
+      "packages/watch/dist/replay-frame.js",
+      "packages/watch/dist/replay-frame.test.js",
+      "packages/watch/dist/rules.js",
+      "packages/watch/dist/rules.test.js",
+      "packages/watch/dist/timeline.js",
+      "packages/watch/dist/timeline.test.js",
+      "packages/watch/package.json"
     ],
     "packages/engine/src/determinism.test.ts": [
       "maps/open-clash.json",
@@ -852,6 +874,10 @@
       "apps/cli/dist/archive-v3.test.js",
       "apps/cli/dist/args.js",
       "apps/cli/dist/args.test.js",
+      "apps/cli/dist/build-cli.js",
+      "apps/cli/dist/build-cli.test.js",
+      "apps/cli/dist/build-externals.js",
+      "apps/cli/dist/bundle-cli.js",
       "apps/cli/dist/cli-benchmark.test.js",
       "apps/cli/dist/cli-harness.js",
       "apps/cli/dist/cli-match.test.js",
@@ -1156,7 +1182,21 @@
       "packages/schema/dist/trial-plan.js",
       "packages/schema/dist/trial-plan.test.js",
       "packages/schema/dist/usage-evidence.js",
-      "packages/schema/package.json"
+      "packages/schema/package.json",
+      "packages/watch/dist/draw.js",
+      "packages/watch/dist/draw.test.js",
+      "packages/watch/dist/index.js",
+      "packages/watch/dist/manifest.js",
+      "packages/watch/dist/manifest.test.js",
+      "packages/watch/dist/render.js",
+      "packages/watch/dist/render.test.js",
+      "packages/watch/dist/replay-frame.js",
+      "packages/watch/dist/replay-frame.test.js",
+      "packages/watch/dist/rules.js",
+      "packages/watch/dist/rules.test.js",
+      "packages/watch/dist/timeline.js",
+      "packages/watch/dist/timeline.test.js",
+      "packages/watch/package.json"
     ],
     "packages/gen/src/failure.test.ts": [
       "rulesets/v2.json"
@@ -1337,7 +1377,8 @@
       "packages/replay/tsconfig.json",
       "packages/runner/tsconfig.json",
       "packages/schema/tsconfig.json",
-      "packages/tools/tsconfig.json"
+      "packages/tools/tsconfig.json",
+      "packages/watch/tsconfig.json"
     ],
     "packages/tools/src/contract-package.test.ts": [
       "docs/rules-v2/README.md"
@@ -1579,7 +1620,8 @@
       "packages/replay/tsconfig.json",
       "packages/runner/tsconfig.json",
       "packages/schema/tsconfig.json",
-      "packages/tools/tsconfig.json"
+      "packages/tools/tsconfig.json",
+      "packages/watch/tsconfig.json"
     ],
     "packages/tools/src/scope/record-inputs-setup.test.ts": [
       "apps/cli/tsconfig.json",
@@ -1588,7 +1630,8 @@
       "packages/replay/tsconfig.json",
       "packages/runner/tsconfig.json",
       "packages/schema/tsconfig.json",
-      "packages/tools/tsconfig.json"
+      "packages/tools/tsconfig.json",
+      "packages/watch/tsconfig.json"
     ],
     "packages/tools/src/scope/related-probe.test.ts": [
       "package.json"
@@ -1606,6 +1649,7 @@
       "packages/tools/src/scope/run-inputs.ts",
       "packages/tools/src/scope/test-inputs.ts",
       "packages/tools/tsconfig.json",
+      "packages/watch/tsconfig.json",
       "test-inputs/inputs.json",
       "vitest.config.ts",
       "vitest.record-inputs.setup.ts"
@@ -1626,6 +1670,7 @@
       "packages/tools/src/scope/run-inputs.ts",
       "packages/tools/src/scope/test-inputs.ts",
       "packages/tools/tsconfig.json",
+      "packages/watch/tsconfig.json",
       "test-inputs/inputs.json",
       "vitest.config.ts",
       "vitest.record-inputs.setup.ts"
@@ -1676,6 +1721,21 @@
     "packages/tools/src/vitest/kernel-guard.test.ts": [
       "vitest.config.ts",
       "vitest.kernel-guard.setup.ts"
+    ],
+    "packages/watch/src/render.test.ts": [
+      "maps/corridor-split.json",
+      "maps/fortress-core.json",
+      "maps/open-clash.json",
+      "rulesets/v2.json"
+    ],
+    "packages/watch/src/replay-frame.test.ts": [
+      "maps/corridor-split.json",
+      "maps/fortress-core.json",
+      "maps/open-clash.json"
+    ],
+    "packages/watch/src/rules.test.ts": [
+      "rulesets/v1.json",
+      "rulesets/v2.json"
     ]
   }
 }

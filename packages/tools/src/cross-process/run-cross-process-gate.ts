@@ -51,7 +51,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { build } from "esbuild";
@@ -125,6 +125,25 @@ const TSC = join(repoRoot, "node_modules/typescript/bin/tsc");
  * 备齐真沙箱复算需要的那份 CLI 产物:先 `tsc -b`(工作区包的 `exports` 指向 `dist/`),再 esbuild
  * 打一份单文件 bundle。返回 `null` 表示成功,否则返回一句可读的失败缘由。
  */
+/**
+ * 从 `apps/cli/src/build-externals.ts` 的源码里取 `CLI_BUILD_EXTERNALS` 的字符串项。
+ *
+ * 读源码而不是 import:依赖门禁只许本包 import `schema`。读不到(或那一行被改名)时返回空数组
+ * 并按**失败**处理——空数组会让 esbuild 去内联原生绑定,构建当场炸在 `.node` 上,
+ * 那比静默放行好:它红在构建的第一步。
+ */
+const cliBuildExternals = (): readonly string[] => {
+  const source = readFileSync(join(repoRoot, "apps/cli/src/build-externals.ts"), "utf8");
+  const arrayBody = /CLI_BUILD_EXTERNALS[^=]*=\s*\[([^\]]*)\]/.exec(source)?.[1];
+  if (arrayBody === undefined) {
+    throw new Error(
+      "apps/cli/src/build-externals.ts 里读不到 CLI_BUILD_EXTERNALS 的字面量数组:" +
+        "那份清单是 esbuild externals 的唯一真源,读不到就必须停下来,不能按空清单去内联原生绑定",
+    );
+  }
+  return [...arrayBody.matchAll(/"([^"]+)"/g)].map((match) => match[1] ?? "");
+};
+
 const buildCliBundle = async (outfile: string): Promise<string | null> => {
   const typecheck = run(process.execPath, [TSC, "-b", "--pretty", "false"]);
   if (typecheck.status !== 0) {
@@ -138,6 +157,11 @@ const buildCliBundle = async (outfile: string): Promise<string | null> => {
       format: "esm",
       target: "node24",
       outfile,
+      // 这份清单的**家**在 `apps/cli/src/build-externals.ts`(那头注了为什么这些包不能内联:
+      // `@napi-rs/canvas` 带按平台分包的 `.node` 绑定,esbuild 没有它的 loader)。本包不能
+      // import 它——`packages/tools` 只许依赖 `schema` 这一个根包——所以**读**它的源码取值,
+      // 而不是再抄一份清单:抄一份的话,CLI 那头加一项就只剩这条夜间门禁红,归因极差。
+      external: [...cliBuildExternals()],
       logLevel: "silent",
     });
   } catch (cause) {
@@ -275,7 +299,16 @@ const tickCountOf = (replay: string): number =>
 const main = async (argv: readonly string[]): Promise<number> => {
   const options = parseArgs(argv);
   const scratch = mkdtempSync(join(tmpdir(), "model-war-cross-process-"));
-  const bundlePath = join(scratch, "modelwar.mjs");
+  // 产物必须落在能解析 external 依赖的地方(理由见 `buildCliBundle` 的 `external` 注释):
+  // 放在 `tmpdir()` 下时那条 `node_modules` 链上什么都没有,症状是「构建成功、进程 A 一跑就
+  // `ERR_MODULE_NOT_FOUND`」——而它看起来像样本装配错了。宿主侧的 `node_modules` 是它本来就
+  // 该用的那一棵,与 `apps/cli` 自己的产物同一条链。
+  const bundlePath = join(
+    repoRoot,
+    "apps/cli/node_modules/.cache",
+    `cross-process-${basename(scratch)}.mjs`,
+  );
+  mkdirSync(dirname(bundlePath), { recursive: true });
   try {
     const buildFailure = await buildCliBundle(bundlePath);
     if (buildFailure !== null) {
@@ -368,6 +401,9 @@ const main = async (argv: readonly string[]): Promise<number> => {
     } else {
       rmSync(scratch, { recursive: true, force: true });
     }
+    // 产物与临时 root 分开住(理由见 `bundlePath` 那处注释),所以**单独**清:漏掉这一句
+    // 就在 `node_modules/.cache` 下留一份几 MB 的 bundle,而下次构建不会因它变红。
+    rmSync(bundlePath, { force: true });
   }
 };
 

@@ -69,6 +69,7 @@ const E2E_TESTS = [
   "apps/cli/src/selection/grid-selection.test.ts",
   "apps/cli/src/trial/run-trial-script.test.ts",
   "apps/cli/src/optimization-cli.test.ts",
+  "apps/cli/src/build-cli.test.ts",
 ];
 
 /**

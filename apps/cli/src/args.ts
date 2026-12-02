@@ -13,7 +13,16 @@
  * 本格只回答「一个带值的 flag 该怎么摘」,值摘出来之后**谁读它**由各子命令自己决定。
  * 于是 `--observations`(`trial/run-trial-script.ts` 用;gen 私有协议的一半)出现在
  * `match --observations x` 里也只是被摘走、不生效——与 `--root` 出现在试跑入口里同理。
- * 一个子命令要新增带值 flag 时在这里登记它(解析形状只有一家),而不是自己去扫 argv。
+ *
+ * ── 什么该登记在这里,什么不该 ──
+ *
+ * **多个子命令共用的 flag**进这张表(`--root` 有五个子命令读)。只被一个子命令用的 flag
+ * **不进来**:登记它会让其余子命令的解析器也认一个自己不处理的开关,而「认了但不生效」
+ * 正是这个文件在防的形状。那种 flag 由该子命令自己解析——`gen` 的 `--config` /
+ * `--model`(`packages/gen/src/run.ts` 的 `parseGenArgs`)、`run` 的 `--config`
+ * (`packages/runner/src/scheduler.ts` 的 `parseRunArgs`)、`render` 的 `-o` / `--mode`
+ * (`packages/watch/src/render.ts` 的 `parseOptions`)都是这样,且都按同一条纪律:
+ * 未知 flag 与缺值都要报错,不许静默放行。
  *
  * ── 值必须不以 `-` 开头,否则不给 ──
  *
