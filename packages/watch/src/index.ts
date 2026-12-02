@@ -21,11 +21,26 @@
  * 3. **处理器**(`renderWatchVideo`):参数解析、读盘、串起前两层、spawn `ffmpeg`。
  */
 
-export { durationSecOf, FPS, framesOf, type TimelineFrame, type TimelineMode } from "./timeline.js";
+export {
+  durationSecOf,
+  FPS,
+  framesOf,
+  OPENING_FRAMES,
+  openingVeilAt,
+  showcaseAt,
+  withOpening,
+  type FrameStage,
+  type TimelineFrame,
+  type TimelineMode,
+} from "./timeline.js";
 
 export {
+  assignSeatColors,
   colorOfSeat,
+  FALLBACK_COLORS,
+  familyOf,
   findMapByHash,
+  KNOWN_COLORS,
   MapLookupError,
   NEUTRAL_COLOR,
   resultOf,
@@ -46,9 +61,34 @@ export {
   paintFrame,
   registerFont,
   shortModelName,
+  type Pace,
   type Paint,
   type Surface,
 } from "./draw.js";
+
+export {
+  contactAnchor,
+  loadPack,
+  paintArt,
+  type PaintOptions,
+  PackLookupError,
+  readPackManifest,
+  type Pack,
+  type PackImage,
+  type PackManifest,
+} from "./pixel-assets.js";
+
+export {
+  boothsOf,
+  countsOf,
+  drawOpening,
+  drawSettled,
+  loadStage,
+  openingVeil,
+  type Booth,
+  type Portrait,
+  type StageAssets,
+} from "./watch-screen.js";
 
 export { loadRenderRules, RulesetLookupError, type RenderRules } from "./rules.js";
 

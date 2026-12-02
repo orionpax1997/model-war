@@ -88,7 +88,7 @@ import {
   type ChangeEntry,
 } from "./change-set.ts";
 import { chainProjects, fullPlan, scriptProjects, type RunItem, type Scripts } from "./plan.ts";
-import { probeRelatedAsync, type ProbeOutcome } from "./related-probe.ts";
+import { messageOf, probeRelatedAsync, type ProbeOutcome } from "./related-probe.ts";
 import { currentFingerprint, invert, loadInputsMap, snapshotStaleMessage } from "./test-inputs.ts";
 
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -138,11 +138,17 @@ export const PROBE_CONCURRENCY = 4;
  */
 export const probeOnceThenRetry = async (
   probe: () => Promise<ProbeOutcome>,
-): Promise<{ readonly outcome: ProbeOutcome; readonly flaky: boolean }> => {
+): Promise<{
+  readonly outcome: ProbeOutcome;
+  readonly flaky: boolean;
+  /** 第一次红时的**处方**;没红过是空串。重跑绿之后它是唯一剩下的线索。 */
+  readonly firstRed: string;
+}> => {
   const first = await probe();
-  if (first.kind !== "failed") return { outcome: first, flaky: false };
+  if (first.kind !== "failed") return { outcome: first, flaky: false, firstRed: "" };
   const second = await probe();
-  return { outcome: second, flaky: second.kind !== "failed" };
+  // `messageOf` 已经分开了「等待不够」与「断言在喊」:这句原样留在这里,不另写一份措辞。
+  return { outcome: second, flaky: second.kind !== "failed", firstRed: messageOf(first) };
 };
 
 /** 限并发地跑完每一项。结果按**输入顺序**返回——调用方靠这个顺序决定先报哪一个红。 */
@@ -729,8 +735,14 @@ const main = async (argv: readonly string[]): Promise<number> => {
     );
   }
   const gaps: { readonly path: string; readonly why: string }[] = [];
-  /** 第一次红了、重跑绿了的路径:绿,但“它红过”这件事不能埋。 */
-  const flaky: string[] = [];
+  /**
+   * 第一次红了、重跑绿了的路径:绿,但“它红过”这件事不能埋。
+   *
+   * 记的是**结论**而不是只有路径:第一次红的那份诊断里,「超时」与「断言红了」的处方相反,
+   * 而重跑绿之后唯一还剩的线索就是这里。只印路径等于把刚算出来的区分扔掉——下一回真红时,
+   * 读报的人分不清该去调等待预算还是该改断言。
+   */
+  const flaky: { readonly path: string; readonly why: string }[] = [];
   // 探针与依赖图必须问**同一个池子**,而池子的定义只有一处:`test:related` 的 project 集。
   // 写死 `all` 会让 `.prop.ts` 在两边同时恒 0——图漏选、探针再把「问错池子」读成「确知为零」。
   const relatedProjects = [...scriptProjects(scripts, "test:related")];
@@ -751,7 +763,8 @@ const main = async (argv: readonly string[]): Promise<number> => {
   for (const [index, run] of probed.entries()) {
     const path = blindCode[index] ?? "";
     const { outcome } = run;
-    if (run.flaky) flaky.push(path);
+    // 重跑绿了,所以这里拿到的 `outcome` 是绿的那一份;第一次红的那句话留在 `flaky` 的记账里。
+    if (run.flaky) flaky.push({ path, why: run.firstRed });
     switch (outcome.kind) {
       case "ran":
         // `selfOnly` 在这里不再有意义:探针只探源码,而源码不可能成为它自己的候选。
@@ -783,7 +796,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
     // 重跑一次就绿的探针:结论是绿,但“它红过”要留在输出里——下一回真红时这份记录就是线索。
     process.stdout.write(
       `\n这几份的探针第一次红了、重跑绿了(并发下的偶发,不是绿):\n${flaky
-        .map((path) => `  ${path}\n`)
+        .map((item) => `  ${item.path}\n      第一次红的原因:${item.why}\n`)
         .join("")}`,
     );
   }

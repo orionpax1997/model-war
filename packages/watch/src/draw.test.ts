@@ -100,7 +100,7 @@ const dimensionsOf = (png: Buffer): { readonly width: number; readonly height: n
 const sha = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
 it("画一帧:产出 1920×1080 的 PNG(尺寸是 ticket 的输出契约)", () => {
-  const surface = createSurface(MAP);
+  const surface = createSurface(MAP, SEATS);
   paintFrame(surface, paint(0, 2), "even", "runs/x/y/replay.jsonl");
   const png = encodePng(surface);
   expect(png.subarray(1, 4).toString("latin1")).toBe("PNG");
@@ -108,15 +108,15 @@ it("画一帧:产出 1920×1080 的 PNG(尺寸是 ticket 的输出契约)", () =
 });
 
 it("同一帧画两次逐字节相同:绘制是确定的(没有时钟/随机数进画面)", () => {
-  const first = createSurface(MAP);
+  const first = createSurface(MAP, SEATS);
   paintFrame(first, paint(3, 2), "skip", "runs/x/y/replay.jsonl");
-  const second = createSurface(MAP);
+  const second = createSurface(MAP, SEATS);
   paintFrame(second, paint(3, 2), "skip", "runs/x/y/replay.jsonl");
   expect(sha(encodePng(first))).toBe(sha(encodePng(second)));
 });
 
 it("不同 tick 画出来不同:不是把同一帧复用了 N 次", () => {
-  const surface = createSurface(MAP);
+  const surface = createSurface(MAP, SEATS);
   paintFrame(surface, paint(0, 1), "even", "runs/x/y/replay.jsonl");
   const head = sha(encodePng(surface));
   paintFrame(surface, paint(5, 4), "even", "runs/x/y/replay.jsonl");

@@ -97,8 +97,9 @@ export const COMMANDS: readonly CommandSpec[] = [
   },
   {
     name: "render",
-    usage: "modelwar render <replay.jsonl> -o <output.mp4> [--mode even|skip] [--root <仓库根>]",
-    summary: "观战渲染:单场回放 + 地图 → mp4;只读回放与地图,不重跑引擎",
+    usage:
+      "modelwar render <replay.jsonl> -o <output.mp4> [--mode even|skip] [--speed <倍速>] [--no-audio] [--root <仓库根>]",
+    summary: "观战渲染:单场回放 + 地图 → 带音效的 mp4;只读回放与地图,不重跑引擎",
     // 处理器住在 `@model-war/watch`(而不是 `replay`):它要读地图文件、spawn `ffmpeg`、
     // 引 `@napi-rs/canvas`,这三样放进 `replay` 会把「只读回放」那条边掰弯
     // (`.dependency-cruiser.js` 的 `replay-may-only-depend-on-schema`)。

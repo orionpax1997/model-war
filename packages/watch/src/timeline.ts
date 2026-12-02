@@ -11,8 +11,8 @@
  * ── 判据是「三表逐字节全同」,不是 `stateHash` ──
  *
  * `stateHash` 的载荷含 `tick` 栏,逐 tick 必变——拿它当「状态变没变」的判据等于从不跳段
- * (原型实测)。能让画面变的东西只有三张表:`units`(兵怎么动)、`players`(资源/存活)、
- * `sites`(点位归属/进度/产线)。三张表逐字节全同 ⇒ 这一帧与上一帧画出来逐像素相同。
+ * (原型实测)。跳段以战场状态为准:`units`(兵怎么动)、`players`(资源/存活)、
+ * `sites`(点位归属/进度/产线)。观战日志另行读取原始 tick,显示期间发生的事件。
  *
  * 只比 `units` 会多砍 33 帧(c0:442 vs 409):资源涨落与点位易主发生在单位不动的那几 tick,
  * 砍掉就丢了「易主」这一个最有戏的画面。
@@ -34,8 +34,25 @@ import type { ReplayTickLine } from "@model-war/replay";
  */
 export type TimelineMode = "even" | "skip";
 
-/** 帧率:固定 30,与 ticket 的「按 tick 固定帧率」一致,不随回放变化。 */
+/** 帧率:固定 30。成片是 30fps 恒定码流,只有「每 tick 占几帧」由速度决定。 */
 export const FPS = 30;
+
+/**
+ * 战斗段的播放速度:一个 tick 占几帧。
+ *
+ * ── 为什么要有这个数,而且它大于 1 ──
+ *
+ * 判定与移动都是「一 tick 一格」的离散动作,30fps 下一 tick 只占 1 帧时,画面上单位**瞬移**:
+ * 前一帧在 A 格、下一帧已在 B 格,没有中间态。观众看到的是一串位置而不是一次移动——这正是
+ * 「进入对战后太快了」的来源,不是「时长太短」而是「每个动作没有停留」。
+ *
+ * 一 tick 占多帧并不改变回放事实:中间帧画的是**同一个 tick 的状态**,只是让它多停几帧。
+ * 于是单位在一格上停住、再跳到下一格,读起来像棋类定格,而不是快进。
+ *
+ * 取值 6 → 每 tick 200ms,一场 180 tick 的对局播 36 秒。取 3 更像回合制快棋,取 10 已接近
+ * 逐个兵看意图。默认 6 是这场 c0 实测「跟得上手」的那一档。
+ */
+export const TICK_FRAMES = 6;
 
 /** 三表逐字节全同的判据键:只由这三栏决定画面,`stateHash`/`tick` 不参与(理由见文件头)。 */
 const frameKeyOf = (tick: ReplayTickLine): string =>
@@ -47,10 +64,23 @@ const frameKeyOf = (tick: ReplayTickLine): string =>
  * `timeSec` 由帧号算出而不是由 tick 算出:跳段之后 tick 与时间不再线性对应,字幕/音效要挂的是
  * **成片时间轴**。因此这里给的是权威时间轴,后一段(解说对齐)直接消费它。
  */
+export type FrameStage = "opening" | "battle";
+
 export type TimelineFrame = {
   readonly index: number;
   readonly tick: ReplayTickLine;
   readonly timeSec: number;
+  /**
+   * 这一帧属于成片的哪一段。开场帧复用 tick 0 的画面事实(它没有自己的 tick),
+   * 但**不是**战斗帧:字幕/解说按 `stage` 分流,不把开场当第 0 回合的战况。
+   */
+  readonly stage?: FrameStage;
+  /** 结算停留帧复用最后一个 tick，但该 tick 的事件不再发生。 */
+  readonly hold?: true;
+  /** 开场帧的暗罩强度(0..1),由开场进度算出;战斗帧不填。 */
+  readonly veil?: number;
+  /** 开场帧的归位进度(0 = 四角亮相,1 = 就位);战斗帧不填。 */
+  readonly showcase?: number;
 };
 
 /**
@@ -64,9 +94,21 @@ export type TimelineFrame = {
 export const framesOf = (
   ticks: readonly ReplayTickLine[],
   mode: TimelineMode,
+  tickFrames: number = TICK_FRAMES,
 ): readonly TimelineFrame[] => {
   const picked = mode === "even" ? [...ticks] : skipTicks(ticks);
-  return picked.map((tick, index) => ({ index, tick, timeSec: index / FPS }));
+  // `NaN` 会让下面的循环一次都不跑(出零帧成片),`Infinity` 会让它不终止。
+  // 这两个都不是「慢放」,退回一 tick 一帧;真正的用法校验在 `render` 的 parseOptions。
+  const hold =
+    Number.isFinite(tickFrames) && tickFrames >= 1 ? Math.min(240, Math.trunc(tickFrames)) : 1;
+  // 每个保留的 tick 重复 `hold` 帧:同一 tick 的画面多停几帧,回放事实不变。
+  const frames: TimelineFrame[] = [];
+  for (const tick of picked) {
+    for (let rep = 0; rep < hold; rep += 1) {
+      frames.push({ index: frames.length, tick, timeSec: frames.length / FPS });
+    }
+  }
+  return frames;
 };
 
 const skipTicks = (ticks: readonly ReplayTickLine[]): readonly ReplayTickLine[] => {
@@ -88,3 +130,64 @@ const skipTicks = (ticks: readonly ReplayTickLine[]): readonly ReplayTickLine[] 
 
 /** 成片时长(秒)。空帧序列是 0,不是 NaN。 */
 export const durationSecOf = (frames: readonly TimelineFrame[]): number => frames.length / FPS;
+
+/**
+ * 开场帧的构成参数:5 秒。
+ *
+ * 为什么开场要**插帧**而不是把 tick 0 拉长:tick 0 是「第 0 回合」的画面事实,而开场是
+ * 亮相段,两者时间语义不同。插帧同时给了 manifest 一个明确的 `stage` 分界,第二段
+ * (字幕/解说)因此不会把亮相当成开局战况。
+ */
+export const OPENING_FRAMES = FPS * 5;
+
+/**
+ * 开场暗罩的不透明度:从 0.66 起(战场已隐约可见,不是黑场),到 3.87s 降到 0。
+ *
+ * 与原型 A 同一条曲线:原型用 `Image.blend(tint, base, 0.34 + 0.66*ease(0.95,3.87))`,
+ * 即底色权重从 34% 升到 100%。等价地写成「暗罩不透明度从 0.66 降到 0」。
+ * 前 0.95s 维持在 0.66——观众先看清四个人。
+ */
+export const openingVeilAt = (at: number): number => {
+  const time = at / FPS;
+  if (time <= 0.95) return 0.66;
+  const u = Math.min(1, (time - 0.95) / (3.87 - 0.95));
+  return Math.max(0, 0.66 * (1 - u * u * (3 - 2 * u)));
+};
+
+/**
+ * 归位进度:0.8 秒静止亮相(看清四个人),随后走到位。
+ *
+ * 与原型 A 的位移主段同一条区间:1.07s 起走,3.65s 到位。
+ */
+export const showcaseAt = (at: number): number => {
+  const time = at / FPS;
+  const u = Math.max(0, Math.min(1, (time - 1.07) / (3.65 - 1.07)));
+  return u * u * (3 - 2 * u);
+};
+
+/**
+ * 在战斗帧前面插一段开场帧。
+ *
+ * 开场帧复用第一个战斗帧的 tick(那是**唯一的**「开局」事实),标记 `stage: "opening"`,
+ * 并带上本帧的暗罩强度。后面的帧整体后移,`index`/`timeSec` 由帧号重算——
+ * 成片时间轴只有一份,不出现「开场时间 + 战斗时间」两套坐标。
+ */
+export const withOpening = (frames: readonly TimelineFrame[]): readonly TimelineFrame[] => {
+  const first = frames[0];
+  if (first === undefined) return frames;
+  const opening: TimelineFrame[] = Array.from({ length: OPENING_FRAMES }, (_, at) => ({
+    index: at,
+    tick: first.tick,
+    timeSec: at / FPS,
+    stage: "opening" as const,
+    veil: openingVeilAt(at),
+    showcase: showcaseAt(at),
+  }));
+  const battle = frames.map((frame, at) => ({
+    ...frame,
+    index: OPENING_FRAMES + at,
+    timeSec: (OPENING_FRAMES + at) / FPS,
+    stage: "battle" as const,
+  }));
+  return [...opening, ...battle];
+};

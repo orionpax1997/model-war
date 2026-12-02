@@ -137,6 +137,11 @@ export const RADIUS: readonly Radius[] = [
     why: "基准脚本同时被 VM 组当执行体、被 e2e 组当 CLI 夹具",
   },
   {
+    area: "packages/watch/assets",
+    suites: ["test"],
+    why: "观战绘图和渲染测试直接读取战场纹理字节,模块依赖图没有这条边",
+  },
+  {
     area: "packages/runner/src/fixtures",
     suites: ["test"],
     why: "单测的夹具(黄金档等),被读成文本而不是 import——图对它没有边",

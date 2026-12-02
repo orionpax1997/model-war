@@ -1,11 +1,16 @@
 /**
- * 帧元数据(`frames.manifest.json`):第二段(字幕/解说/音效)唯一要读的东西。
+ * 帧元数据(`frames.manifest.json`):字幕/解说层唯一要读的东西。
  *
  * ── 为什么它和 mp4 一起落盘 ──
  *
- * 观战视频分两段建:第一段只画事实(静音画面),第二段在事实之上加情绪(字幕、音效、解说)。
- * 第二段**不许重新爬回放**:重新爬一遍就是第二套取数逻辑,两套一旦分叉,字幕说的 tick 与画面
- * 上的 tick 不是同一件事,而画面上没有任何一处会显示这个错位。
+ * 观战视频分两段建:第一段(`modelwar render`)画事实,并在事实之上加战况动效与音效;
+ * 第二段(字幕、解说)只加**文字与人声**。第二段**不许重新爬回放**:重新爬一遍就是第二套
+ * 取数逻辑,两套一旦分叉,字幕说的 tick 与画面上的 tick 不是同一件事,而画面上没有任何一处
+ * 会显示这个错位。
+ *
+ * 音效归第一段,不归第二段:它和动效读同一份推导(`battle-fx.ts` 的 `cuesOf`),而那一步
+ * 消费的正是本文件逐帧记下的 tick 与事件。放到第二段就要在那里再推导一遍,于是同一记受击
+ * 会有两个时刻。
  *
  * 所以第一段把「每帧是哪一 tick、成片里第几秒、这一帧有哪些事件、四座资源与存活」写进一份
  * 与画面同源的 JSON。第二段只读它 + 回放原文(查事件属主)。
@@ -27,9 +32,17 @@ import type { TimelineFrame } from "./timeline.js";
 export type FrameManifest = {
   readonly frame: number;
   readonly tick: number;
+  /**
+   * 成片阶段。开场帧的 `tick` 是 0,但它是**亮相**不是第 0 回合的战况;
+   * 消费者必须先看这一栏再决定是否把 `events` 当战况播报。
+   */
+  readonly stage: "opening" | "battle";
   /** 该帧在成片里的起点(秒)。跳段之后**不是** `tick / FPS`(理由见 `timeline.ts`)。 */
   readonly timeSec: number;
-  readonly events: readonly { readonly kind: string; readonly subjectId: number }[];
+  readonly events: readonly {
+    readonly kind: string;
+    readonly subjectId: number;
+  }[];
   readonly unitsCount: number;
   readonly resources: readonly number[];
   readonly alive: readonly boolean[];
@@ -52,8 +65,14 @@ const manifestOf = (frame: TimelineFrame, seats: readonly SeatView[]): FrameMani
   return {
     frame: frame.index,
     tick: tick.tick,
+    stage: frame.stage ?? "battle",
     timeSec: frame.timeSec,
-    events: tick.events.map((event) => ({ kind: event.kind, subjectId: event.subjectId })),
+    events: frame.hold
+      ? []
+      : tick.events.map((event) => ({
+          kind: event.kind,
+          subjectId: event.subjectId,
+        })),
     unitsCount: tick.units.length,
     resources: tick.players.map((player) => player.resources),
     alive: tick.players.map((player) => player.alive),

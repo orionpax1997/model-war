@@ -1,0 +1,57 @@
+{
+  "families": {
+    "hy4": {
+      "aliases": ["hy4", "hunyuan", "tencent"],
+      "displayName": "混元 4 Flash",
+      "file": "portraits/hy4.png",
+      "large": "portraits/hy4-large.png",
+      "anchor": [67, 176],
+      "width": 128,
+      "height": 178
+    },
+    "deepseek": {
+      "aliases": ["deepseek"],
+      "displayName": "DeepSeek V4.1",
+      "file": "portraits/deepseek.png",
+      "large": "portraits/deepseek-large.png",
+      "anchor": [61, 174],
+      "width": 128,
+      "height": 176,
+      "anchorOverride": {
+        "x": 0.48
+      }
+    },
+    "ernie": {
+      "aliases": ["ernie", "wenxin", "baidu"],
+      "displayName": "文心 5.5",
+      "file": "portraits/ernie.png",
+      "large": "portraits/ernie-large.png",
+      "anchor": [64, 189],
+      "width": 128,
+      "height": 190
+    },
+    "gpt": {
+      "aliases": ["gpt", "openai"],
+      "displayName": "GPT-6 Luna",
+      "file": "portraits/gpt.png",
+      "large": "portraits/gpt-large.png",
+      "anchor": [54, 189],
+      "width": 108,
+      "height": 190
+    }
+  },
+  "c2": {
+    "platform": "kits/c2-platform.png",
+    "board": "kits/c2-board.png",
+    "stand": [78, 35],
+    "faceBottom": 92,
+    "ramp": [
+      [155, 174, 156],
+      [105, 131, 111],
+      [69, 97, 78],
+      [196, 210, 178]
+    ],
+    "ink": [34, 61, 47],
+    "dim": [56, 84, 63]
+  }
+}

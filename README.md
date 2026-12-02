@@ -45,21 +45,21 @@ cp -a <有存档的仓库>/archive/. ./archive/
 
 ## 仓库地图
 
-| 位置            | 装什么                                          |
-| --------------- | ----------------------------------------------- |
-| apps/cli        | `modelwar` 唯一用户面,只做路由                  |
-| packages/schema | 类型 / 常量 / 参数 key / JSON Schema 的唯一真源 |
-| packages/engine | 确定性内核 + quickjs-wasi 沙箱                  |
-| packages/replay | 回放格式与 stateHash 原语                       |
-| packages/watch  | 观战渲染:单场回放 + 地图 → mp4(只读,不跑引擎) |
-| packages/runner | 赛季调度、进程池、排名、报告、叙事战报          |
-| packages/gen    | 脚本生成管线(唯一联网包,永不进对局进程)         |
-| packages/tools  | 仓库自用门禁脚本与生成器(以源码执行,不进 dist)  |
-| rulesets/       | 参数取值真源 `rulesets/*.json`                  |
-| benchmarks/     | 基准脚本:模型仅凭契约盲写、真引擎跑通的对照脚本 |
-| archive/        | 冻结脚本与校验失败记录                          |
-| maps/           | 对局地图;runs/ 是对局产物(gitignored,可重生成)  |
-| probes/         | 上游缺陷的一次性复现探针                        |
+| 位置            | 装什么                                                       |
+| --------------- | ------------------------------------------------------------ |
+| apps/cli        | `modelwar` 唯一用户面,只做路由                               |
+| packages/schema | 类型 / 常量 / 参数 key / JSON Schema 的唯一真源              |
+| packages/engine | 确定性内核 + quickjs-wasi 沙箱                               |
+| packages/replay | 回放格式与 stateHash 原语                                    |
+| packages/watch  | 观战渲染:单场回放 + 地图 → 带动效与音效的 mp4(只读,不跑引擎) |
+| packages/runner | 赛季调度、进程池、排名、报告、叙事战报                       |
+| packages/gen    | 脚本生成管线(唯一联网包,永不进对局进程)                      |
+| packages/tools  | 仓库自用门禁脚本与生成器(以源码执行,不进 dist)               |
+| rulesets/       | 参数取值真源 `rulesets/*.json`                               |
+| benchmarks/     | 基准脚本:模型仅凭契约盲写、真引擎跑通的对照脚本              |
+| archive/        | 冻结脚本与校验失败记录                                       |
+| maps/           | 对局地图;runs/ 是对局产物(gitignored,可重生成)               |
+| probes/         | 上游缺陷的一次性复现探针                                     |
 
 ## 工作约定
 

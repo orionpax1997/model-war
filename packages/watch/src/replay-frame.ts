@@ -26,13 +26,15 @@ import type {
   ReplayTickLine,
 } from "@model-war/replay";
 
-/** 四个座位的颜色。座位号 → 颜色是**显示**约定(与规则无关),顺序即座位号。 */
-export const SEAT_COLORS = ["#e74c3c", "#3498db", "#2ecc71", "#f1c40f"] as const;
+/** 四个座位的颜色表。`seatsOf` 给出的是**本局**每个座位的颜色,见 `assignSeatColors`。 */
+export const SEAT_COLORS = ["#ffc857", "#4d6bfe", "#e852a0", "#007c70"] as const;
 
-/** 中立点位/无名属主的颜色。 */
-export const NEUTRAL_COLOR = "#8a8f98";
+/** 中立点位/无主单位的颜色。 */
+export const NEUTRAL_COLOR = "#8d9aa2";
 
-/** 一条产线/单位的形状取自回放,这里只做座位号到颜色的映射。 */
+/**
+ * 按座位号取色。只在**没有本局座位表**时使用;绘图走 `SeatView.color`。
+ */
 export const colorOfSeat = (owner: number): string => SEAT_COLORS[owner] ?? NEUTRAL_COLOR;
 
 /** 地图解析失败。调用方据此拒跑(退出码 1),不降级。 */
@@ -73,12 +75,104 @@ export type SeatView = {
   readonly color: string;
 };
 
-export const seatsOf = (meta: ReplayMetaLine): readonly SeatView[] =>
-  meta.players.map((player) => ({
+/**
+ * 观众对少数模型有固定颜色联想,这些颜色**只按模型族**发,不按座位。
+ * 其余座位从 `FALLBACK_COLORS` 里取——不是任意 RGB,而是能在草地上分辨、彼此隔开的一组。
+ */
+export const KNOWN_COLORS: Readonly<Record<string, string>> = {
+  deepseek: "#4d6bfe",
+  claude: "#d97757",
+  anthropic: "#d97757",
+};
+
+/** 备用阵营色:亮度与色相都拉开,保证两个座位在地图上分得清。 */
+export const FALLBACK_COLORS = [
+  "#ffc857",
+  "#e852a0",
+  "#007c70",
+  "#9c62d2",
+  "#e04c50",
+  "#7053a5",
+  "#ee931b",
+  "#007ca5",
+] as const;
+
+/** 两个阵营色的色相最小间隔。低于它两个座位在草地上会糊成一片。 */
+const MIN_HUE_GAP = 0.12;
+
+/** 模型名 → 模型族(`deepseek-v4.1-flash` → `deepseek`)。族是固定色的判据。 */
+export const familyOf = (model: string): string =>
+  (model.toLowerCase().split("/").at(-1) ?? model).split("-")[0] ?? model;
+
+const hueOf = (color: string): number => {
+  const channels = [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16) / 255);
+  const r = channels[0] ?? 0;
+  const g = channels[1] ?? 0;
+  const b = channels[2] ?? 0;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  if (max === min) return 0;
+  const span = max - min;
+  if (max === r) return (((g - b) / span + 6) % 6) / 6;
+  return max === g ? ((b - r) / span + 2) / 6 : ((r - g) / span + 4) / 6;
+};
+
+/**
+ * 本局四个座位的颜色。
+ *
+ * 判据是「同一个回放重渲一次,颜色完全相同」:洗牌用的种子取自 `meta.seed`,不取随机数、
+ * 不看渲染时间。有固定色的模型先占,其余从备用色里挑第一个与已占色相都拉开的。
+ *
+ * 为什么不按座位号写死四色:换一局就换一批选手,而「座位 0 永远是粉红」没有任何含义。
+ */
+export const assignSeatColors = (
+  players: readonly { readonly model: string }[],
+  seed: number,
+): readonly string[] => {
+  const candidates: string[] = [...FALLBACK_COLORS];
+  let state = seed >>> 0;
+  for (let at = candidates.length - 1; at > 0; at -= 1) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const swap = state % (at + 1);
+    const left = candidates[at] ?? "";
+    candidates[at] = candidates[swap] ?? "";
+    candidates[swap] = left;
+  }
+  const chosen = new Map<number, string>();
+  const used = new Set<string>();
+  players.forEach((player, seat) => {
+    const known = KNOWN_COLORS[familyOf(player.model)];
+    if (known !== undefined && !used.has(known)) {
+      chosen.set(seat, known);
+      used.add(known);
+    }
+  });
+  const spare = candidates.filter((color) => !used.has(color));
+  const apart = (color: string): boolean =>
+    [...used].every((taken) => {
+      const gap = Math.abs(hueOf(color) - hueOf(taken));
+      return Math.min(gap, 1 - gap) >= MIN_HUE_GAP;
+    });
+  players.forEach((_player, seat) => {
+    if (chosen.has(seat)) return;
+    const index = spare.findIndex(apart);
+    const color = index >= 0 ? spare[index] : spare[0];
+    if (color === undefined) return;
+    chosen.set(seat, color);
+    used.add(color);
+    spare.splice(spare.indexOf(color), 1);
+  });
+  return players.map((_player, seat) => chosen.get(seat) ?? NEUTRAL_COLOR);
+};
+
+export const seatsOf = (meta: ReplayMetaLine): readonly SeatView[] => {
+  const colors = assignSeatColors(meta.players, meta.seed);
+  return meta.players.map((player) => ({
     seat: player.seat,
     model: player.model,
-    color: colorOfSeat(player.seat),
+    color: colors[player.seat] ?? NEUTRAL_COLOR,
   }));
+};
 
 /**
  * 一帧要画的一切。`tick` 是回放行本身(绘图直接按它的结构取值),其余是**派生**出来的显示事实。

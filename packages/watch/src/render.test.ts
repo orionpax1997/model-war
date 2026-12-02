@@ -18,6 +18,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import type { ReplayLine } from "@model-war/replay";
 
 import { renderWatchVideo } from "./render.js";
+import { OPENING_FRAMES } from "./timeline.js";
 
 const repoRoot = join(import.meta.dirname, "../../..");
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"], { encoding: "utf8" }).status === 0;
@@ -121,11 +122,15 @@ const linesOf = (options: { mapHash?: string } = {}): readonly ReplayLine[] => [
   },
 ];
 
-const writeReplay = (name: string, options: { mapHash?: string } = {}): string => {
+const writeReplay = (
+  name: string,
+  options: { mapHash?: string; unfinished?: boolean } = {},
+): string => {
   const path = join(scratch, name);
   writeFileSync(
     path,
     `${linesOf(options)
+      .filter((line) => !options.unfinished || line.type !== "result")
       .map((line) => JSON.stringify(line))
       .join("\n")}\n`,
   );
@@ -160,6 +165,46 @@ it("--mode 只认 even|skip", async () => {
   expect(outcome.stderr).toContain("even|skip");
 });
 
+it("--speed 只认正数,零/负数/非数一律用法错", async () => {
+  // 静默退回默认值会让 `--speed 0` 出一段与预期完全不同的片子且毫无提示,所以这里必须拒。
+  const replay = writeReplay("speed.jsonl");
+  for (const speed of ["0", "-2", "abc"]) {
+    const outcome = await capture([replay, "-o", join(scratch, "s.mp4"), "--speed", speed]);
+    expect(outcome.code, `--speed ${speed} 应被拒`).toBe(1);
+    expect(outcome.stderr).toContain("--speed");
+  }
+});
+
+it.skipIf(!hasFfmpeg)(
+  "--speed 不改选帧、只改每 tick 停几帧:帧数按时速放大,时长按倍数变长",
+  { timeout: 900_000 },
+  async () => {
+    const replay = writeReplay("speed-run.jsonl");
+    const slow = await capture([replay, "-o", join(scratch, "slow.mp4"), "--speed", "6"]);
+    const fast = await capture([replay, "-o", join(scratch, "fast.mp4"), "--speed", "1"]);
+    expect(slow.code).toBe(0);
+    expect(fast.code).toBe(0);
+    const read = (name: string) =>
+      JSON.parse(readFileSync(join(scratch, `${name}.frames.manifest.json`), "utf8")) as {
+        frames: number;
+        manifest: readonly { tick: number; timeSec: number }[];
+      };
+    const a = read("slow");
+    const b = read("fast");
+    // 慢放不改变 tick 序列:同一批 tick,只是每条多停几帧。
+    const distinct = (m: readonly { tick: number }[]) => [...new Set(m.map((f) => f.tick))];
+    expect(distinct(a.manifest)).toEqual(distinct(b.manifest));
+    // 帧数 = 开场(固定 5 秒)+ 选中 tick 数 × 倍速 + 结算停留(固定 3 秒)。
+    // 开场与停留都不随倍速变,所以只能各自减掉、拿中间那段比,不能拿总数直接乘。
+    const ticks = distinct(b.manifest).length;
+    const hold = 3 * 30;
+    expect(b.frames).toBe(OPENING_FRAMES + ticks + hold);
+    expect(a.frames).toBe(OPENING_FRAMES + ticks * 6 + hold);
+    // 时间轴仍由帧号推,没有第二套坐标。
+    expect(a.manifest.at(-1)!.timeSec).toBeCloseTo((a.frames - 1) / 30, 6);
+  },
+);
+
 it("地图对不上:退出码 1 并点名 mapHash(不降级出一支没有地形的片子)", async () => {
   const replay = writeReplay("nomap.jsonl", { mapHash: "0".repeat(64) });
   const outcome = await capture([replay, "-o", join(scratch, "nomap.mp4")]);
@@ -167,45 +212,87 @@ it("地图对不上:退出码 1 并点名 mapHash(不降级出一支没有地形
   expect(outcome.stderr).toContain("0".repeat(64));
 });
 
-it.skipIf(!hasFfmpeg)("真跑一局:落 mp4 与帧元数据,元数据与成片同源", async () => {
-  const replay = writeReplay("ok.jsonl");
-  const output = join(scratch, "ok.mp4");
-  const outcome = await capture([replay, "-o", output, "--mode", "skip"]);
-  expect(outcome.code).toBe(0);
-  expect(existsSync(output)).toBe(true);
+// 这两条要真编码 150 帧开场 + 战斗帧。单跑约 8s,但 `check` 会并发跑 4 路探针:
+// 同一份渲染在旁边几路抢 CPU 时能到 3 分钟以上。
+// 给超时不是为了放宽判据——断言仍然全部生效,只是不把「等待」判成「失败」。
+it.skipIf(!hasFfmpeg)(
+  "真跑一局:落 mp4 与帧元数据,元数据与成片同源",
+  { timeout: 900_000 },
+  async () => {
+    const replay = writeReplay("ok.jsonl");
+    const output = join(scratch, "ok.mp4");
+    // 显式 `--speed 1`:这条断言的是帧序与事实,不是播放速度。速度另有断言(见下一条)。
+    const outcome = await capture([replay, "-o", output, "--mode", "skip", "--speed", "1"]);
+    expect(outcome.code).toBe(0);
+    expect(existsSync(output)).toBe(true);
 
-  // 元数据与视频同名:一个目录里渲染多局时互不覆盖(固定名会静默盖掉上一局)。
-  const manifestPath = join(scratch, "ok.frames.manifest.json");
-  expect(existsSync(manifestPath)).toBe(true);
-  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
-    fps: number;
-    frames: number;
-    map: string;
-    manifest: readonly { tick: number; timeSec: number; events: unknown[] }[];
-  };
-  expect(manifest.map).toBe("fortress-core");
-  expect(manifest.fps).toBe(30);
-  // skip 判据:两 tick 的 units 都不同,故两帧都留。
-  expect(manifest.frames).toBe(2);
-  expect(manifest.manifest.map((frame) => frame.tick)).toEqual([0, 1]);
-  expect(manifest.manifest[1]!.timeSec).toBeCloseTo(1 / 30, 6);
-  expect(manifest.manifest[1]!.events).toEqual([{ kind: "first-contact", subjectId: 1 }]);
-});
+    // 元数据与视频同名:一个目录里渲染多局时互不覆盖(固定名会静默盖掉上一局)。
+    const manifestPath = join(scratch, "ok.frames.manifest.json");
+    expect(existsSync(manifestPath)).toBe(true);
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      fps: number;
+      frames: number;
+      map: string;
+      manifest: readonly {
+        tick: number;
+        stage: "opening" | "battle";
+        timeSec: number;
+        events: unknown[];
+      }[];
+    };
+    expect(manifest.map).toBe("fortress-core");
+    expect(manifest.fps).toBe(30);
+    // 开场五秒 + 两个回放帧 + 结算停留三秒。
+    expect(manifest.frames).toBe(OPENING_FRAMES + 2 + 3 * manifest.fps);
+    expect(manifest.manifest).toHaveLength(manifest.frames);
+    // 开场段只亮相，不是第 0 回合的战况：事件为空、stage 明确。
+    expect(manifest.manifest.slice(0, OPENING_FRAMES).every((f) => f.stage === "opening")).toBe(
+      true,
+    );
+    expect(manifest.manifest.slice(0, OPENING_FRAMES).every((f) => f.events.length === 0)).toBe(
+      true,
+    );
+    const battle = manifest.manifest.slice(OPENING_FRAMES);
+    expect(battle.slice(0, 2).map((frame) => frame.tick)).toEqual([0, 1]);
+    expect(battle[1]!.timeSec).toBeCloseTo((OPENING_FRAMES + 1) / 30, 6);
+    expect(battle[1]!.events).toEqual([{ kind: "first-contact", subjectId: 1 }]);
+    expect(battle.slice(2).every((frame) => frame.tick === 1 && frame.events.length === 0)).toBe(
+      true,
+    );
+    expect(manifest.manifest.at(-1)?.timeSec).toBeCloseTo((manifest.frames - 1) / manifest.fps, 6);
+  },
+);
 
-it.skipIf(!hasFfmpeg)("同目录渲染两局:两份帧元数据各自留存,后一局不覆盖前一局", async () => {
-  // 元数据只在编码成功之后才写(编码失败不该留下「这场跑过了」的痕迹),所以这条也走真跑路径,
-  // 缺 ffmpeg 时与上一条同一条件跳过。
-  const replay = writeReplay("two.jsonl");
-  const first = await capture([replay, "-o", join(scratch, "a.mp4"), "--mode", "skip"]);
-  const second = await capture([replay, "-o", join(scratch, "b.mp4"), "--mode", "even"]);
-  expect(first.code).toBe(0);
-  expect(second.code).toBe(0);
-  const a = JSON.parse(readFileSync(join(scratch, "a.frames.manifest.json"), "utf8")) as {
-    mode: string;
-  };
-  const b = JSON.parse(readFileSync(join(scratch, "b.frames.manifest.json"), "utf8")) as {
-    mode: string;
-  };
-  expect(a.mode).toBe("skip");
-  expect(b.mode).toBe("even");
-});
+it.skipIf(!hasFfmpeg)(
+  "同目录渲染两局:两份帧元数据各自留存,后一局不覆盖前一局",
+  { timeout: 900_000 },
+  async () => {
+    // 元数据只在编码成功之后才写(编码失败不该留下「这场跑过了」的痕迹),所以这条也走真跑路径,
+    // 缺 ffmpeg 时与上一条同一条件跳过。
+    const replay = writeReplay("two.jsonl", { unfinished: true });
+    const first = await capture([
+      replay,
+      "-o",
+      join(scratch, "a.mp4"),
+      "--mode",
+      "skip",
+      "--speed",
+      "1",
+    ]);
+    const second = await capture([
+      replay,
+      "-o",
+      join(scratch, "b.mp4"),
+      "--mode",
+      "even",
+      "--speed",
+      "1",
+    ]);
+    expect(first.code).toBe(0);
+    expect(second.code).toBe(0);
+    const a: unknown = JSON.parse(readFileSync(join(scratch, "a.frames.manifest.json"), "utf8"));
+    const b: unknown = JSON.parse(readFileSync(join(scratch, "b.frames.manifest.json"), "utf8"));
+    expect(a).toMatchObject({ mode: "skip", frames: OPENING_FRAMES + 2 });
+    expect(b).toMatchObject({ mode: "even", frames: OPENING_FRAMES + 2 });
+  },
+);

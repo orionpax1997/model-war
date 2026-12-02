@@ -28,9 +28,19 @@ import { parseReplay, ReplayReadError } from "@model-war/replay";
 
 import { createSurface, encodePng, paintFrame, registerFont } from "./draw.js";
 import { renderManifestOf } from "./manifest.js";
-import { findMapByHash, MapLookupError, resultOf, seatsOf } from "./replay-frame.js";
+import { familyOf, findMapByHash, MapLookupError, resultOf, seatsOf } from "./replay-frame.js";
 import { loadRenderRules, RulesetLookupError } from "./rules.js";
-import { durationSecOf, FPS, framesOf, type TimelineMode } from "./timeline.js";
+import { loadPack, PackLookupError } from "./pixel-assets.js";
+import {
+  durationSecOf,
+  FPS,
+  framesOf,
+  TICK_FRAMES,
+  withOpening,
+  type TimelineFrame,
+  type TimelineMode,
+} from "./timeline.js";
+import { loadStage, type Portrait } from "./watch-screen.js";
 
 /** 退出码。与 hld §9 那张表同源,这里只列本命令会用到的三个。 */
 const EXIT_OK = 0;
@@ -39,15 +49,18 @@ const EXIT_INTERNAL = 4;
 
 /** 中文字体。`MW_FONT_FILE` 可覆盖(别的机器上字体路径不同)。 */
 const DEFAULT_FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
+const RESULT_HOLD_FRAMES = FPS * 3;
 
 /** 命令行用法。缺参时原样打出去,让人照抄。 */
 export const USAGE =
-  "用法:modelwar render <replay.jsonl> -o <output.mp4> [--mode even|skip] [--root <仓库根>]";
+  "用法:modelwar render <replay.jsonl> -o <output.mp4> [--mode even|skip] [--speed <倍速>] [--root <仓库根>]";
 
 type Options = {
   readonly replayPath: string;
   readonly outputPath: string;
   readonly mode: TimelineMode;
+  /** 倍速:1 = 一 tick 一帧(原始速度),6 = 一 tick 六帧(默认,慢放)。 */
+  readonly speed: number;
   readonly root: string;
 };
 
@@ -62,9 +75,18 @@ const parseOptions = (args: readonly string[]): Options | undefined => {
   const flags = new Map<string, string>();
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at];
-    if (arg === "-o" || arg === "--output" || arg === "--mode" || arg === "--root") {
+    if (
+      arg === "-o" ||
+      arg === "--output" ||
+      arg === "--mode" ||
+      arg === "--speed" ||
+      arg === "--root"
+    ) {
+      // 带值 flag 只吞**下一个位置**:不按 `-` 前缀过滤。
+      // 早期版本 `--speed -2` 会把 `-2` 当成下一个 flag 丢掉,于是 speed 静默退回默认值、
+      // 出一段和预期完全不同的片子——拒收非法值的代码因此永远走不到。
       const value = args[at + 1];
-      if (value !== undefined && !value.startsWith("-")) {
+      if (value !== undefined) {
         flags.set(arg === "--output" ? "-o" : arg, value);
         at += 1;
       }
@@ -83,7 +105,22 @@ const parseOptions = (args: readonly string[]): Options | undefined => {
   if (mode !== "even" && mode !== "skip") {
     return undefined;
   }
-  return { replayPath, outputPath, mode, root: resolve(flags.get("--root") ?? process.cwd()) };
+  // 倍速是「一个 tick 占几帧」。非有限值、≤0 一律当用法错,不静默退回默认值——
+  // 静默退回会让 `--speed 0` 出一段和预期完全不同的片子而没有任何提示。
+  const speed = Number(flags.get("--speed") ?? TICK_FRAMES);
+  if (!Number.isFinite(speed) || speed <= 0) {
+    process.stderr.write(
+      `modelwar render: --speed 要是正数,收到 ${String(flags.get("--speed"))}\n`,
+    );
+    return undefined;
+  }
+  return {
+    replayPath,
+    outputPath,
+    mode,
+    speed: Math.min(240, Math.round(speed)),
+    root: resolve(flags.get("--root") ?? process.cwd()),
+  };
 };
 
 const refuse = (message: string): number => {
@@ -106,7 +143,11 @@ export const renderWatchVideo = async (args: readonly string[]): Promise<number>
     if (cause instanceof ReplayReadError) {
       return refuse(cause.message);
     }
-    if (cause instanceof MapLookupError || cause instanceof RulesetLookupError) {
+    if (
+      cause instanceof MapLookupError ||
+      cause instanceof RulesetLookupError ||
+      cause instanceof PackLookupError
+    ) {
       return refuse(cause.message);
     }
     process.stderr.write(
@@ -132,6 +173,12 @@ const manifestPathOf = (outputPath: string): string => {
   return outputPath.replace(/\.mp4$/i, ".frames.manifest.json");
 };
 
+/**
+ * 每个 tick 在成片时间轴上的**首帧起点**(秒)。音效挂在这个表上,不自己算一遍
+ * `(开场帧数 + tick 号 × 倍速) / FPS`——那会给时间轴建第二个家。
+ *
+ * 跳段模式丢掉的 tick 不在表里:那些 tick 没有画面,声音也就没有地方可挂。
+ */
 const renderNow = (options: Options): number => {
   const lines = parseReplay(options.replayPath);
   const meta = lines.find((line) => line.type === "meta");
@@ -149,21 +196,65 @@ const renderNow = (options: Options): number => {
   registerFont(process.env["MW_FONT_FILE"] ?? DEFAULT_FONT);
 
   const seats = seatsOf(meta);
-  const frames = framesOf(ticks, options.mode);
+  const battle = framesOf(ticks, options.mode, options.speed);
   const result = resultOf(lines);
-  const surface = createSurface(map);
+
+  // 开场帧在前,战斗帧在后;结算停留接在最后。三段共用一条时间轴与一个帧号序列。
+  const staged = withOpening(battle);
+  const last = staged.at(-1);
+  const hold = result === undefined || last === undefined ? 0 : RESULT_HOLD_FRAMES;
+  const outputFrames: readonly TimelineFrame[] =
+    last === undefined || hold === 0
+      ? staged
+      : [
+          ...staged,
+          ...Array.from({ length: hold }, (_, offset): TimelineFrame => ({
+            index: staged.length + offset,
+            timeSec: (staged.length + offset) / FPS,
+            tick: last.tick,
+            stage: "battle",
+            hold: true,
+          })),
+        ];
+
+  const pack = loadPack();
+  // 开场素材按模型族索引。缺 `stage.json` 时开场退化为无立绘版,不阻塞出片。
+  const stage = (() => {
+    try {
+      return loadStage(pack.dir);
+    } catch {
+      return undefined;
+    }
+  })();
+  const portraits = new Map<number, Portrait>();
+  if (stage !== undefined) {
+    for (const seat of seats) {
+      const portrait = stage.portraitOf(familyOf(seat.model));
+      if (portrait !== undefined) portraits.set(seat.seat, portrait);
+    }
+  }
+  const surface = createSurface(map, seats, pack, portraits, stage);
+
   const stagingDir = mkdtempSync(join(tmpdir(), "modelwar-watch-"));
 
   try {
-    frames.forEach((frame, at) => {
+    outputFrames.forEach((frame, at) => {
       paintFrame(
         surface,
         {
-          view: { index: frame.index, timeSec: frame.timeSec, tick: frame.tick, seats },
-          frameCount: frames.length,
+          view: {
+            index: frame.index,
+            timeSec: frame.timeSec,
+            tick: frame.tick,
+            seats,
+          },
+          frameCount: outputFrames.length,
           result,
           maxHpOf: rules.maxHpOf,
           captureTicks: rules.captureTicks,
+          stage: frame.stage ?? "battle",
+          ...(frame.veil === undefined ? {} : { veil: frame.veil }),
+          ...(frame.showcase === undefined ? {} : { showcase: frame.showcase }),
         },
         options.mode,
         options.replayPath,
@@ -173,7 +264,7 @@ const renderNow = (options: Options): number => {
 
     const outputPath = resolve(options.outputPath);
     mkdirSync(dirname(outputPath), { recursive: true });
-    const encoded = encodeWithFfmpeg(stagingDir, outputPath, frames.length);
+    const encoded = encodeWithFfmpeg(stagingDir, outputPath);
     if (encoded !== EXIT_OK) {
       return encoded;
     }
@@ -185,7 +276,7 @@ const renderNow = (options: Options): number => {
           map: map.name,
           mapHash: meta.mapHash,
           mode: options.mode,
-          frames,
+          frames: outputFrames,
           seats,
         }),
         null,
@@ -193,8 +284,8 @@ const renderNow = (options: Options): number => {
       )}\n`,
     );
     process.stdout.write(
-      `modelwar render: ${options.mode} ${String(frames.length)} 帧 ` +
-        `${durationSecOf(frames).toFixed(1)}s → ${outputPath}\n` +
+      `modelwar render: ${options.mode} ${String(outputFrames.length)} 帧 ` +
+        `${durationSecOf(outputFrames).toFixed(1)}s → ${outputPath}\n` +
         `  帧元数据 → ${manifestPathOf(outputPath)}\n`,
     );
     return EXIT_OK;
@@ -203,11 +294,16 @@ const renderNow = (options: Options): number => {
   }
 };
 
-/** `ffmpeg` 编码 PNG 序列。失败时把它的最后几行 stderr 带出去,否则只剩一个退出码。 */
-const encodeWithFfmpeg = (stagingDir: string, outputPath: string, frameCount: number): number => {
-  if (frameCount === 0) {
-    return refuse("没有可编码的帧");
-  }
+/**
+ * `ffmpeg` 编码 PNG 序列。失败时把它的最后几行 stderr 带出去,否则只剩一个退出码。
+ *
+ * ── 为什么这里不再补一截 `tpad` ──
+ *
+ * 结算停留帧**已经**在 `outputFrames` 里(它是真实画出来的帧,manifest 也记着它)。早期版本
+ * 还额外用 `tpad=stop_mode=clone` 再克隆一截,于是成片比 manifest 长 3 秒、打印时长也短 3 秒。
+ * 现在只有一个真源:帧序列。
+ */
+const encodeWithFfmpeg = (stagingDir: string, outputPath: string): number => {
   const outcome = spawnSync(
     "ffmpeg",
     [
@@ -216,6 +312,7 @@ const encodeWithFfmpeg = (stagingDir: string, outputPath: string, frameCount: nu
       String(FPS),
       "-i",
       join(stagingDir, "f_%05d.png"),
+      "-an",
       "-c:v",
       "libx264",
       "-preset",

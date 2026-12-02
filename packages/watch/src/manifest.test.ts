@@ -11,7 +11,7 @@ import type { ReplayTickLine } from "@model-war/replay";
 
 import type { SeatView } from "./replay-frame.js";
 import { renderManifestOf } from "./manifest.js";
-import { FPS, framesOf } from "./timeline.js";
+import { FPS, framesOf, OPENING_FRAMES, withOpening } from "./timeline.js";
 
 const SEATS: readonly SeatView[] = [
   { seat: 0, model: "alpha", color: "#e74c3c" },
@@ -38,7 +38,7 @@ const tick = (
 });
 
 it("每帧带齐后一段要的六项事实,且键名稳定", () => {
-  const frames = framesOf([tick(0), tick(1, { event: "unit-destroyed" })], "even");
+  const frames = framesOf([tick(0), tick(1, { event: "unit-destroyed" })], "even", 1);
   const manifest = renderManifestOf({
     replay: "runs/x/replay.jsonl",
     map: "fortress-core.json",
@@ -53,6 +53,7 @@ it("每帧带齐后一段要的六项事实,且键名稳定", () => {
   expect(manifest.manifest[1]).toEqual({
     frame: 1,
     tick: 1,
+    stage: "battle",
     timeSec: 1 / FPS,
     events: [{ kind: "unit-destroyed", subjectId: 44 }],
     unitsCount: 2,
@@ -62,8 +63,28 @@ it("每帧带齐后一段要的六项事实,且键名稳定", () => {
   });
 });
 
+it("开场帧带 stage=opening:第二段不能把亮相当第 0 回合战况", () => {
+  const battle = framesOf([tick(0), tick(1)], "even", 1);
+  const frames = withOpening(battle);
+  const manifest = renderManifestOf({
+    replay: "r",
+    map: "m",
+    mapHash: "h",
+    mode: "even",
+    frames,
+    seats: SEATS,
+  });
+  const opening = manifest.manifest.filter((frame) => frame.stage === "opening");
+  expect(opening).toHaveLength(OPENING_FRAMES);
+  expect(manifest.manifest.filter((frame) => frame.stage === "battle")).toHaveLength(2);
+  // 开场帧复用的是 tick 0,所以它们的 tick 全是 0;分界靠 stage,不靠 tick。
+  expect(new Set(opening.map((frame) => frame.tick))).toEqual(new Set([0]));
+  expect(manifest.manifest[OPENING_FRAMES]?.stage).toBe("battle");
+  expect(manifest.manifest[OPENING_FRAMES]?.timeSec).toBeCloseTo(OPENING_FRAMES / FPS, 6);
+});
+
 it("事件只有 kind + subjectId:不在这里编属主(属主要回查相邻 tick)", () => {
-  const frames = framesOf([tick(0, { event: "unit-destroyed" })], "even");
+  const frames = framesOf([tick(0, { event: "unit-destroyed" })], "even", 1);
   const manifest = renderManifestOf({
     replay: "r",
     map: "m",

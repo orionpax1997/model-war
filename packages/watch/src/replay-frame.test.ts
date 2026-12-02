@@ -15,11 +15,13 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import type { ReplayMetaLine, ReplayTickLine } from "@model-war/replay";
 
 import {
+  assignSeatColors,
   colorOfSeat,
+  familyOf,
   findMapByHash,
+  KNOWN_COLORS,
   MapLookupError,
   NEUTRAL_COLOR,
-  SEAT_COLORS,
   seatsOf,
   subjectOwnerOf,
 } from "./replay-frame.js";
@@ -121,15 +123,43 @@ it("地图目录读不到:同一类拒跑,不是崩溃", () => {
   expect(() => findMapByHash(join(scratch, "absent"), "a".repeat(64))).toThrowError(MapLookupError);
 });
 
-it("座位表:下标即座位号,颜色按座位号,中立另有颜色", () => {
+it("座位表:下标即座位号;颜色来自本局分配,不是座位号", () => {
   const seats = seatsOf(meta("d".repeat(64)));
-  expect(seats).toEqual([
-    { seat: 0, model: "alpha", color: SEAT_COLORS[0] },
-    { seat: 1, model: "beta", color: SEAT_COLORS[1] },
-  ]);
-  expect(colorOfSeat(3)).toBe(SEAT_COLORS[3]);
+  expect(seats.map((seat) => seat.seat)).toEqual([0, 1]);
+  expect(seats[0]?.model).toBe("alpha");
+  // 颜色由 seed 稳定分配:同一份 meta 重算一次必须一样。
+  expect(seatsOf(meta("d".repeat(64)))).toEqual(seats);
+  expect(seats.map((seat) => seat.color)).toEqual(
+    assignSeatColors(meta("d".repeat(64)).players, 1),
+  );
   expect(colorOfSeat(-1)).toBe(NEUTRAL_COLOR);
   expect(colorOfSeat(9)).toBe(NEUTRAL_COLOR);
+});
+
+it("固定色只按模型族发:DeepSeek 拿到它自己的蓝,换座位也还是这个蓝", () => {
+  const players = [
+    { model: "deepseek-v4.1-flash" },
+    { model: "hy4-flash" },
+    { model: "ernie-5.5-flash-preview" },
+    { model: "gpt-6-luna" },
+  ];
+  const colors = assignSeatColors(players, 1423733247);
+  expect(colors[0]).toBe(KNOWN_COLORS["deepseek"]);
+  expect(new Set(colors).size).toBe(4);
+  // 同一批选手换个种子:DeepSeek 仍是那个蓝,其余位置可能换色。
+  expect(assignSeatColors(players, 7)[0]).toBe(KNOWN_COLORS["deepseek"]);
+});
+
+it("阵营色与本局种子绑定,同一回放重渲不会换色", () => {
+  const players = [{ model: "alpha" }, { model: "beta" }, { model: "gamma" }, { model: "delta" }];
+  expect(assignSeatColors(players, 99)).toEqual(assignSeatColors(players, 99));
+  expect(assignSeatColors(players, 99)).not.toEqual(assignSeatColors(players, 100));
+});
+
+it("模型族:厂商前缀归一,版本尾巴不影响判据", () => {
+  expect(familyOf("deepseek-v4.1-flash")).toBe("deepseek");
+  expect(familyOf("anthropic/claude-sonnet")).toBe("claude");
+  expect(familyOf("gpt-6-luna")).toBe("gpt");
 });
 
 it("死者属主:从上一 tick 找回(这一帧单位已经不在表里)", () => {
