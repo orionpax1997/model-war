@@ -576,18 +576,18 @@ const FEEDBACK_TRAILER =
   "调用、即时错误返回与结算事实分别计量；undefined 返回不代表行动生效。movedSteps 是实际格移动次数，captureEvents 是占点事件次数，productionOrdersStarted 是开始订单数。快照读数不覆盖全部结算变化。终局 tick 是已执行 tick 数；淘汰 tick 为从零开始的编号。名次积分按并列占用名次区间均分；timeout 的第一名不代表胜利。这些观测不说明原因；依据既有契约返回完整脚本。";
 
 /**
- * 一个候选在这张网格上的**头条读数**：Σ 名次积分与它的分母。
+ * 一个候选在这张网格上的**头条读数**：Σ 名次积分、它的分母与「终局可用几场」。
  *
- * ── 分母为什么是「终局可用场数」而不是计划场数 ──
+ * ── 分母是**计划场数**，与档案里的那一个数同源 ──
  *
- * `coverageLine` 已经定了这套账的说法：`计划 N 场，读数 M 场，终局可用 K 场；…缺失一律不补零。`
- * 头条沿用同一口径——**只把终局可用的场次加进 Σ**，分母就取那几场（`countedMatches`）。
- * 不取计划场数：那等于把没跑到/终局未知的场次按零分计入平均，而「缺失不补零」正是这张表
- * 从第一行起就守的口径。代价是缺场时均分会比整张网格的分数好读一点，所以头条把分母**摊开
- * 写出来**（`/ 32 场已知`）——缩分母不许隐形。
+ * 头条的均分与 `TrialGridScore.averagePoints`（`trial-grid-summary.ts`：`totalPoints /
+ * plan.matches.length`）必须是**同一个数**。曾经不是：头条拿「终局可用场数」当分母，缺场时
+ * 均分比整张网格的分数好读一点——于是模型读到的「我的分数」与最终成绩不是一件事，而它没有
+ * 任何办法从回显里看出这两者不同。这不是体现「缺失不补零」，是把一个缩了的分母伪装成成绩。
  *
- * 与 `TrialGridScore.averagePoints`（分母恒为计划场数）不是同一件事：那个数只在整张网格齐全
- * 时才存在（缺场那一路不产出候选），而头条要能在「拦下」「缺场」两档也印出来。
+ * Σ 仍然**只累加终局可用的场次**（那是 `coverageLine` 的口径，缺失不补零）；缺了几场靠文案
+ * 说清，不靠缩小分母：`名次积分平均 1.50，按 32 场计；终局可用 30 场`。缩分母不许隐形，
+ * 而「缺场」本身也仍然摊开写着——两个事实都要在，不能让一个替另一个说话。
  *
  * 算术放在这里而不是服务里：这是**渲染的口径**，与对差表、逐场一行同一族；服务只负责把
  * `readings` 与 `plan` 递过来。
@@ -595,9 +595,11 @@ const FEEDBACK_TRAILER =
 export type ScoreHeadline = {
   /** Σ 逐场候选名次积分（只累加终局可用的场次）。 */
   readonly totalPoints: number;
-  /** 均分的分母：终局可用的场数。 */
+  /** 均分的分母：**计划场数**（`plan.matches.length`），与档案里的 `countedMatches` 同源。 */
   readonly countedMatches: number;
-  /** `totalPoints / countedMatches`；一场都不可用时为 0（由文案说明「没有可用场次」）。 */
+  /** 终局可用的场数（Σ 实际累加了几场）。与分母不是一个数，缺场时两者不同。 */
+  readonly knownMatches: number;
+  /** `totalPoints / countedMatches`；计划里一场都没有时为 0。 */
   readonly averagePoints: number;
 };
 
@@ -611,8 +613,9 @@ export const scoreHeadlineOf = (
   const totalPoints = known.reduce((sum, fact) => sum + fact.points, 0);
   return {
     totalPoints,
-    countedMatches: known.length,
-    averagePoints: known.length === 0 ? 0 : totalPoints / known.length,
+    countedMatches: plan.matches.length,
+    knownMatches: known.length,
+    averagePoints: plan.matches.length === 0 ? 0 : totalPoints / plan.matches.length,
   };
 };
 
@@ -652,12 +655,17 @@ export const renderScoreHeadline = (
   const headline = scoreHeadlineOf(readings, plan);
   const turn = `第 ${String(call)}/${String(callLimit)} 次`;
   // 一场都不可用时只报「未知」，不把缺失写成 0 分（与 `coverageLine` 同一口径）。
-  if (headline.countedMatches === 0) {
+  if (headline.knownMatches === 0) {
     return `本次总分未知（没有终局可用的场次，未将缺失解释为零），${turn}`;
   }
+  // 分母是**计划场数**（与档案同源）；缺场时把「终局可用几场」单独说一句，不靠缩分母表达。
+  const coverage =
+    headline.knownMatches === headline.countedMatches
+      ? `按 ${String(headline.countedMatches)} 场计`
+      : `按 ${String(headline.countedMatches)} 场计；终局可用 ${String(headline.knownMatches)} 场`;
   return (
     `本次总分 ${pointsLabel(headline.totalPoints)}` +
-    `（名次积分平均 ${number2(headline.averagePoints)} / ${String(headline.countedMatches)} 场已知，${turn}）`
+    `（名次积分平均 ${number2(headline.averagePoints)}，${coverage}，${turn}）`
   );
 };
 

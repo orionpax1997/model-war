@@ -254,21 +254,26 @@ it("后缀在截断之后拼：顶到 16 KiB 上限的输出照样看得见「�
   expect(first.endsWith("\n[还剩 12 步,建议 evaluate 或 finish]")).toBe(true);
 });
 
-it("被拒的那一步不缀「还剩 N 步」:它已经说了自己为什么被拒", async () => {
-  // 拒绝档走的是 `noActionObservation`（退出码 64），它自己的那句话才是下一步的处方；
-  // 再缀一句预算提醒会与那句抢注意力。
+it("连续被拒的步也带「还剩 N 步」:白烧一步的那一步最需要看见墙（US15「每一步」）", async () => {
+  // 用户故事 15 说的是**每一步**都看得见预算。被拒那一步曾经不缀，理由是「纠正消息已经说了
+  // 这一步计入步数」——但那正是最需要看见墙的一步：模型在烧步数、什么都没产出，而那条理由
+  // 描述的正是 R48 的形状（最后 13 轮一直在动作、一次 evaluate 都没再发）。
   const model = stubClient([toolCall("bash", "{oops"), ACTION, toolCall("bash", "{oops"), ACTION]);
   const executor = fakeExecutor([OK, OK]);
   const result = await runAgentSession(
     requestOf({ model, executor: executor.executor, maxSteps: 4 }),
   );
-  // 被拒的第 1 步（解析失败，一条命令都没跑）→ 没有后缀，即使那时剩余步数已经够近了。
+  // 被拒的两步（第 1 / 第 3 步）都带后缀，而且数得对（剩余 3 / 1 步）。
   expect(result.steps[0]?.exitCode).toBe(ACTION_REJECT_EXIT_CODE);
-  expect(result.steps[0]?.stdout).toBe("");
+  expect(result.steps[0]?.stdout).toBe("[还剩 3 步,建议 evaluate 或 finish]");
+  expect(result.steps[2]?.stdout).toBe("[还剩 1 步,建议 evaluate 或 finish]");
+  // 后缀只缀 stdout：纠正消息在 stderr 上原样留着，两路不混（读侧逐字节读得到）。
+  expect(result.steps[0]?.stderr).toContain("arguments 不能用");
   expect(result.steps[0]?.stderr).not.toContain("还剩");
-  // 真跑了的第 2 步（剩余 2 步）→ 有后缀。
-  expect(result.steps[1]?.stdout).toBe("[还剩 2 步,建议 evaluate 或 finish]");
   expect(result.steps[2]?.stderr).not.toContain("还剩");
+  // 真跑了的第 2 步同样带后缀（剩余 2 步），最后一步（剩余 0）不缀。
+  expect(result.steps[1]?.stdout).toBe("[还剩 2 步,建议 evaluate 或 finish]");
+  expect(result.steps[3]?.stdout).toBe("");
 });
 
 it("总墙钟耗尽:下一步开始前就停下,不把已跑完的步算丢", async () => {

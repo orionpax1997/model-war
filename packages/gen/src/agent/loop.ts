@@ -155,9 +155,19 @@ export type AgentSubmission = {
   readonly tscVersion: string;
 };
 
-/** 没有动作的那一步:命令一条都没跑,但步数与过程记录照记。 */
-const noActionObservation = (message: string): StepObservation => ({
-  stdout: "",
+/**
+ * 没有动作的那一步:命令一条都没跑,但步数与过程记录照记。
+ *
+ * ── 被拒的那一步**也**要看得见墙 ──
+ *
+ * 它曾经不缀「还剩 N 步」,理由是「纠正消息已经说了这一步计入步数」。那条理由不成立:
+ * 用户故事 15 说的是**每一步**都看得见预算,而被拒那一步恰恰是最需要看见它的那一处——
+ * 模型正在烧步数却没产出任何东西,而这正是 R48 的形状(最后 13 轮一直在动作、一次 evaluate
+ * 都没再发)。所以后缀与 `observationOf` 那条路同一口径地缀在 `stdout` 上(纠正消息在
+ * `stderr`,两路不混),截断那一路同样带。
+ */
+const noActionObservation = (message: string, hint: string): StepObservation => ({
+  stdout: hint,
   stderr: message,
   exitCode: ACTION_REJECT_EXIT_CODE,
 });
@@ -209,9 +219,10 @@ const actionOf = (parsed: Extract<ActionParse, { kind: "ok" }>): ArchiveStepActi
  * 「模型已经快用完预算、它最需要看到还剩几步」的那一步。所以后缀在截断**之后**拼,且**只缀在
  * stdout**上(`stderr` 是错误流,往里塞一句提示会与「两路输出逐字节落盘」的读法打架)。
  *
- * 只缀在**真的执行过**的观测上:被拒的那一步走的是 `noActionObservation`(退出码 64),它的
- * 回显已经说了「这一步已经计入步数」,再缀一句会与那句抢注意力。所以判据落在**调用点**——
- * 只有 `observationOf` 这条路上的观测(动作被受理、执行器跑过一次)才带后缀。
+ * 被拒 / 截断的那一步走 `noActionObservation`(退出码 64),它**同样**带后缀(理由见那里的
+ * 头注:最需要看见墙的那一步正是白烧一步的那一步)。判据落在**调用点**:两条路各自把同一个
+ * `remainingStepsHint(maxSteps - step)` 交进去,于是「每一步」在构造上成立,而不是靠两处各写
+ * 一遍「后缀怎么拼」。
  */
 const observationOf = (executed: AgentExecResult, hint: string): StepObservation => {
   const stdout = truncateObservation("stdout", executed.stdout);
@@ -330,7 +341,9 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
 
     // ④ 解析 / 执行。第二次仍被截断时转格式反馈,不再退避。
     let action: ArchiveStepAction = { kind: "none" };
-    let observation = noActionObservation(TRUNCATED_RESPONSE_FEEDBACK);
+    // 这一步的剩余步数提示:被拒 / 截断 / 执行过三条路共用同一个数(见 `observationOf` 头注)。
+    const stepHint = remainingStepsHint(maxSteps - step);
+    let observation = noActionObservation(TRUNCATED_RESPONSE_FEEDBACK, stepHint);
     let result: AgentExecResult["result"];
     // 收工判据是「这一步调用了 `finish` 工具」:它是工具名,不是命令字节里某一行长什么样。
     let done = false;
@@ -338,7 +351,7 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
       const parsed = parseAction(response.toolCalls ?? []);
       if (parsed.kind === "reject") {
         parseFailures += 1;
-        observation = noActionObservation(parsed.correction);
+        observation = noActionObservation(parsed.correction, stepHint);
         // 被哪一种拒绝档拒了,是**档案里的一格**(`steps[i].action.rejectReason`),不只是纠正消息
         // 正文里的一段散文:纠正消息写给模型,读档的人看的是这一格(两类读者不会去读对方的通道)。
         // 两处都写不是双存——一个是给模型的处方,一个是给读档的诊断标签,它们回答的不是同一件事。
@@ -358,7 +371,7 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
         action = actionOf(parsed);
         // 剩余步数只有 loop 知道:后缀在这里进观测(顺序与判据见 `observationOf` 头注)。
         // 收工那一步不缀:会话在这一步结束,再提醒「还剩几步」是错的话。
-        observation = observationOf(executed, done ? "" : remainingStepsHint(maxSteps - step));
+        observation = observationOf(executed, done ? "" : stepHint);
         result = executed.result;
         // 宿主服务说「这一次真评出了成绩」时,把提交身份记下来(loop 只搬运)。
         if (executed.submission !== undefined) {
