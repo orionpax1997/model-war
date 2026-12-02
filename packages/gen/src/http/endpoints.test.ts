@@ -978,6 +978,162 @@ it("messages 请求体:工具声明是 `{name, description, input_schema}`,schem
   expect(body.tool_choice).toEqual({ type: "auto" });
 });
 
+// ── 七个工具的声明在两个族的线上形状里**原样活着** ───────────────────────────
+//
+// 这一组挡的不是翻译逻辑(上面两条已经盯住),是**声明本身的可移植性**:同一份 `parameters`
+// 要在 chat 族(`tools[i].function.parameters`)与 messages 族(`tools[i].input_schema`)里逐字
+// 相等,而且只用四个端点族都认识的 JSON Schema 键。
+//
+// 为什么需要它:`write` / `edit` 是新增的两个**收参**工具,它们的 schema 是手写的嵌套对象。
+// 手写 schema 最容易混进的是**渠道专有键**(`strict`、`$schema`、`x-` 前缀),那种键在签下它的
+// 那一族里合法,到另一族的校验器下就是整条请求 400——而 400 发生在真会话里,不是在这里。
+
+/** 断言层的窄化:数组外的对象。这里用 predicate 而不是 `as`,断言文件不考类型断言强转。 */
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** 取一个未知值的 `key` 字段:不是对象就给 `undefined`(缺键与不是对象在这里是同一件事)。 */
+const fieldOf = (value: unknown, key: string): unknown =>
+  isRecord(value) ? value[key] : undefined;
+
+/**
+ * 本仓四个端点族都认识的 JSON Schema 键。
+ *
+ * 这份白名单是**逐族核对过的交集**,不是「JSON Schema 规范里的键」:规范里还有
+ * `$schema` / `$id` / `definitions` / `dependentRequired` 那一大批,但只要有一族不认,
+ * 它进了声明就是把请求推向 400。所以往里加一个键要回答的问题是「四个族都认吗」,
+ * 而这件事只能由写的人回答——于是判据做两件事:未知键在这里红,已知键在这里留下理由。
+ *
+ * `strict`(OpenAI 的 `function.strict`)、`x-` 前缀的自定义键、`$schema` 都不在里面——
+ * 这正是这一条要挡的东西:它们在签下它们的那一族里合法,到别家就是整张请求被拒。
+ */
+const PORTABLE_SCHEMA_KEYS: ReadonlySet<string> = new Set([
+  "type",
+  "properties",
+  "required",
+  "additionalProperties",
+  "description",
+  "items",
+  "minItems",
+  "minimum",
+  "maximum",
+  "enum",
+  "oneOf",
+  "anyOf",
+  "const",
+  "pattern",
+  "title",
+  "maxItems",
+  "minLength",
+  "maxLength",
+]);
+
+/**
+ * 递归收集一份 schema 里**关键字位置**上的所有键名。
+ *
+ * 只认位置,不认名字:`properties` 的值是「属性名 → schema」的映射,那里的键是属性名
+ * (`content` / `edits` / `oldText`),不是关键字,所以那些名字不进来而它们的值进来。
+ * 不区分这一层的话,白名单要么把属性名也收成关键字(于是它是一个不断变长、没有判断的表),
+ * 要么误报——两条路都会把这条断言变成噪音。
+ */
+const schemaKeywordsOf = (schema: unknown): readonly string[] => {
+  if (Array.isArray(schema)) return schema.flatMap((entry) => schemaKeywordsOf(entry));
+  if (!isRecord(schema)) return [];
+  return Object.entries(schema).flatMap(([key, value]) => {
+    const children = key === "properties" && isRecord(value) ? Object.values(value) : [value];
+    return [key, ...children.flatMap((child) => schemaKeywordsOf(child))];
+  });
+};
+
+/** chat 族线上形状里第 `name` 个工具的 `parameters`。 */
+const chatSchemaOf = (name: string): unknown => {
+  const body = endpointSpec("chat-completions").buildBody(
+    config("chat-completions"),
+    [{ role: "user", content: "u" }],
+    {},
+    { tools: AGENT_TOOLS },
+  );
+  const tools = fieldOf(body, "tools");
+  if (!Array.isArray(tools)) throw new Error("chat 族没写出 tools");
+  const tool = tools.find((entry) => fieldOf(fieldOf(entry, "function"), "name") === name);
+  return fieldOf(fieldOf(tool, "function"), "parameters");
+};
+
+/** messages 族线上形状里第 `name` 个工具的 `input_schema`。 */
+const messagesSchemaOf = (name: string): unknown => {
+  const body = endpointSpec("messages").buildBody(
+    config("messages"),
+    [{ role: "user", content: "u" }],
+    {},
+    { tools: AGENT_TOOLS },
+  );
+  const tools = fieldOf(body, "tools");
+  if (!Array.isArray(tools)) throw new Error("messages 族没写出 tools");
+  return fieldOf(
+    tools.find((entry) => fieldOf(entry, "name") === name),
+    "input_schema",
+  );
+};
+
+/** 声明那一侧的 `parameters`:断言比两边是不是同一份,而不是「线上那份看起来对不对」。 */
+const declaredSchemaOf = (name: string): unknown =>
+  AGENT_TOOLS.find((tool) => tool.name === name)?.parameters;
+
+it("七个工具的 `parameters` 在两个族的线上形状里原样活着:同一份 schema、闭合、只用可移植的键", () => {
+  // 1. **逐字进两族的线上形状**。`toEqual` 而不是「包含」:多一个键、少一个键、嵌套层改一层
+  // 都算换了声明。键序也钉(`JSON.stringify`):两族都是原样搬,所以那串字节必须相等。
+  for (const tool of AGENT_TOOLS) {
+    const declared = declaredSchemaOf(tool.name);
+    expect(chatSchemaOf(tool.name), `chat 族的 ${tool.name}.parameters 不是声明那份`).toEqual(
+      declared,
+    );
+    expect(
+      messagesSchemaOf(tool.name),
+      `messages 族的 ${tool.name}.input_schema 不是声明那份`,
+    ).toEqual(declared);
+    expect(
+      JSON.stringify(chatSchemaOf(tool.name)),
+      `两族对 ${tool.name} 给出的不是同一份 schema(键序也算)`,
+    ).toBe(JSON.stringify(messagesSchemaOf(tool.name)));
+  }
+
+  // 2. **`write` / `edit` 是新增的两个收参工具**,它们的 schema 是手写的嵌套对象。“原样搬
+  // schema”这条纪律的存在理由就是这一位会被重建丢掉(`messagesToolsField` 的注释),所以它
+  // 在线上形状里必须真的在——包括 `edit` 块形状那一层。
+  for (const name of ["write", "edit"] as const) {
+    for (const [family, schema] of [
+      ["chat-completions", chatSchemaOf(name)],
+      ["messages", messagesSchemaOf(name)],
+    ] as const) {
+      expect(fieldOf(schema, "additionalProperties"), `${family} 族的 ${name} 丢了闭合标记`).toBe(
+        false,
+      );
+    }
+  }
+  // `edit` 的块形状自己也是闭合对象:重建 schema 时它是第二个会丢 `additionalProperties`
+  // 的地方。两族共享同一份声明,所以只查 chat 那份就够。
+  const editBlock = fieldOf(fieldOf(fieldOf(chatSchemaOf("edit"), "properties"), "edits"), "items");
+  expect(fieldOf(editBlock, "additionalProperties"), "edit 的块形状丢了闭合标记").toBe(false);
+
+  // 3. **不依赖渠道专有键**。混进 `strict` / `$schema` / `x-*` 这类键,在认它的那一族里合法,
+  // 到别家就是整张请求被拒——而拒绝发生在真会话里,不是在这里。白名单而不是「检查某几个名字
+  // 不在里面」:后者只挡当时想到的那几个。
+  for (const name of ["write", "edit"] as const) {
+    for (const [family, schema] of [
+      ["chat-completions", chatSchemaOf(name)],
+      ["messages", messagesSchemaOf(name)],
+    ] as const) {
+      const keywords = schemaKeywordsOf(schema);
+      // 正向对照:递归真的走到了嵌套那一层。不通的话下一句是一句空话。
+      expect(keywords.length, `${family} 族的 ${name} schema 没被递归收集到`).toBeGreaterThan(3);
+      expect(
+        keywords.filter((key) => !PORTABLE_SCHEMA_KEYS.has(key)),
+        `${family} 族的 ${name} schema 里有渠道专有键`,
+      ).toEqual([]);
+    }
+  }
+});
+
 it("messages 请求体:没有工具声明时不写 tools / tool_choice", () => {
   const body = endpointSpec("messages").buildBody(
     config("messages"),
