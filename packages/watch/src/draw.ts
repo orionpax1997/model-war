@@ -27,6 +27,8 @@ import {
   SIDE,
   type Battlefield,
 } from "./battlefield.js";
+import { paintBattleFx } from "./battle-fx-draw.js";
+import type { FxPlan } from "./battle-fx-layer.js";
 import { loadPack, type Pack } from "./pixel-assets.js";
 import type { FrameView, SeatView } from "./replay-frame.js";
 import {
@@ -134,6 +136,15 @@ export type Paint = {
   readonly veil?: number;
   /** 开场归位进度(0 = 四角亮相,1 = 就位)。战斗帧不填,等同 1。 */
   readonly showcase?: number;
+  /**
+   * 战场动效计划。缺省时不画动效层——单帧绘图与截图对比因此仍然只吃「战场 + 展位」。
+   */
+  readonly fx?: FxPlan;
+  /**
+   * 战场层不画农民。动效层会用农夫剪影(空手/抬镐/端篮)重画它们,同一个人不能出现两次。
+   * 只在带动效层时打开。
+   */
+  readonly skipWorkers?: boolean;
 };
 
 export const shortModelName = (model: string): string => model.replace(/v\d+.*$/, "").slice(0, 14);
@@ -168,6 +179,18 @@ export const paintFrame = (
   if (surface.creekLeft !== undefined) frame.drawImage(surface.creekLeft, 0, 0);
   if (surface.creekRight !== undefined) {
     frame.drawImage(surface.creekRight, FRAME_W - surface.creekRight.width, 0);
+  }
+
+  // 动效层在成片坐标里画(格点已投影成片),所以放在放大之后、展位之前。
+  // 它只存在于战斗帧:开场帧与结算停留帧不重播别人的受击。
+  const fx = paint.fx?.frameOf(paint.view.index);
+  if (paint.fx !== undefined && fx !== undefined) {
+    paintBattleFx(frame, fx, {
+      captureTicks: paint.captureTicks,
+      maxHp: paint.maxHpOf,
+      colors: paint.fx.colors,
+      artOf: paint.fx.artOf,
+    });
   }
 
   if (paint.stage === "opening") {

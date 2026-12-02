@@ -26,6 +26,9 @@ import { dirname, join, resolve } from "node:path";
 
 import { parseReplay, ReplayReadError } from "@model-war/replay";
 
+import { audioPlanOf, renderAudio, wavOf } from "./battle-audio.js";
+import { fxPlanOf } from "./battle-fx-layer.js";
+import { cellCenter } from "./battlefield.js";
 import { createSurface, encodePng, paintFrame, registerFont } from "./draw.js";
 import { renderManifestOf } from "./manifest.js";
 import { familyOf, findMapByHash, MapLookupError, resultOf, seatsOf } from "./replay-frame.js";
@@ -53,7 +56,7 @@ const RESULT_HOLD_FRAMES = FPS * 3;
 
 /** 命令行用法。缺参时原样打出去,让人照抄。 */
 export const USAGE =
-  "用法:modelwar render <replay.jsonl> -o <output.mp4> [--mode even|skip] [--speed <倍速>] [--root <仓库根>]";
+  "用法:modelwar render <replay.jsonl> -o <output.mp4> [--mode even|skip] [--speed <倍速>] [--no-audio] [--root <仓库根>]";
 
 type Options = {
   readonly replayPath: string;
@@ -61,6 +64,8 @@ type Options = {
   readonly mode: TimelineMode;
   /** 倍速:1 = 一 tick 一帧(原始速度),6 = 一 tick 六帧(默认,慢放)。 */
   readonly speed: number;
+  /** 是否带音效轨。默认带;`--no-audio` 关掉,只出画面。 */
+  readonly audio: boolean;
   readonly root: string;
 };
 
@@ -73,8 +78,15 @@ type Options = {
 const parseOptions = (args: readonly string[]): Options | undefined => {
   const positional: string[] = [];
   const flags = new Map<string, string>();
+  // 无值 flag 单独记:写错的 `--no-audoi` 不会像未知带值 flag 那样被静默丢掉,
+  // 否则「以为关掉了音效、其实整条带音轨的片子」没有任何提示。
+  const toggles = new Set<string>();
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at];
+    if (arg === "--audio" || arg === "--no-audio") {
+      toggles.add(arg);
+      continue;
+    }
     if (
       arg === "-o" ||
       arg === "--output" ||
@@ -114,11 +126,16 @@ const parseOptions = (args: readonly string[]): Options | undefined => {
     );
     return undefined;
   }
+  if (toggles.has("--audio") && toggles.has("--no-audio")) {
+    process.stderr.write("modelwar render: --audio 与 --no-audio 不能同时给\n");
+    return undefined;
+  }
   return {
     replayPath,
     outputPath,
     mode,
     speed: Math.min(240, Math.round(speed)),
+    audio: !toggles.has("--no-audio"),
     root: resolve(flags.get("--root") ?? process.cwd()),
   };
 };
@@ -179,6 +196,15 @@ const manifestPathOf = (outputPath: string): string => {
  *
  * 跳段模式丢掉的 tick 不在表里:那些 tick 没有画面,声音也就没有地方可挂。
  */
+const tickTimesOf = (frames: readonly TimelineFrame[]): ReadonlyMap<number, number> => {
+  const times = new Map<number, number>();
+  for (const frame of frames) {
+    if (frame.stage !== "battle" || frame.hold === true) continue;
+    if (!times.has(frame.tick.tick)) times.set(frame.tick.tick, frame.timeSec);
+  }
+  return times;
+};
+
 const renderNow = (options: Options): number => {
   const lines = parseReplay(options.replayPath);
   const meta = lines.find((line) => line.type === "meta");
@@ -235,6 +261,25 @@ const renderNow = (options: Options): number => {
   }
   const surface = createSurface(map, seats, pack, portraits, stage);
 
+  // 动效与音效读同一份事实:推导一次,两个消费者各挑自己那份。
+  const colors = new Map(seats.map((seat) => [seat.seat, seat.color]));
+  const fx = fxPlanOf({
+    frames: outputFrames,
+    ticks,
+    map,
+    pack,
+    colors,
+    cellOf: (x, y) => cellCenter(surface, x, y),
+  });
+  const openingAt = 0;
+  const audio = options.audio
+    ? audioPlanOf({
+        cues: fx.cues,
+        tickTime: tickTimesOf(outputFrames),
+        openingAt,
+        durationSec: durationSecOf(outputFrames),
+      })
+    : undefined;
   const stagingDir = mkdtempSync(join(tmpdir(), "modelwar-watch-"));
 
   try {
@@ -255,6 +300,8 @@ const renderNow = (options: Options): number => {
           stage: frame.stage ?? "battle",
           ...(frame.veil === undefined ? {} : { veil: frame.veil }),
           ...(frame.showcase === undefined ? {} : { showcase: frame.showcase }),
+          fx,
+          ...(fx === undefined ? {} : { skipWorkers: true }),
         },
         options.mode,
         options.replayPath,
@@ -264,7 +311,11 @@ const renderNow = (options: Options): number => {
 
     const outputPath = resolve(options.outputPath);
     mkdirSync(dirname(outputPath), { recursive: true });
-    const encoded = encodeWithFfmpeg(stagingDir, outputPath);
+    const encoded = encodeWithFfmpeg(
+      stagingDir,
+      outputPath,
+      audio === undefined ? undefined : renderAudio(audio, durationSecOf(outputFrames)),
+    );
     if (encoded !== EXIT_OK) {
       return encoded;
     }
@@ -295,38 +346,41 @@ const renderNow = (options: Options): number => {
 };
 
 /**
- * `ffmpeg` 编码 PNG 序列。失败时把它的最后几行 stderr 带出去,否则只剩一个退出码。
+ * `ffmpeg` 编码 PNG 序列(可并一条音轨)。失败时把它的最后几行 stderr 带出去,否则只剩一个退出码。
  *
  * ── 为什么这里不再补一截 `tpad` ──
  *
  * 结算停留帧**已经**在 `outputFrames` 里(它是真实画出来的帧,manifest 也记着它)。早期版本
- * 还额外用 `tpad=stop_mode=clone` 再克隆一截,于是成片比 manifest 长 3 秒、打印时长也短 3 秒。
- * 现在只有一个真源:帧序列。
+ * 还额外用 `tpad=stop_mode=clone` 再克隆一截,于是成片比 manifest 长 3 秒、打印时长也短 3 秒,
+ * 而音轨若按 manifest 对齐就会在尾部被截。现在只有一个真源:帧序列。
  */
-const encodeWithFfmpeg = (stagingDir: string, outputPath: string): number => {
-  const outcome = spawnSync(
-    "ffmpeg",
-    [
-      "-y",
-      "-framerate",
-      String(FPS),
-      "-i",
-      join(stagingDir, "f_%05d.png"),
-      "-an",
-      "-c:v",
-      "libx264",
-      "-preset",
-      "veryfast",
-      "-crf",
-      "20",
-      "-pix_fmt",
-      "yuv420p",
-      "-movflags",
-      "+faststart",
-      outputPath,
-    ],
-    { encoding: "utf8" },
+const encodeWithFfmpeg = (
+  stagingDir: string,
+  outputPath: string,
+  samples: Float32Array | undefined,
+): number => {
+  const args = ["-y", "-framerate", String(FPS), "-i", join(stagingDir, "f_%05d.png")];
+  if (samples !== undefined) {
+    const wav = join(stagingDir, "battle.wav");
+    writeFileSync(wav, wavOf(samples));
+    args.push("-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "160k");
+  } else {
+    args.push("-an");
+  }
+  args.push(
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-crf",
+    "20",
+    "-pix_fmt",
+    "yuv420p",
+    "-movflags",
+    "+faststart",
+    outputPath,
   );
+  const outcome = spawnSync("ffmpeg", args, { encoding: "utf8" });
   if (outcome.error !== undefined) {
     process.stderr.write(`modelwar render: 起不了 ffmpeg:${outcome.error.message}\n`);
     return EXIT_INTERNAL;

@@ -51,6 +51,43 @@ export {
   type SeatView,
 } from "./replay-frame.js";
 
+export {
+  audioPlanOf,
+  AUDIO_RATE,
+  renderAudio,
+  wavOf,
+  type AudioNote,
+  type AudioPlan,
+  type AudioPlanInput,
+} from "./battle-audio.js";
+
+export {
+  cuesOf,
+  DAMAGE_FRAMES,
+  FX_FRAMES,
+  planFx,
+  statesOf,
+  type ActiveCue,
+  type CaptureState,
+  type Cue,
+  type CueKind,
+  type DamageState,
+  type FxFrame,
+  type Point,
+  type TickState,
+  type WorkerState,
+} from "./battle-fx.js";
+
+export {
+  drawFarmer,
+  paintBattleFx,
+  paintCapture,
+  paintDamage,
+  type CaptureArt,
+} from "./battle-fx-draw.js";
+
+export { fxPlanOf, type FxPlan } from "./battle-fx-layer.js";
+
 export { renderManifestOf, type FrameManifest, type RenderManifest } from "./manifest.js";
 
 export {

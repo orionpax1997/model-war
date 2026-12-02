@@ -298,7 +298,12 @@ export const siteRoleOf = (
   return homeKeysOf(map).has(`${String(site.x)},${String(site.y)}`) ? "base" : "outpost";
 };
 
-/** 动态层:据点、单位。每帧重画。按脚底 y 排序,越靠前越晚画。 */
+/**
+ * 动态层:据点、单位。每帧重画。按脚底 y 排序,越靠前越晚画。
+ *
+ * `paint.skipWorkers` 时战场层不画农民:动效层用农夫剪影(空手/抬镐/端篮)重画它们,
+ * 同一个人不能出现两次。其余兵种仍由这里画。
+ */
 export const drawBattlefield = (field: Battlefield, paint: Paint): void => {
   const { ctx } = field;
   const { tick } = paint.view;
@@ -338,6 +343,7 @@ export const drawBattlefield = (field: Battlefield, paint: Paint): void => {
   }
 
   for (const unit of tick.units) {
+    if (paint.skipWorkers === true && unit.type === "worker") continue;
     const [cx, cy] = cellCenter(field, unit.x, unit.y);
     const [w, h] = UNIT_SCALE[unit.type];
     const color = colorOf(field, unit.owner);

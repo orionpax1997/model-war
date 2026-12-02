@@ -205,6 +205,13 @@ it.skipIf(!hasFfmpeg)(
   },
 );
 
+it("--audio 与 --no-audio 不能同时给:否则「以为关掉了」和「以为打开了」都无从判断", async () => {
+  const replay = writeReplay("both-audio.jsonl");
+  const outcome = await capture([replay, "-o", join(scratch, "x.mp4"), "--audio", "--no-audio"]);
+  expect(outcome.code).toBe(1);
+  expect(outcome.stderr).toContain("--no-audio");
+});
+
 it("地图对不上:退出码 1 并点名 mapHash(不降级出一支没有地形的片子)", async () => {
   const replay = writeReplay("nomap.jsonl", { mapHash: "0".repeat(64) });
   const outcome = await capture([replay, "-o", join(scratch, "nomap.mp4")]);
@@ -260,6 +267,63 @@ it.skipIf(!hasFfmpeg)(
       true,
     );
     expect(manifest.manifest.at(-1)?.timeSec).toBeCloseTo((manifest.frames - 1) / manifest.fps, 6);
+  },
+);
+
+it.skipIf(!hasFfmpeg)(
+  "默认带音轨:成片有 aac 轨,且时长与帧元数据同源",
+  { timeout: 900_000 },
+  async () => {
+    // 早期版本在编码时额外用 `tpad` 克隆一截结算帧,于是成片比 manifest 长 3 秒、打印时长也短
+    // 3 秒;音轨一旦按 manifest 对齐就会在尾部被截。这条同时钉住「只有一个真源」。
+    const replay = writeReplay("audio.jsonl");
+    const output = join(scratch, "audio.mp4");
+    const outcome = await capture([replay, "-o", output, "--mode", "skip", "--speed", "1"]);
+    expect(outcome.code).toBe(0);
+    const manifest = JSON.parse(
+      readFileSync(join(scratch, "audio.frames.manifest.json"), "utf8"),
+    ) as {
+      frames: number;
+      fps: number;
+    };
+    const probe = spawnSync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_type",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "json",
+        output,
+      ],
+      { encoding: "utf8" },
+    );
+    const info = JSON.parse(probe.stdout) as {
+      streams: readonly { readonly codec_type: string }[];
+      format: { readonly duration: string };
+    };
+    expect(info.streams.map((stream) => stream.codec_type)).toEqual(["video", "audio"]);
+    // 成片时长就是帧数 / 帧率,不多不少。
+    expect(Number(info.format.duration)).toBeCloseTo(manifest.frames / manifest.fps, 1);
+  },
+);
+
+it.skipIf(!hasFfmpeg)(
+  "--no-audio 出一条没有音轨的片子,其余不变",
+  { timeout: 900_000 },
+  async () => {
+    const replay = writeReplay("silent.jsonl");
+    const output = join(scratch, "silent.mp4");
+    expect((await capture([replay, "-o", output, "--speed", "1", "--no-audio"])).code).toBe(0);
+    const probe = spawnSync(
+      "ffprobe",
+      ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", output],
+      { encoding: "utf8" },
+    );
+    expect(probe.stdout.split("\n").filter((line) => line.trim() !== "")).toEqual(["video"]);
   },
 );
 
