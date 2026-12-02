@@ -187,20 +187,38 @@ export type ProbeLimits = {
 /** 一条轨在探针文案里的读数：轨名（长/短两种写法）+ 读到的值 + 它的上限。 */
 type ProbeTrack = {
   readonly track: "eventTickLimit" | "apiCallTickLimit" | "memoryTickCeiling";
-  /** 贴边档用的完整说法（"单 tick 控制流事件 480/500（96%）"）。 */
+  /** 贴边档用的完整说法（"单 tick 控制流事件 480/500（上限的 96%，贴边）"）。 */
   readonly label: string;
-  /** 充裕档用的短说法（"事件 120/500（24%）"）。 */
+  /** 充裕档用的短说法（"事件 120/500（上限的 24%，未越线）"）。 */
   readonly short: string;
   readonly value: number;
   readonly limit: number;
 };
 
 /**
+ * 一条读数的**判定档**：读数行一律带它，而不是只在 ≥80% 时才提醒。
+ *
+ * ── 为什么每条都要带（R31 现象）──
+ *
+ * 旧形状是「≥80% 进贴边档并写『已经贴边』，其余进充裕档，但读数行只有 `(24%)`」——一个 50% 的
+ * 读数在文案里长得像一个**指标**，于是模型把它当成「有问题、要优化」的目标去调它，白烧几轮。
+ * 判定档要的就是把「这是余量，不是问题」写给每一条读数读："未越线" 三个字比一个百分比明确。
+ *
+ * ── 为什么只有两档（不是三档）──
+ *
+ * `PROBE_NEAR_LIMIT_RATIO` 只给「贴边」一个阈值，所以读数行只可能是这两档之一；
+ * "已越线" 那一档永远走 `renderBlockedTrip`（`probeReportOf` 的越线分支），读数行里不会出现它。
+ * 三档的说法进 `ProbeReport.nearLimit` / `verdict`，那两位进档案与退出码，**语义一个字不改**。
+ */
+const bandOf = (track: ProbeTrack): "贴边" | "未越线" =>
+  track.value >= track.limit * PROBE_NEAR_LIMIT_RATIO ? "贴边" : "未越线";
+
+/**
  * 读数行的列名：拦下话术那一张表（`TRACK_LABELS`）不覆盖内存，见文件头注那段。
  *
  * `label` 比 `TRACK_LABELS` 少两个字（"计数"）：那两个字在拦下句子里是主语的一部分
- * （"…计数超限（读数 61234，上限 50000）"），而在一条读数行里紧跟着数字（"…事件
- * 48000/50000（96%）"）就成了重复。两种说法服务两种句式，不是两份真源。
+ * （"…计数超限（读数 61234，上限 50000）"），而在一条读数行里紧跟着数字（"…单 tick
+ * 控制流事件 48000/50000（上限的 96%，贴边）"）就成了重复。两种说法服务两种句式，不是两份真源。
  */
 const PROBE_TRACK_NAMES = {
   eventTickLimit: { label: "单 tick 控制流事件", short: "事件" },
@@ -235,7 +253,12 @@ const probeTracksOf = (
   return tracks;
 };
 
-/** 一个读数怎么写进文案：计数按整数，内存按 MB（一位小数），都带占用比例。 */
+/**
+ * 一个读数怎么写进文案：计数按整数，内存按 MB（一位小数），都带「占上限的 X%」与判定档。
+ *
+ * 逐字形状（spec 的 `事件 25000/50000（上限的 50%，未越线）`）：
+ * `<轨名> <读数>/<上限>（上限的 X%，未越线｜贴边）`。内存那条的读数与上限都带 `MB` 后缀。
+ */
 const describeTrack = (track: ProbeTrack, form: "label" | "short"): string => {
   const percent = `${String(Math.round((track.value / track.limit) * 100))}%`;
   const name = form === "label" ? track.label : track.short;
@@ -243,7 +266,37 @@ const describeTrack = (track: ProbeTrack, form: "label" | "short"): string => {
     track.track === "memoryTickCeiling"
       ? `${(track.value / MIB).toFixed(1)}/${(track.limit / MIB).toFixed(1)} MB`
       : `${String(track.value)}/${String(track.limit)}`;
-  return `${name} ${value}（${percent}）`;
+  return `${name} ${value}（上限的 ${percent}，${bandOf(track)}）`;
+};
+
+/**
+ * 把两个命令行 flag 的原文解析成配额（`undefined` = 这一档不提次数）。
+ *
+ * ── 为什么这条解析住在这里而不是入口里 ──
+ *
+ * 它是**纯判定**：给定两串字节，回答「能不能说出第 N/M 次」。放在入口里就只能靠 `spawn` 一个
+ * 真子进程去测（那是 e2e 的量级），放在这里就能毫秒级钉住三条边界：缺一个、非正整数、正常。
+ * 入口只负责把 `--probe-call` / `--probe-limit` 的原文交给它。
+ *
+ * 缺任何一侧都不提次数：手工冒烟没有 gen 的计数器，硬编一个 `1/5` 会是假话。
+ */
+export const probeQuotaOf = (
+  callArg: string | undefined,
+  limitArg: string | undefined,
+): { readonly call: number; readonly limit: number } | undefined => {
+  if (callArg === undefined || limitArg === undefined) return undefined;
+  const call = Number(callArg);
+  const limit = Number(limitArg);
+  if (
+    !Number.isSafeInteger(call) ||
+    !Number.isSafeInteger(limit) ||
+    call < 1 ||
+    limit < 1 ||
+    call > limit
+  ) {
+    return undefined;
+  }
+  return { call, limit };
 };
 
 /** 探针报告：三档文案里选一档，并把判定一起交回（退出码与文案必须同源）。 */
@@ -264,6 +317,12 @@ export type ProbeReport = {
  * **已越线**：与 `evaluate` 拦下时**逐字同源**（`renderBlockedTrip`），只说"哪项预算、第几场
  * 第几 tick、怎么改"。**贴边**（任一条轨 ≥ 80%）：没越线但换个地图或组合就可能越线，这一档
  * 是"绿色也有信息量"的落点。**充裕**（全部 < 80%）：把三条轨的最坏读数一起报出来。
+ *
+ * ── 三档之上还有一条贯穿两档的东西：每条读数自带判定档 ──
+ *
+ * 贴边与充裕这两档的**每一条读数行**都写「上限的 X%，未越线 / 贴边」（`describeTrack`）。
+ * 这不是装饰：只给百分比时，一个 50% 的读数在文案里长得像一个待修的指标，模型会把它当成优化
+ * 目标去调（R31）。判定档要它读到的第一句就是「这条还有余量」。
  *
  * ── 后两档必须自带两句免责 ──
  *
@@ -286,6 +345,16 @@ export type ProbeReport = {
  */
 export const probeReportOf = (options: {
   readonly plan: TrialPlan;
+  /**
+   * 这是本会话第几次探针（1 起），与它的上限。给了就把「第 N/M 次」写进 head。
+   *
+   * ── 为什么这两个数由 gen 传下来 ──
+   *
+   * 计数器在 gen 的 dispatcher（会话级状态），而本函数跑在一次子进程里：入口看不到本会话的
+   * 历史，自己数只能是 1。所以两个数沿 `--probe-call` / `--probe-limit` 一路带下来。
+   * 缺省（`undefined`）＝ 不加那句话，手工冒烟与旧调用点照旧。
+   */
+  readonly quota?: { readonly call: number; readonly limit: number };
   /** 实际跑了几场（探针的前缀场数，通常 `PROBE_MATCH_LIMIT`）。 */
   readonly matchCount: number;
   readonly trips: readonly RecordedTrip[];
@@ -298,7 +367,11 @@ export const probeReportOf = (options: {
     `${String(new Set(covered.map((match) => match.comboIndex)).size)} 组组合 × ` +
     `${String(new Set(covered.map((match) => match.candidateSeat)).size)} 座位 × ` +
     `${String(new Set(covered.map((match) => match.map)).size)} 地图`;
-  const head = `probe：前 ${String(options.matchCount)} 场（${shape}）跑完。`;
+  const quota =
+    options.quota === undefined
+      ? ""
+      : `（第 ${String(options.quota.call)}/${String(options.quota.limit)} 次探针）`;
+  const head = `probe：前 ${String(options.matchCount)} 场（${shape}）跑完${quota}。`;
   // ── 判定的窗口是**前 matchCount 场**，这是探针的契约 ──
   //
   // 窗口外的触限不进判定：探针只跑前缀，它回答的是"这 N 场怎么样"。那 N 场之外的场次有没有

@@ -26,7 +26,10 @@ import { afterAll, expect, it } from "vitest";
 import {
   observationsPathOf,
   readTrialObservations,
+  renderObservationsNav,
+  renderScoreHeadline,
   renderScoreSourceFeedback,
+  scoreHeadlineOf,
 } from "./observations.js";
 import { terminalSummaryFixture } from "./terminal-summary.fixture.js";
 import { fixtureScripts, gridPlanFixture } from "./trial-plan.fixture.js";
@@ -747,4 +750,52 @@ it("历史归档的观测（入库副本）重建三层反馈：事实可读、�
   expect(detailLines(feedback)).toHaveLength(3);
   expect(feedback).toContain("终局事实：seed=101，已执行 tick=600，结束原因=timeout");
   expect(feedback).not.toMatch(/请检查|建议|应该|坐标|策略诊断/);
+});
+
+// ── 头条：Σ 名次积分 / 均分 / 「第 N 次」 ───────────────────────────────────────
+//
+// 这一块的判据是**口径**而不是算术细节：分母取「终局可用的场数」（与 `coverageLine` 同一套账），
+// 缺失不补零；一场都不可用时只报「未知」，不写成 0 分。
+
+it("头条：Σ 逐场候选名次积分，均分的分母是终局可用场数（缺场不补零）", () => {
+  const gridPlan = gridPlanFixture();
+  // 网格按场轮转候选座位，所以 93 分居首的那一方不总是候选：整张 32 场下来均分 1.50。
+  const full = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
+  const whole = scoreHeadlineOf(full, gridPlan);
+  expect(whole.countedMatches).toBe(32);
+  expect(whole.totalPoints).toBe(48);
+  expect(whole.averagePoints).toBe(1.5);
+  // 数学自洽：均分 = 总分 / 分母（分母不缩、不补零）。
+  expect(whole.averagePoints * whole.countedMatches).toBe(whole.totalPoints);
+
+  // 缺 4 场：Σ 只累加已知的 28 场，分母也是 28 —— 不把没跑到的 4 场当零分摊进去。
+  const partial = scoreHeadlineOf(full.slice(0, 28), gridPlan);
+  expect(partial.countedMatches).toBe(28);
+  expect(partial.averagePoints * partial.countedMatches).toBe(partial.totalPoints);
+  // 分母真的变了（不是恒等于计划场数）：这一条盯的就是「缺失不补零」的口径。
+  expect(partial.countedMatches).not.toBe(gridPlan.matches.length);
+});
+
+it("头条文案带「第 N/3 次」与分母；一场都不可用时写未知而不是 0 分", () => {
+  const gridPlan = gridPlanFixture();
+  const full = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
+  expect(renderScoreHeadline(full, gridPlan, 2, 3)).toBe(
+    "本次总分 48（名次积分平均 1.50 / 32 场已知，第 2/3 次）",
+  );
+  // 终局全缺：不补零、不给一个"0 分"的假成绩。
+  const noTerminal = full.map(withoutTerminal);
+  expect(renderScoreHeadline(noTerminal, gridPlan, 1, 3)).toContain("本次总分未知");
+  expect(renderScoreHeadline(noTerminal, gridPlan, 1, 3)).toContain("第 1/3 次");
+});
+
+it("导航行说清落在哪个文件、分哪几节、怎么取某一节", () => {
+  const nav = renderObservationsNav("/workspace/.observations/2.md");
+  expect(nav).toContain("完整观测:/workspace/.observations/2.md");
+  for (const section of ["一、对差表", "二、逐场一行", "三、最差三场", "尾注"]) {
+    expect(nav).toContain(section);
+  }
+  // 尾注没有节标题（它是文件最后一段），导航说清这一点，不假装它是第四节。
+  expect(nav).toContain("末段是口径尾注");
+  expect(nav).toContain("tail");
+  expect(nav).toContain("sed -n");
 });

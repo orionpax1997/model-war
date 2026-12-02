@@ -15,3 +15,4 @@
 # 什么时候不该登记:只是还没写用例——那就去写,这张表不是它的替代品。
 packages/schema/src/tool-outcome.ts  # 纯形状模块:编译产物里只有注释、没有一条可执行的语句,所以依赖图永远选不中用例;形状由 `gate:types` 与消费方的类型面守
 apps/cli/src/build-cli.ts  # 它是构建脚本(build 的最后一步),判据是 `build-cli.test.ts` **spawn 它跑一遍**并验产物能直接执行——依赖图只认 import 边,而这里被测物是被另一个进程执行的,图追不到这条边;判据本身存在且能证伪(去掉入口 shebang 即红),只是选不中
+apps/cli/src/trial/run-trial-script.ts  # 它的判据是 `trial/run-trial-script.test.ts` **spawn 这个入口**跑真子进程并验 argv、退出码与计划打印——依赖图只认 import 边,而这里被测物被另一个进程执行,所以逐文件探针结构上只会答「0 条」(与 `apps/cli/src/build-cli.ts` 同一形状)。纯判定那一半(探针的配额解析、三档文案)已抽到同目录的 `trial.ts`,由 `all` 池子里的 `trial.test.ts` 覆盖;入口自身的 argv 接线由 `RADIUS` 指名 `test:e2e` 一族。

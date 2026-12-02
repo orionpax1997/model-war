@@ -65,7 +65,10 @@ const plan = gridPlanFixture();
 const recordingProbe = (calls: Array<{ artifactPath: string; matchLimit: number }>) => () => {
   return (request: { readonly artifactPath: string; readonly matchLimit: number }) => {
     calls.push({ artifactPath: request.artifactPath, matchLimit: request.matchLimit });
-    return { passed: true, stdout: "probe：前 8 场跑完。最坏读数：事件 120/500（24%）。\n" };
+    return {
+      passed: true,
+      stdout: "probe：前 8 场跑完。最坏读数：事件 120/500（上限的 24%，未越线）。\n",
+    };
   };
 };
 
@@ -84,7 +87,7 @@ const depsOf = (overrides: Partial<ProbeServiceDeps> = {}): ProbeServiceDeps => 
 it("跑的是**完整计划的前 8 场**:matchLimit 取 PROBE_MATCH_LIMIT,不是计划的全部场数", async () => {
   const calls: Array<{ artifactPath: string; matchLimit: number }> = [];
   const service = createProbeService(depsOf({ probe: recordingProbe(calls)() }));
-  const outcome = await service({ workspaceDir: workspace(SOURCE) });
+  const outcome = await service({ workspaceDir: workspace(SOURCE), call: 1, limit: 5 });
   expect(outcome.exitCode).toBe(0);
   expect(outcome.isError).toBeUndefined();
   expect(calls).toHaveLength(1);
@@ -102,7 +105,7 @@ it("判据 5（计划不变）：探针前后 `evaluate` 用的计划 `planSha25
   };
   const service = createProbeService(depsOf({ plan: planOf, probe: recordingProbe([])() }));
   const before = planOf().planSha256;
-  await service({ workspaceDir: workspace(SOURCE) });
+  await service({ workspaceDir: workspace(SOURCE), call: 1, limit: 5 });
   const after = planOf().planSha256;
   expect(after).toBe(before);
   // 而且探针没把计划换成一个裁剪过的:场数还是 32。
@@ -119,16 +122,18 @@ it("计划比 8 场少时取计划场数(不越界、也不补场)", async () =>
   const service = createProbeService(
     depsOf({ plan: () => shortPlan, probe: recordingProbe(calls)() }),
   );
-  await service({ workspaceDir: workspace(SOURCE) });
+  await service({ workspaceDir: workspace(SOURCE), call: 1, limit: 5 });
   expect(calls[0]?.matchLimit).toBe(3);
 });
 
 it("没有 `/workspace/script.ts` → 不编译、不跑,回一句可读的拒绝", async () => {
   const calls: Array<{ artifactPath: string; matchLimit: number }> = [];
   const service = createProbeService(depsOf({ probe: recordingProbe(calls)() }));
-  const outcome = await service({ workspaceDir: workspace() });
+  const outcome = await service({ workspaceDir: workspace(), call: 2, limit: 5 });
   expect(outcome.exitCode).toBe(1);
   expect(outcome.stderr).toContain("/workspace/script.ts 不存在");
+  // 被拒的一次同样是「一次调用」：次数照样回显（R48 盯的是每一次）。
+  expect(outcome.stderr).toContain("第 2/5 次探针");
   expect(calls).toHaveLength(0);
 });
 
@@ -137,7 +142,7 @@ it("编译不过 → 不跑,回最前面的几条 tsc 诊断(先用 check 修掉
   const service = createProbeService(
     depsOf({ probe: recordingProbe(calls)(), compile: compileFail }),
   );
-  const outcome = await service({ workspaceDir: workspace("x\n") });
+  const outcome = await service({ workspaceDir: workspace("x\n"), call: 1, limit: 5 });
   expect(outcome.exitCode).toBe(1);
   expect(outcome.stderr).toContain("编译不过");
   expect(outcome.stderr).toContain("error TS1005");
@@ -153,7 +158,7 @@ it("越线(退出 1)不是 isError:它是一次跑完的工具调用,读数好�
       }),
     }),
   );
-  const outcome = await service({ workspaceDir: workspace(SOURCE) });
+  const outcome = await service({ workspaceDir: workspace(SOURCE), call: 1, limit: 5 });
   expect(outcome.exitCode).toBe(1);
   expect(outcome.isError).toBeUndefined();
   expect(outcome.stdout).toContain("已经越线");
@@ -171,7 +176,7 @@ it("编译产物不留痕:探针不产出候选,临时目录跑完即删", async
       },
     }),
   );
-  await service({ workspaceDir: workspace(SOURCE) });
+  await service({ workspaceDir: workspace(SOURCE), call: 1, limit: 5 });
   const artifact = seen[0];
   expect(artifact).toBeDefined();
   // 返回即删:再读同一路径是 ENOENT(探针没有"要留下的产物字节")。
@@ -186,5 +191,7 @@ it("服务抛错不被吞掉(infra 由 dispatcher / pipeline 记,不在这里折
       },
     }),
   );
-  await expect(service({ workspaceDir: workspace(SOURCE) })).rejects.toThrow("装载面坏了");
+  await expect(service({ workspaceDir: workspace(SOURCE), call: 1, limit: 5 })).rejects.toThrow(
+    "装载面坏了",
+  );
 });

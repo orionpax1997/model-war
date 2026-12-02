@@ -47,7 +47,12 @@ import type { ProbeService } from "./probe-service.js";
 
 type Recorder = {
   calls: number;
-  requests: Array<{ workspaceDir: string; call?: number; step?: number }>;
+  requests: Array<{
+    workspaceDir: string;
+    call?: number;
+    limit?: number;
+    step?: number;
+  }>;
 };
 
 const recorder = (): Recorder => ({ calls: 0, requests: [] });
@@ -71,7 +76,10 @@ const okEvaluate =
     });
     return {
       exitCode: 0,
-      stdout: "evaluate:通过\n完整观测:/workspace/.observations/1.md\n",
+      // 桩只搬一段形状真实的 stdout：真文案归 `evaluate-service.test.ts` 与
+      // `evaluate-declaration.test.ts`（这里钉的是分派判据，不是文案）。
+      stdout:
+        "evaluate: 本次总分 48（名次积分平均 1.50 / 32 场已知，第 1/3 次）；预算未触限（32/32 场）\n",
       stderr: "",
     };
   };
@@ -81,16 +89,24 @@ const okProbe =
   (rec: Recorder): ProbeService =>
   async (request) => {
     rec.calls += 1;
-    rec.requests.push({ workspaceDir: request.workspaceDir });
+    rec.requests.push({
+      workspaceDir: request.workspaceDir,
+      call: request.call,
+      limit: request.limit,
+    });
     return {
       exitCode: 0,
-      stdout: "probe：前 8 场跑完。最坏读数：事件 120/500（24%）。\n",
+      stdout:
+        "probe：前 8 场跑完（第 1/5 次探针）。最坏读数：事件 120/500（上限的 24%，未越线）。\n",
       stderr: "",
     };
   };
 
 /** 一次工具调用。四个不收参数的工具都用空对象——与动作层放行的形状一致。 */
-const callOf = (name: string, argumentsJson = "{}"): ToolCall => ({ name, argumentsJson });
+const callOf = (name: string, argumentsJson = "{}"): ToolCall => ({
+  name,
+  argumentsJson,
+});
 
 /**
  * 一次分派。步号默认 1:本文件绝大多数判据(白名单、配额、墙钟、参数面)与步号无关,
@@ -197,7 +213,11 @@ describe("步号:随调用绑进来,不经过会话级槽位", () => {
     // 正确性靠「先写进去、执行完再取走」的时序——错位时证据会挂到另一步上,而读侧看不出来。
     const { tools, evaluate } = session();
     await ask(tools, callOf("evaluate"), 7);
-    expect(evaluate.requests[0]).toEqual({ workspaceDir: "/tmp/ws", call: 1, step: 7 });
+    expect(evaluate.requests[0]).toEqual({
+      workspaceDir: "/tmp/ws",
+      call: 1,
+      step: 7,
+    });
   });
 });
 
@@ -436,6 +456,19 @@ describe("probe 的会话级配额", () => {
     expect(tools.probeCalls()).toBe(quota);
     // 被拒的那一次执行函数零调用。
     expect(probe.calls).toBe(quota);
+  });
+
+  it("每一次 probe 都把「第几次」与上限交给服务:模型不必等到被拒才知道剩几次", async () => {
+    // 额度只在用完那一刻才可见，是 R48 的一个侧面：剩一次时模型不知道自己还剩一次。
+    // 计数在调用**之前**做，所以第一次送下去的就是 1，第五次是 5。
+    const { tools, probe } = session();
+    for (let index = 0; index < PROBE_CALL_LIMIT; index += 1) {
+      expect((await ask(tools, callOf("probe"))).exitCode).toBe(0);
+    }
+    expect(probe.requests.map((request) => request.call)).toEqual([1, 2, 3, 4, 5]);
+    expect(probe.requests.map((request) => request.limit)).toEqual(
+      Array.from({ length: PROBE_CALL_LIMIT }, () => PROBE_CALL_LIMIT),
+    );
   });
 
   it("第 6 次 probe 被拒且**服务未被调用**(不是「拒了但先跑完了」)", async () => {
