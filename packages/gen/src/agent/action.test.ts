@@ -9,7 +9,7 @@
 import { expect, it } from "vitest";
 
 import { ACTION_REJECT_EXIT_CODE, ACTION_REJECT_REASONS, parseAction } from "./action.js";
-import { TOOL_NAMES, type ToolCall } from "./tools.js";
+import { TOOL_NAMES, type ToolCall, type ToolName } from "./tools.js";
 
 const call = (name: string, args: unknown): ToolCall => ({
   name,
@@ -172,6 +172,69 @@ it("write / edit 的坏形状与 bash 的坏形状同一档:归 `malformed-argum
     // 点名称**那一次调用的是哪个工具**:处方不同(一个要 `{content}`,一个要 `{edits}`)。
     expect(parsed.correction).toContain(`\`${one.name}\` 时给的 arguments`);
   }
+});
+
+// ── 对 `ToolName` 的**穷尽性**(不是标注)────────────────────────────────────
+//
+// `ActionParse.ok.tool` 已经是 `ToolName`。但「类型是 `ToolName`」只能证明值域收窄了,
+// 证不了「每个工具都真的被认出来」:加第八个工具时声明与 `ToolName` 一起变宽,
+// 而 `parseAction` 可以照旧不承认它——那条路只有在行为上才看得出来。
+//
+// 所以下面两条断言的是**行为**,并把「表必须穷尽」写成可执行的数字:表里缺一个工具时
+// 长度与集合两条先红;重复项也红(集合相等挡不住重复,长度挡得住)。
+
+/** 每个工具的一条**合法**调用。表本身按 `ToolName` 标注:加工具时它跟着变宽。 */
+const ACCEPTED_CALLS: readonly { readonly name: ToolName; readonly argumentsJson: string }[] = [
+  { name: "bash", argumentsJson: '{"command":"ls"}' },
+  { name: "write", argumentsJson: '{"content":"x"}' },
+  { name: "edit", argumentsJson: '{"edits":[{"oldText":"a","newText":"b"}]}' },
+  { name: "check", argumentsJson: "{}" },
+  { name: "probe", argumentsJson: "{}" },
+  { name: "evaluate", argumentsJson: "{}" },
+  { name: "finish", argumentsJson: "{}" },
+];
+
+it("每个声明的工具都至少有一条合法调用:那张表对 `TOOL_NAMES` 是穷尽的", () => {
+  // 穷尽性的**可执行**半边:表长与集合都要对得上 `TOOL_NAMES`。没有这两条,下面 `it.each`
+  // 只能证明「表里那几项通过」,而「表里为什么少了一项」没有任何东西问。集合相等同时挡住
+  // 重复项:同一个名字写两遍时长度会多一,下标对不上。
+  expect(ACCEPTED_CALLS.map((entry) => entry.name)).toHaveLength(TOOL_NAMES.length);
+  expect(new Set(ACCEPTED_CALLS.map((entry) => entry.name))).toEqual(new Set(TOOL_NAMES));
+});
+
+it.each(ACCEPTED_CALLS)(
+  "$name 的合法调用回归 `ok`,且 `tool` 逐字就是那个名字",
+  ({ name, argumentsJson }) => {
+    const parsed = parseAction([{ name, argumentsJson }]);
+    // `tool` 逐字等于**那个名字**:回归一个 `ok` 但指向别的工具,比拒绝更坏——
+    // 那会让后面的执行体拿到一个模型没有发起的动作。
+    expect(parsed.kind === "ok" ? parsed.tool : parsed.kind).toBe(name);
+    expect(parsed.kind === "ok" ? parsed.argumentsJson : undefined).toBe(argumentsJson);
+  },
+);
+
+/**
+ * 每个工具的一份**形状不符**的参数。写成 `Record<ToolName, string>` 而不是数组:
+ * 加第八个工具时 `ToolName` 变宽,而对象字面量缺一个键会让 `tsc -b` 当场报错。
+ */
+const MALFORMED_CALLS: Readonly<Record<ToolName, string>> = {
+  bash: '{"command":1}',
+  write: '{"content":1}',
+  edit: '{"edits":[]}',
+  // 不收参数的那四个:带一个键就是带错了参数。
+  check: '{"command":"ls"}',
+  probe: '{"command":"ls"}',
+  evaluate: '{"command":"ls"}',
+  finish: '{"command":"ls"}',
+};
+
+it.each(TOOL_NAMES)("%s 的参数形状不符时归 `malformed-arguments`,并点名那个工具", (name) => {
+  // 这一条补的是 **`tsc` 管不到的那一半**:`argumentsOf` 里的 switch 对 `ToolName` 穷尽,
+  // 所以「加工具没加分支」会红;但「分支加上了、档判错了」(比如新工具落进了不收参数那四个)
+  // 只有行为能发现。落错档的表现是这一句红:形状明显不符的调用居然回归了 `ok`。
+  const parsed = rejectOf(parseAction([call(name, MALFORMED_CALLS[name])]), "malformed-arguments");
+  // 纠正消息里逐字出现工具名:模型靠这一句知道是哪一次调用被拒了。
+  expect(parsed.correction).toContain(`\`${name}\` 时给的 arguments`);
 });
 
 // ── 纠正消息的逐字自洽 ───────────────────────────────────────────────────────
