@@ -77,9 +77,11 @@ it("chat-completions 请求体:有工具声明时多 tools 与 tool_choice,且 p
   );
   expect(body.tool_choice).toBe("auto");
   const tools = body.tools as readonly { type: string; function: Record<string, unknown> }[];
-  expect(tools).toHaveLength(5);
+  expect(tools).toHaveLength(7);
   expect(tools.map((tool) => tool.function.name)).toEqual([
     "bash",
+    "write",
+    "edit",
     "check",
     "probe",
     "evaluate",
