@@ -1,0 +1,22 @@
+{
+  "name": "@model-war/watch",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "观战渲染:单场回放 + 地图 → 带战场动效与音效的 mp4(逐帧绘图 → ffmpeg 编码);只读回放与地图,不重跑引擎",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./assets/pixel-theme-01/pack.json": "./assets/pixel-theme-01/pack.json",
+    "./assets/pixel-theme-01/*": "./assets/pixel-theme-01/*"
+  },
+  "dependencies": {
+    "@model-war/replay": "workspace:*",
+    "@model-war/schema": "workspace:*",
+    "@napi-rs/canvas": "1.2.1"
+  }
+}

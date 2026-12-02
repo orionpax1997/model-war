@@ -109,6 +109,19 @@ export default {
       },
     },
 
+    // ── hld §3.2:watch 只依赖 schema + replay ──
+    {
+      name: "watch-may-only-depend-on-schema-and-replay",
+      severity: "error",
+      comment:
+        "hld §3.1/§3.2:watch(观战渲染)只读回放与地图,不得 import engine(不重跑对局)、" +
+        "runner(不做赛季调度)或 gen。绘图/编码后端是它的第三方依赖,不在此规则约束范围内",
+      from: { path: filesOf("packages/watch"), pathNot: TEST_FILE },
+      to: {
+        path: `${toPackage("engine")}|${toPackage("runner")}|${toPackage("gen")}`,
+      },
+    },
+
     // ── hld §3.2:engine 不 import runner / gen ──
     {
       name: "engine-must-not-depend-on-runner-or-gen",

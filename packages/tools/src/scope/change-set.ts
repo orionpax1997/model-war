@@ -316,8 +316,7 @@ export const computeChangeSetIn = (cwd: string, sinceRef: string): ChangeSet =>
 /**
  * 给人看的那几行。所有数字都是算出来的,不打样。
  *
- * 用词是"参与选择的文件"而不是"覆盖":集合只说明哪些文件进了选择器,不说明有测试保护它们
- * (ADR-0038 的措辞纪律)。
+ * 用词是"参与选择的文件"而不是"覆盖":集合只说明哪些文件进了选择器,不说明有测试保护它们。
  */
 export const describeChangeSet = (changeSet: ChangeSet): string => {
   const count = (status: ChangeStatus): number =>

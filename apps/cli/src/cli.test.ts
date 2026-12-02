@@ -31,11 +31,11 @@ afterAll(() => {
   cli.dispose();
 });
 
-it("帮助信息列出全部六条子命令", () => {
+it("帮助信息列出全部子命令", () => {
   const result = cli.run(["--help"]);
   expect(result.status).toBe(0);
-  for (const command of COMMANDS) {
-    expect(result.stdout).toContain(`modelwar ${command}`);
+  for (const { name } of COMMANDS) {
+    expect(result.stdout).toContain(`modelwar ${name}`);
   }
 });
 
@@ -45,11 +45,13 @@ it("未知子命令非零退出", () => {
   expect(result.stderr).toContain("未知子命令");
 });
 
-it("六条子命令都登记在册(帮助之外的入口也存在)", { timeout: 30_000 }, () => {
-  for (const command of COMMANDS) {
-    const result = cli.run([command, "--help"]);
-    expect(result.status, `${command} --help 应当成功`).toBe(0);
-    expect(result.stdout).toContain(`modelwar ${command}`);
+it("每条子命令都登记在册(帮助之外的入口也存在)", { timeout: 60_000 }, () => {
+  // 遍历的是 `commands.ts` 的**真实登记表**(`cli-harness` 原样再导出),不是手抄的名字清单:
+  // 手抄那份漏过 `report`,于是「每条都登记在册」这句话一直是假话。
+  for (const { name } of COMMANDS) {
+    const result = cli.run([name, "--help"]);
+    expect(result.status, `${name} --help 应当成功`).toBe(0);
+    expect(result.stdout).toContain(`modelwar ${name}`);
   }
 });
 
@@ -246,7 +248,7 @@ it("report 只读归档，不触发对局，--model/--json 从唯一 CLI 输出�
 });
 
 /**
- * 同进程与真进程的**表面输出**必须一致(ADR-0038 第一条)。
+ * 同进程与真进程的**表面输出**必须一致。
  *
  * 这条断言的存在理由是它自己的失败模式:入口拆成「可 import 的 `main` + 薄壳」之后,两条路径
  * 可能悄悄分叉——薄壳里多写一行 stdout、`main` 里依赖了只在进程里成立的全局状态。分叉不会让

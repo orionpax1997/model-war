@@ -7,6 +7,7 @@
     { "path": "./packages/engine" },
     { "path": "./packages/runner" },
     { "path": "./packages/gen" },
+    { "path": "./packages/watch" },
     { "path": "./packages/tools" },
     { "path": "./apps/cli" }
   ]

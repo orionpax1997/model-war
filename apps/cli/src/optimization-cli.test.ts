@@ -1,25 +1,21 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { CLI_TEST_CACHE_ROOT } from "./build-externals.js";
+import { bundleCli } from "./bundle-cli.js";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-const scratch = mkdtempSync(join(tmpdir(), "modelwar-optimization-cli-"));
+// 落在 `apps/cli/node_modules/.cache`(理由见 `cli-harness.ts` 的 `prepareCli`)。
+mkdirSync(CLI_TEST_CACHE_ROOT, { recursive: true });
+const scratch = mkdtempSync(join(CLI_TEST_CACHE_ROOT, "modelwar-optimization-cli-"));
 const bundle = join(scratch, "modelwar.mjs");
+const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
 const hash = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 beforeAll(async () => {
-  await build({
-    entryPoints: [fileURLToPath(new URL("./index.ts", import.meta.url))],
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    target: "node24",
-    outfile: bundle,
-  });
+  await bundleCli(entry, bundle);
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const run = (root: string, command: string, args: readonly string[] = []) =>

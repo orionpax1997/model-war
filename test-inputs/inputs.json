@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "fingerprint": "c0e6ce1420f10bc9",
+  "fingerprint": "d8adbfc9f7c06817",
   "files": {
     "apps/cli/src/agent-session-archive.test.ts": [
       "packages/tools/src/ast.ts",
@@ -19,6 +19,11 @@
       "packages/tools/src/validate/run-validate-script.ts",
       "rulesets/v2.json",
       "tsconfig.scripts.json"
+    ],
+    "apps/cli/src/build-cli.test.ts": [
+      "apps/cli/dist/build-cli.js",
+      "apps/cli/dist/build-externals.js",
+      "apps/cli/dist/bundle-cli.js"
     ],
     "apps/cli/src/cli-benchmark.test.ts": [
       "benchmarks/cell-a-melee-pressure/script.js",
@@ -442,6 +447,10 @@
       "apps/cli/dist/archive-v3.test.js",
       "apps/cli/dist/args.js",
       "apps/cli/dist/args.test.js",
+      "apps/cli/dist/build-cli.js",
+      "apps/cli/dist/build-cli.test.js",
+      "apps/cli/dist/build-externals.js",
+      "apps/cli/dist/bundle-cli.js",
       "apps/cli/dist/cli-benchmark.test.js",
       "apps/cli/dist/cli-harness.js",
       "apps/cli/dist/cli-match.test.js",
@@ -750,7 +759,36 @@
       "packages/schema/dist/trial-plan.js",
       "packages/schema/dist/trial-plan.test.js",
       "packages/schema/dist/usage-evidence.js",
-      "packages/schema/package.json"
+      "packages/schema/package.json",
+      "packages/watch/dist/battle-audio.js",
+      "packages/watch/dist/battle-fx-draw.js",
+      "packages/watch/dist/battle-fx-layer.js",
+      "packages/watch/dist/battle-fx.js",
+      "packages/watch/dist/battle-fx.test.js",
+      "packages/watch/dist/battlefield.js",
+      "packages/watch/dist/draw.js",
+      "packages/watch/dist/draw.test.js",
+      "packages/watch/dist/index.js",
+      "packages/watch/dist/manifest.js",
+      "packages/watch/dist/manifest.test.js",
+      "packages/watch/dist/motion.js",
+      "packages/watch/dist/motion.test.js",
+      "packages/watch/dist/pixel-assets.js",
+      "packages/watch/dist/pixel-assets.test.js",
+      "packages/watch/dist/render.js",
+      "packages/watch/dist/render.test.js",
+      "packages/watch/dist/replay-frame.js",
+      "packages/watch/dist/replay-frame.test.js",
+      "packages/watch/dist/result-screen.js",
+      "packages/watch/dist/result-screen.test.js",
+      "packages/watch/dist/rules.js",
+      "packages/watch/dist/rules.test.js",
+      "packages/watch/dist/timeline.js",
+      "packages/watch/dist/timeline.test.js",
+      "packages/watch/dist/watch-screen.js",
+      "packages/watch/dist/watch-screen.test.js",
+      "packages/watch/dist/watch-style.js",
+      "packages/watch/package.json"
     ],
     "packages/engine/src/determinism.test.ts": [
       "maps/open-clash.json",
@@ -852,6 +890,10 @@
       "apps/cli/dist/archive-v3.test.js",
       "apps/cli/dist/args.js",
       "apps/cli/dist/args.test.js",
+      "apps/cli/dist/build-cli.js",
+      "apps/cli/dist/build-cli.test.js",
+      "apps/cli/dist/build-externals.js",
+      "apps/cli/dist/bundle-cli.js",
       "apps/cli/dist/cli-benchmark.test.js",
       "apps/cli/dist/cli-harness.js",
       "apps/cli/dist/cli-match.test.js",
@@ -1156,7 +1198,36 @@
       "packages/schema/dist/trial-plan.js",
       "packages/schema/dist/trial-plan.test.js",
       "packages/schema/dist/usage-evidence.js",
-      "packages/schema/package.json"
+      "packages/schema/package.json",
+      "packages/watch/dist/battle-audio.js",
+      "packages/watch/dist/battle-fx-draw.js",
+      "packages/watch/dist/battle-fx-layer.js",
+      "packages/watch/dist/battle-fx.js",
+      "packages/watch/dist/battle-fx.test.js",
+      "packages/watch/dist/battlefield.js",
+      "packages/watch/dist/draw.js",
+      "packages/watch/dist/draw.test.js",
+      "packages/watch/dist/index.js",
+      "packages/watch/dist/manifest.js",
+      "packages/watch/dist/manifest.test.js",
+      "packages/watch/dist/motion.js",
+      "packages/watch/dist/motion.test.js",
+      "packages/watch/dist/pixel-assets.js",
+      "packages/watch/dist/pixel-assets.test.js",
+      "packages/watch/dist/render.js",
+      "packages/watch/dist/render.test.js",
+      "packages/watch/dist/replay-frame.js",
+      "packages/watch/dist/replay-frame.test.js",
+      "packages/watch/dist/result-screen.js",
+      "packages/watch/dist/result-screen.test.js",
+      "packages/watch/dist/rules.js",
+      "packages/watch/dist/rules.test.js",
+      "packages/watch/dist/timeline.js",
+      "packages/watch/dist/timeline.test.js",
+      "packages/watch/dist/watch-screen.js",
+      "packages/watch/dist/watch-screen.test.js",
+      "packages/watch/dist/watch-style.js",
+      "packages/watch/package.json"
     ],
     "packages/gen/src/failure.test.ts": [
       "rulesets/v2.json"
@@ -1337,7 +1408,8 @@
       "packages/replay/tsconfig.json",
       "packages/runner/tsconfig.json",
       "packages/schema/tsconfig.json",
-      "packages/tools/tsconfig.json"
+      "packages/tools/tsconfig.json",
+      "packages/watch/tsconfig.json"
     ],
     "packages/tools/src/contract-package.test.ts": [
       "docs/rules-v2/README.md"
@@ -1522,7 +1594,7 @@
       "benchmarks/README.md",
       "docs/adr/0026-mutation-score-is-a-ratchet.md",
       "docs/adr/0033-sandbox-executor.md",
-      "docs/adr/0038-test-selection-computable.md",
+      "docs/adr/0039-watch-pixel-renderer.md",
       "docs/adr/README.md",
       "docs/hld.md",
       "docs/rules-v1/api.md",
@@ -1579,7 +1651,8 @@
       "packages/replay/tsconfig.json",
       "packages/runner/tsconfig.json",
       "packages/schema/tsconfig.json",
-      "packages/tools/tsconfig.json"
+      "packages/tools/tsconfig.json",
+      "packages/watch/tsconfig.json"
     ],
     "packages/tools/src/scope/record-inputs-setup.test.ts": [
       "apps/cli/tsconfig.json",
@@ -1588,7 +1661,8 @@
       "packages/replay/tsconfig.json",
       "packages/runner/tsconfig.json",
       "packages/schema/tsconfig.json",
-      "packages/tools/tsconfig.json"
+      "packages/tools/tsconfig.json",
+      "packages/watch/tsconfig.json"
     ],
     "packages/tools/src/scope/related-probe.test.ts": [
       "package.json"
@@ -1606,6 +1680,7 @@
       "packages/tools/src/scope/run-inputs.ts",
       "packages/tools/src/scope/test-inputs.ts",
       "packages/tools/tsconfig.json",
+      "packages/watch/tsconfig.json",
       "test-inputs/inputs.json",
       "vitest.config.ts",
       "vitest.record-inputs.setup.ts"
@@ -1626,6 +1701,7 @@
       "packages/tools/src/scope/run-inputs.ts",
       "packages/tools/src/scope/test-inputs.ts",
       "packages/tools/tsconfig.json",
+      "packages/watch/tsconfig.json",
       "test-inputs/inputs.json",
       "vitest.config.ts",
       "vitest.record-inputs.setup.ts"
@@ -1676,6 +1752,89 @@
     "packages/tools/src/vitest/kernel-guard.test.ts": [
       "vitest.config.ts",
       "vitest.kernel-guard.setup.ts"
+    ],
+    "packages/watch/src/draw.test.ts": [
+      "packages/watch/assets/pixel-theme-01/kits/base.png",
+      "packages/watch/assets/pixel-theme-01/kits/bush.png",
+      "packages/watch/assets/pixel-theme-01/kits/creek-left.png",
+      "packages/watch/assets/pixel-theme-01/kits/creek-right.png",
+      "packages/watch/assets/pixel-theme-01/kits/melee.png",
+      "packages/watch/assets/pixel-theme-01/kits/resource.png",
+      "packages/watch/assets/pixel-theme-01/kits/wall.png",
+      "packages/watch/assets/pixel-theme-01/kits/worker.png",
+      "packages/watch/assets/pixel-theme-01/pack.json"
+    ],
+    "packages/watch/src/pixel-assets.test.ts": [
+      "packages/watch/assets/pixel-theme-01/kits/base.png",
+      "packages/watch/assets/pixel-theme-01/kits/bush.png",
+      "packages/watch/assets/pixel-theme-01/kits/melee.png",
+      "packages/watch/assets/pixel-theme-01/kits/outpost.png",
+      "packages/watch/assets/pixel-theme-01/kits/resource.png",
+      "packages/watch/assets/pixel-theme-01/kits/result-backdrop.png",
+      "packages/watch/assets/pixel-theme-01/kits/rock.png",
+      "packages/watch/assets/pixel-theme-01/kits/wall.png",
+      "packages/watch/assets/pixel-theme-01/kits/worker.png",
+      "packages/watch/assets/pixel-theme-01/pack.json"
+    ],
+    "packages/watch/src/render.test.ts": [
+      "maps/corridor-split.json",
+      "maps/fortress-core.json",
+      "maps/open-clash.json",
+      "packages/watch/assets/pixel-theme-01/kits/base.png",
+      "packages/watch/assets/pixel-theme-01/kits/bush.png",
+      "packages/watch/assets/pixel-theme-01/kits/c2-board.png",
+      "packages/watch/assets/pixel-theme-01/kits/c2-platform.png",
+      "packages/watch/assets/pixel-theme-01/kits/creek-left.png",
+      "packages/watch/assets/pixel-theme-01/kits/creek-right.png",
+      "packages/watch/assets/pixel-theme-01/kits/outpost.png",
+      "packages/watch/assets/pixel-theme-01/kits/result-backdrop.png",
+      "packages/watch/assets/pixel-theme-01/kits/rock.png",
+      "packages/watch/assets/pixel-theme-01/kits/wall.png",
+      "packages/watch/assets/pixel-theme-01/kits/worker.png",
+      "packages/watch/assets/pixel-theme-01/pack.json",
+      "packages/watch/assets/pixel-theme-01/stage.json",
+      "rulesets/v2.json"
+    ],
+    "packages/watch/src/replay-frame.test.ts": [
+      "maps/corridor-split.json",
+      "maps/fortress-core.json",
+      "maps/open-clash.json"
+    ],
+    "packages/watch/src/result-screen.test.ts": [
+      "packages/watch/assets/pixel-theme-01/kits/c2-board.png",
+      "packages/watch/assets/pixel-theme-01/kits/c2-platform.png",
+      "packages/watch/assets/pixel-theme-01/portraits/deepseek-large.png",
+      "packages/watch/assets/pixel-theme-01/portraits/deepseek-victory-large.png",
+      "packages/watch/assets/pixel-theme-01/portraits/deepseek-victory.png",
+      "packages/watch/assets/pixel-theme-01/portraits/deepseek.png",
+      "packages/watch/assets/pixel-theme-01/portraits/gpt-victory-large.png",
+      "packages/watch/assets/pixel-theme-01/portraits/gpt-victory.png",
+      "packages/watch/assets/pixel-theme-01/stage.json"
+    ],
+    "packages/watch/src/rules.test.ts": [
+      "rulesets/v1.json",
+      "rulesets/v2.json"
+    ],
+    "packages/watch/src/watch-screen.test.ts": [
+      "packages/watch/assets/pixel-theme-01/kits/c2-board.png",
+      "packages/watch/assets/pixel-theme-01/kits/c2-platform.png",
+      "packages/watch/assets/pixel-theme-01/portraits/deepseek-eliminated-large.png",
+      "packages/watch/assets/pixel-theme-01/portraits/deepseek-eliminated.png",
+      "packages/watch/assets/pixel-theme-01/portraits/deepseek-large.png",
+      "packages/watch/assets/pixel-theme-01/portraits/deepseek.png",
+      "packages/watch/assets/pixel-theme-01/portraits/ernie-eliminated-large.png",
+      "packages/watch/assets/pixel-theme-01/portraits/ernie-eliminated.png",
+      "packages/watch/assets/pixel-theme-01/portraits/ernie-large.png",
+      "packages/watch/assets/pixel-theme-01/portraits/ernie.png",
+      "packages/watch/assets/pixel-theme-01/portraits/gpt-eliminated-large.png",
+      "packages/watch/assets/pixel-theme-01/portraits/gpt-eliminated.png",
+      "packages/watch/assets/pixel-theme-01/portraits/gpt-large.png",
+      "packages/watch/assets/pixel-theme-01/portraits/gpt.png",
+      "packages/watch/assets/pixel-theme-01/portraits/hy4-eliminated-large.png",
+      "packages/watch/assets/pixel-theme-01/portraits/hy4-eliminated.png",
+      "packages/watch/assets/pixel-theme-01/portraits/hy4-large.png",
+      "packages/watch/assets/pixel-theme-01/portraits/hy4.png",
+      "packages/watch/assets/pixel-theme-01/stage.json"
     ]
   }
 }

@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { CLI_TEST_CACHE_ROOT } from "./build-externals.js";
+import { bundleCli } from "./bundle-cli.js";
 import {
   mkdtempSync,
   readFileSync,
@@ -10,7 +11,6 @@ import {
   mkdirSync,
   copyFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
@@ -70,18 +70,15 @@ const legacySelectionCandidatesOf = (meta: ArchiveMeta) => {
   return selection.candidates;
 };
 
-const scratch = mkdtempSync(join(tmpdir(), "selection-archive-"));
+// 落在 `apps/cli/node_modules/.cache` 而不是 `tmpdir()`:产物里留成 external 的依赖要按相对
+// 产物的 node_modules 链解析(理由见 `cli-harness.ts` 的 `prepareCli`)。
+mkdirSync(CLI_TEST_CACHE_ROOT, { recursive: true });
+const scratch = mkdtempSync(join(CLI_TEST_CACHE_ROOT, "selection-archive-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const cliBundle = join(scratch, "modelwar.mjs");
+const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
 beforeAll(async () => {
-  await build({
-    entryPoints: [fileURLToPath(new URL("./index.ts", import.meta.url))],
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    target: "node24",
-    outfile: cliBundle,
-  });
+  await bundleCli(entry, cliBundle);
 });
 const reportCli = (root: string, json: boolean) =>
   spawnSync(process.execPath, [cliBundle, "report", "--root", root, ...(json ? ["--json"] : [])], {

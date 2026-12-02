@@ -63,10 +63,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { CLI_TEST_CACHE_ROOT } from "./build-externals.js";
+import { bundleCli } from "./bundle-cli.js";
 import { HARNESS_VERSION } from "@model-war/gen";
 import {
   ARCHIVE_SCHEMA_VERSION,
@@ -125,16 +125,10 @@ let bundle = "";
 let scratch = "";
 
 beforeAll(async () => {
-  scratch = mkdtempSync(`${tmpdir()}/modelwar-gen-cli-`);
+  mkdirSync(CLI_TEST_CACHE_ROOT, { recursive: true });
+  scratch = mkdtempSync(join(CLI_TEST_CACHE_ROOT, "modelwar-gen-cli-"));
   bundle = `${scratch}/modelwar.mjs`;
-  await build({
-    entryPoints: [entry],
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    target: "node24",
-    outfile: bundle,
-  });
+  await bundleCli(entry, bundle);
 });
 
 afterAll(() => {

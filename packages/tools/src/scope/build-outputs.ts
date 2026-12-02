@@ -7,7 +7,7 @@
  * `apps/cli` 里的 `import("@model-war/runner")` 在图上连到 `packages/runner/dist/index.js`;
  * 只有**包内**的相对 import 才连到 `src/`。而 `git diff` 给的是 `src/` 路径。
  *
- * 实测(ADR-0038):
+ * 实测:
  *
  * | 问法 | 选中 |
  * |---|---|

@@ -4,7 +4,7 @@ display_name: Review
 color: cyan
 description: Read-only reviewer for one axis of the code-review skill (Standards or Spec)
 tools: [read, bash, grep]
-extensions: false
+extensions: true
 skills: false
 thinking: high
 max_turns: 80

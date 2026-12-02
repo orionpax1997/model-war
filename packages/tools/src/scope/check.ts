@@ -1,11 +1,9 @@
 /**
- * `check [--full] [--since=<ref>] [--print]`:agent 面前**唯一**的入口。
- *
- * 没有档位,没有「这次算哪一档」的判断留给人或模型:
+ * `check [--full] [--since=<ref>] [--print]`:
  *
  * ```
- * pnpm run check            # 改完就跑:按改动半径选,只跑与这次改动有关的东西
- * pnpm run check -- --full  # 收口:与 CI 同一条定义(`FULL_CHAIN`),再补齐默认计划里链没覆盖的部分
+ * pnpm run check            # 执行按改动半径选出的计划
+ * pnpm run check -- --full  # 执行与 CI 相同的 `FULL_CHAIN`,再补齐默认计划里链没覆盖的部分
  * ```
  *
  * ── 基准默认是**工作区**(`--since=HEAD`),不是 `main` ──
@@ -21,7 +19,7 @@
  * 探针并发跑(`PROBE_CONCURRENCY`),但结论按文件顺序重放:红的处方指向具体文件,
  * “先报哪个”不能靠完成次序。
  *
- * 三源合流由 ADR-0038 定下,优先级从硬到软:
+ * 改动半径合并三种来源,优先级从硬到软:
  *
  * 1. **代码改动交给依赖图**(`vitest related`)。前提是拿**产物路径**去问:跨包边指向 `dist/`,
  *    而 `git diff` 给的是 `src/`。
@@ -51,7 +49,7 @@
  * ── 计划只有一处构造 ──
  *
  * `runsFor({scripts, decision})` 是**唯一**的计划构造函数,`main` 只负责执行与打印。好处不是
- * 好看:计划于是可以在测试里对真实改动(`decide()`)算出来,再断言"收口计划收下了默认计划的
+ * 好看:计划于是可以在测试里对真实改动(`decide()`)算出来,再断言"`--full` 计划收下了默认计划的
  * 每一步"——也就是 `D ⊆ F`。`--full` 不用另写一条链,它跑 `fullPlan({chain: FULL_CHAIN, runs})`:
  * 先跑链,再补链没覆盖的 extras,并打印哪些因去重被跳过(`plan.ts` 的头注说明了判据)。
  *
@@ -88,7 +86,7 @@ import {
   type ChangeEntry,
 } from "./change-set.ts";
 import { chainProjects, fullPlan, scriptProjects, type RunItem, type Scripts } from "./plan.ts";
-import { probeRelatedAsync, type ProbeOutcome } from "./related-probe.ts";
+import { messageOf, probeRelatedAsync, type ProbeOutcome } from "./related-probe.ts";
 import { currentFingerprint, invert, loadInputsMap, snapshotStaleMessage } from "./test-inputs.ts";
 
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -138,11 +136,17 @@ export const PROBE_CONCURRENCY = 4;
  */
 export const probeOnceThenRetry = async (
   probe: () => Promise<ProbeOutcome>,
-): Promise<{ readonly outcome: ProbeOutcome; readonly flaky: boolean }> => {
+): Promise<{
+  readonly outcome: ProbeOutcome;
+  readonly flaky: boolean;
+  /** 第一次红时的**处方**;没红过是空串。重跑绿之后它是唯一剩下的线索。 */
+  readonly firstRed: string;
+}> => {
   const first = await probe();
-  if (first.kind !== "failed") return { outcome: first, flaky: false };
+  if (first.kind !== "failed") return { outcome: first, flaky: false, firstRed: "" };
   const second = await probe();
-  return { outcome: second, flaky: second.kind !== "failed" };
+  // `messageOf` 已经分开了「等待不够」与「断言在喊」:这句原样留在这里,不另写一份措辞。
+  return { outcome: second, flaky: second.kind !== "failed", firstRed: messageOf(first) };
 };
 
 /** 限并发地跑完每一项。结果按**输入顺序**返回——调用方靠这个顺序决定先报哪一个红。 */
@@ -195,7 +199,7 @@ const readScripts = (): Scripts =>
 /**
  * 未覆盖登记。格式:`<路径>  # <为什么现在不测>`,空行与 `#` 开头为注释。
  *
- * 它是**负债表**,不是清零目标(ADR-0038):能做到的是让债务可见,做不到的是让债务为零。
+ * 它是**负债表**,不是清零目标:能做到的是让债务可见,做不到的是让债务为零。
  * 登记不校验"理由是假的"——那要人判断;校验的是路径真实存在,否则这张表自己会腐烂。
  */
 const loadDebt = (): ReadonlyMap<string, string> => {
@@ -486,7 +490,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
     // 是同一句话,而两者的处方相反(一个是去干活,一个是去看分支)。
     process.stdout.write(
       `\n这次没有任何改动进判据(基准是工作区:与 \`HEAD\` 比)。\n` +
-        `已提交的改动不在里面:分支级判定用 \`--since=main\`,收口用 \`pnpm run check -- --full\`。\n`,
+        `已提交的改动不在里面:分支级判定用 \`--since=main\`。\n`,
     );
   }
 
@@ -497,6 +501,29 @@ const main = async (argv: readonly string[]): Promise<number> => {
   // 改名的旧名字也要点名:它被放宽了(不再要求表规则),而"被放宽"必须读得出来。
   const renamedNote = describeRenamed(changeSet.entries);
   if (renamedNote !== "") process.stdout.write(renamedNote);
+
+  /**
+   * 每条改动路径在 git 里的来源。只用于把「路径没有归属」的处方说准(见
+   * `UnregisteredPathError` 头注):未跟踪文件可能是别人留下的临时文件,已跟踪文件的改动一定
+   * 是这个仓库的一部分,两者的修法相反。
+   *
+   * 优先级:未跟踪 → staged → unstaged。同一路径可能同时出现在索引与工作区(改了又 stage),
+   * 那种情况下它一定是"这个仓库的一部分",所以 staged/unstaged 优先于更弱的推断。
+   */
+  const originOf = (
+    set: ReturnType<typeof computeChangeSet>,
+  ): Readonly<Record<string, "untracked" | "staged" | "unstaged">> => {
+    const untracked = new Set(set.untracked);
+    const staged = new Set(set.staged);
+    const unstaged = new Set(set.unstaged);
+    const origin: Record<string, "untracked" | "staged" | "unstaged"> = {};
+    for (const path of set.files) {
+      if (staged.has(path)) origin[path] = "staged";
+      else if (unstaged.has(path)) origin[path] = "unstaged";
+      else if (untracked.has(path)) origin[path] = "untracked";
+    }
+    return origin;
+  };
 
   const decideNow = (): ReturnType<typeof decide> =>
     decide({
@@ -510,6 +537,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
       renamedFrom: changeSet.entries.flatMap((entry) =>
         entry.from === undefined ? [] : [entry.from],
       ),
+      origin: originOf(changeSet),
     });
 
   let decision: ReturnType<typeof decide>;
@@ -576,7 +604,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
     }
   }
 
-  // 依据行:每个改动一条,**算出来的**、**看出来的**与**表里的**分开写(ADR-0038 §四)。
+  // 依据行:每个改动一条,**算出来的**、**看出来的**与**表里的**分开写。
   // "表里的"取 `ruleFor`——与选择用的是**同一份**归属,否则依据行会与决定对不上。
   const evidenceLines = files.map((path) => {
     const outputs = buildOutputsOf(path, workspaces);
@@ -630,6 +658,17 @@ const main = async (argv: readonly string[]): Promise<number> => {
     process.stdout.write(
       `  ! 产物不在盘上(${decision.notBuilt.slice(0, 3).join(", ")}` +
         `${decision.notBuilt.length > 3 ? " …" : ""}),静态映射失效,已退回全量\n`,
+    );
+  }
+  // 被放过的路径**必须逐条点名**。只印计数等于没印:读者要知道
+  // "哪个文件这次没进判据、凭什么",而"跳过 3 个"回答不了这个。
+  //
+  // 这条也是本文件曾经最贵的一处困惑的来源:工作区里别人留下的文件报「路径没有归属」时,
+  // 读报的人分不清该补规则还是该移走文件。现在两类分开,各自的处方就在行内。
+  if (decision.excluded.length > 0) {
+    process.stdout.write(
+      `  · 放过 ${String(decision.excluded.length)} 个路径(不进判据):\n` +
+        decision.excluded.map((item) => `      ${item.path} — ${item.why}\n`).join(""),
     );
   }
 
@@ -711,7 +750,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
    * 代码的答案必须**逐个问**,不能拿整条链的结论代答。
    *
    * 「`test:all` 跑过了」不等于「有人看着这个文件」:全量跑的是既有用例,一个没人 import 的新
-   * 模块在它里面照样是零候选。这一步就是 ADR-0038 §六那条红线的落点。
+   * 模块在它里面照样是零候选。
    *
    * 代价是每个未观测文件一次 `test:related`(实测:零候选约 3s——其中几乎全是 vitest 自己的
    * 启动,与选中几条无关)。所以先把成本说在前面——不说的话,agent 会以为进程卡死然后去杀它。
@@ -729,8 +768,14 @@ const main = async (argv: readonly string[]): Promise<number> => {
     );
   }
   const gaps: { readonly path: string; readonly why: string }[] = [];
-  /** 第一次红了、重跑绿了的路径:绿,但“它红过”这件事不能埋。 */
-  const flaky: string[] = [];
+  /**
+   * 第一次红了、重跑绿了的路径:绿,但“它红过”这件事不能埋。
+   *
+   * 记的是**结论**而不是只有路径:第一次红的那份诊断里,「超时」与「断言红了」的处方相反,
+   * 而重跑绿之后唯一还剩的线索就是这里。只印路径等于把刚算出来的区分扔掉——下一回真红时,
+   * 读报的人分不清该去调等待预算还是该改断言。
+   */
+  const flaky: { readonly path: string; readonly why: string }[] = [];
   // 探针与依赖图必须问**同一个池子**,而池子的定义只有一处:`test:related` 的 project 集。
   // 写死 `all` 会让 `.prop.ts` 在两边同时恒 0——图漏选、探针再把「问错池子」读成「确知为零」。
   const relatedProjects = [...scriptProjects(scripts, "test:related")];
@@ -751,7 +796,8 @@ const main = async (argv: readonly string[]): Promise<number> => {
   for (const [index, run] of probed.entries()) {
     const path = blindCode[index] ?? "";
     const { outcome } = run;
-    if (run.flaky) flaky.push(path);
+    // 重跑绿了,所以这里拿到的 `outcome` 是绿的那一份;第一次红的那句话留在 `flaky` 的记账里。
+    if (run.flaky) flaky.push({ path, why: run.firstRed });
     switch (outcome.kind) {
       case "ran":
         // `selfOnly` 在这里不再有意义:探针只探源码,而源码不可能成为它自己的候选。
@@ -783,7 +829,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
     // 重跑一次就绿的探针:结论是绿,但“它红过”要留在输出里——下一回真红时这份记录就是线索。
     process.stdout.write(
       `\n这几份的探针第一次红了、重跑绿了(并发下的偶发,不是绿):\n${flaky
-        .map((path) => `  ${path}\n`)
+        .map((item) => `  ${item.path}\n      第一次红的原因:${item.why}\n`)
         .join("")}`,
     );
   }
@@ -798,7 +844,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
     );
   }
 
-  process.stdout.write(`\n按改动半径要跑的都绿了。收口用 \`pnpm run check -- --full\`。\n`);
+  process.stdout.write(`\n按改动半径要跑的都绿了。\n`);
   return 0;
 };
 
@@ -826,7 +872,7 @@ const reportUnobserved = (
 };
 
 /**
- * 薄壳:只有「自己被当成命令跑」时才执行,被 import 时**无副作用**(ADR-0038 长期约束一)。
+ * 薄壳:只有「自己被当成命令跑」时才执行,被 import 时**无副作用**。
  *
  * 这条守卫不是形式主义:`ci.test.ts` 会 `import` 本文件去读 `FULL_CHAIN` 与 `runsFor`,
  * 没有它,一次 import 就等于在这个进程里跑一遍整条链——而那条链里又有 import 本文件的测试,

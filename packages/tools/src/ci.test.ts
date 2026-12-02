@@ -42,14 +42,11 @@ const fast = workflowText("fast.yml");
 const nightly = workflowText("nightly.yml");
 
 /**
- * 主链成员(hld §2.2.7:PR/合入触发的快链 = `verify` + `gate:types`)。
- *
- * **链本身不在这里展开**:链的家是 `package.json` 的 `verify`。这条断言只钉「CI 调的是哪几个
- * 命名脚本」,不钉「verify 里串了哪几步」——后者改了由 `package.json` 与运行结果自证,在这里
- * 抄一遍就是第二份定义。曾经这里写的是 `["quick","gate:types","test"]`,那等于把 `verify` 的
- * 两条腿在 yaml 与测试里各展开一次:给 `verify` 加一条腿,CI 与这条断言都不会跟。
+ * **链本身不在这里展开**:这里只钉 CI 调哪个命名脚本,不复述 `scope/check.ts` 的 `FULL_CHAIN`。
+ * 曾经这里写的是 `["quick","gate:types","test"]`,那等于把 `verify` 的两条腿在 yaml 与测试里
+ * 各展开一次:给 `verify` 加一条腿,CI 与这条断言都不会跟。
  */
-/** 主流水线的收口只有一个名字:CI 与本地跑的是同一条命令(ADR-0038 §四)。 */
+/** 主流水线的收口只有一个名字:CI 与本地跑的是同一条命令。 */
 const FAST_MEMBERS = ["check"] as const;
 
 /** 夜间硬门禁:任一红 = 夜间链红。 `mutate:*` 在这里而不是观测项,因为它是棘轮(ADR-0026):
@@ -67,7 +64,7 @@ const NIGHTLY_HARD_GATES = [
   "mutate:engine:processor",
 ] as const;
 
-/** 夜间观测项:只落盘不设红线,红不阻断(hld §2.2.7、ADR-0026:后者的棘轮只管 `mutate:*`,`observe:scan` 仍只观测)。 */
+/** 夜间观测项:只落盘不设红线,红不阻断(ADR-0026 的棘轮只管 `mutate:*`)。 */
 const NIGHTLY_OBSERVATIONS = ["observe:scan"] as const;
 
 const sorted = (values: readonly string[]): readonly string[] => [...values].sort();
@@ -129,14 +126,14 @@ it("主链成员 = `check --full` 一条", () => {
   expect(sorted(namedScripts(fast))).toEqual(sorted(FAST_MEMBERS));
   // 成员清单本身也钉住:往 FAST_MEMBERS 里加一条腿,CI 就与本地分叉(收口只有一条命令)。
   expect([...FAST_MEMBERS]).toEqual(["check"]);
-  // 档位不靠 yaml 展开:收口与"改完就跑"是同一条命令的两个 flag。
+  // YAML 调用 `check --full`，不展开它的执行链。
   expect(fast).toContain("pnpm run check -- --full");
 });
 
 it("主链只有一个执行步,且它就是 `pnpm run check -- --full <基准>`", () => {
   // 装依赖那步不算"执行项目代码":除此之外,跑什么全部由那一条命名脚本决定。
   // 两个 step 的实际作用是「一眼看出哪类挂了」,代价却是链定义在 yaml 里再展开一份
-  // (hld §2.2.7:CI 失败等价于命名脚本失败;ADR-0038:一条命令,没有档位)。
+  // (hld §2.2.7:CI 失败等价于命名脚本失败)。
   // 尾部那个 `$SINCE` 是同一 step 的 env(见下面的"基线比哪个对象"),不是第二个档位。
   const steps = extractRunCommands(fast).filter((command) => !command.startsWith("pnpm install"));
   expect(steps).toEqual(["pnpm run check -- --full $SINCE"]);

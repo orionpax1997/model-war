@@ -69,6 +69,7 @@ const E2E_TESTS = [
   "apps/cli/src/selection/grid-selection.test.ts",
   "apps/cli/src/trial/run-trial-script.test.ts",
   "apps/cli/src/optimization-cli.test.ts",
+  "apps/cli/src/build-cli.test.ts",
 ];
 
 /**
@@ -90,7 +91,7 @@ const VM_TESTS = [
 /** 各 project 通用的排除项:`tsc -b` 会把测试一并编译进各包的 dist,产物绝不能被二次拾取。 */
 const NEVER_TEST = ["**/node_modules/**", "**/dist/**"];
 /**
- * 观测器的标签来源(ADR-0038):把「这段 I/O 属于哪个测试文件」写进环境变量。
+ * 观测器的标签来源:把「这段 I/O 属于哪个测试文件」写进环境变量。
  *
  * 它平时是 no-op(只有 `MODELWAR_TEST_INPUTS_FILE` 存在时动手),所以装在常跑的 project 上
  * 不需要额外的开关;反过来说,不装它,`observe:inputs` 录到的就是一堆无主数据。
@@ -133,7 +134,7 @@ export default defineConfig({
     globalSetup: ["./vitest.global-setup.ts"],
     // 两个 project 的 include 都限定在源码目录:`tsc -b` 会把测试一并编译进各包的 dist,
     // 编译产物绝不能被二次拾取(hld §2.2.4 的禁令同样适用于测试范围)。
-    // 观测器的标签来源(ADR-0038):把「这段 I/O 属于哪个测试文件」写进环境变量。
+    // 观测器的标签来源:把「这段 I/O 属于哪个测试文件」写进环境变量。
     // 只在 `MODELWAR_TEST_INPUTS_FILE` 存在时生效,平时的运行里它是 no-op。
     projects: [
       {
@@ -160,6 +161,19 @@ export default defineConfig({
           ],
           setupFiles: ["./vitest.kernel-guard.setup.ts", RECORD_SETUP],
           execArgv: RECORD_EXEC_ARGV,
+          /**
+           * `all` 是 `unit ∪ e2e ∪ vm` 的并集,所以它的超时必须**不低于**这三位里最宽的那个。
+           *
+           * 不写这一条时它落回 vitest 默认的 5s:同一批文件走 `test:e2e` 有 300s、走
+           * `test:all` 只有 5s。而 `test:all` 与 `check` 的逐文件探针(`--project all`)都走
+           * 这条路——于是「`apps/cli/src/cli*.test.ts` 里 spawn 一个真进程」在并发下超时,
+           * 报成 `Test timed out`,看起来像断言红了,其实一条断言都没跑到。
+           *
+           * 代价是:真挂住的用例从 5s 才报变成 300s 才报。这与 `e2e` / `vm` 已有的取舍是
+           * 同一笔账——「跑不完」被报成「失败」比慢更贵,因为两者的处方方向相反。
+           */
+          testTimeout: 300_000,
+          hookTimeout: 300_000,
         },
       },
       {

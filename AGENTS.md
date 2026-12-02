@@ -13,7 +13,8 @@ This repository uses Matt Pocock's engineering skills (installed under `.pi/skil
 - code-review skill:Standards 与 Spec 两个子代理都用 `Review`(`.pi/agents/review.md`)派发。
 - research 任务：调研与探索一律派给 `Explore` 子代理，主线程只下指令和聚合结论，不自己读文件爬代码。派发时必须在 prompt 里写明「用 codegraph 查」,探索子代理优先调用 codegraph MCP 工具（见下节）,grep/find/read 只作补充。
 - 探索子代理的产出是结论 + 关键文件：行号引用，不是文件转储；不要让它整段贴源码回来。
-- 改完跑 `pnpm run check`；收口跑 `pnpm run check -- --full`（与 CI 同一条命令）。**不要自己挑该跑哪些测试**：选择由改动算出来（依赖图）、由观测补上（`test-inputs/inputs.json`）、由表兜住（仓库事实），每条改动打印依据行；选不出东西、或改动没有任何测试观测到时，命令自己红。理由与落点在 `docs/adr/0038-test-selection-computable.md`。
+- **本地检查时机**：实现期间按需跑 `pnpm run quick`（只做静态检查，不跑测试）。功能接通、准备验收时跑 `pnpm run check`；有行为变更时，交付前跑 `pnpm run check -- --full`。只改说明文档，以 `pnpm run check` 收口。CI 和合并门禁不变。
+- **让 `check` 选测**：按改动计算并打印选测依据，不手挑测试族。
 - 「跑什么」不写在这里：链的家是 `package.json` 与 `packages/tools/src/scope/`（`check.ts` 的 `FULL_CHAIN`、`change-radius.ts` 的 `RADIUS`）。要改分层去改代码，不要在文档里加第二份判据。
 - `verify:wide`、`test:gates`、`test:slow`、`gate:selfproof`、变异测试等专项检查只在验收明确要求或改动直接影响其覆盖范围时运行，并说明原因。
 
@@ -25,6 +26,8 @@ This repository uses Matt Pocock's engineering skills (installed under `.pi/skil
 ### 工作记录与长期信息
 
 长期项目事实进入代码、配置、方向性设计文档或 ADR，并由对应位置作为唯一真源。分支、worktree 与临时任务记录服务于当前工作，完成后清理，不承担长期文档职责。
+
+**因此代码注释、提交正文与入库文档里一律不写指向 `.scratch/` 的指针**——那里不被跟踪，合进 `main` 之后就是死链，而「理由在那头」是最坏的一种：读者只看到路径，结论已经随目录清掉。判据是「删掉 `.scratch/` 之后这句话还成不成立」。细则见 `docs/agents/issue-tracker.md`。
 
 ### 工作分支
 

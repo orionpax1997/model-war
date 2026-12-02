@@ -1,5 +1,5 @@
 /**
- * 门禁本身的退出码——门禁分层与 CI 的主缝(hld §2.2.7)。
+ * 门禁本身的退出码——门禁分层与 CI 的主缝(CI 失败等价于命名脚本失败,见 hld §2.2.7)。
  *
  * 断言对象是 CI 将来会敲的那几条命名脚本,以及门禁脚本自己的退出码;
  * 断言的东西全部是外部可观察的:进程的退出码与报告文本。没有任何一处断言内部函数形状。
@@ -2049,7 +2049,7 @@ it("契约自证门禁按需跑:不在 check 里,但有独立入口与反例覆�
 // 重跑预算探针 + 三份基准脚本约 1 分钟)都在 `gates-slow.test.ts`。留在这里的只有**位置纪律**
 // ——只读 manifest,耗时可忽略。三条都不进 `check` / 快门禁的理由同源:它们要 spawn 一次 `tsc -b`
 // 再真跑引擎(跨进程那条还叠一次 esbuild 打 CLI bundle),与快门禁的零构建性质不相容
-// (hld §2.2.7)。三块逐字重复,故收成表驱动:一行 = 一个门禁。
+// (hld §2.2.8)。三块逐字重复,故收成表驱动:一行 = 一个门禁。
 
 it.each([
   ["跨进程一致性门禁", "run-cross-process-gate.ts", "gate:cross-process"],
@@ -2366,8 +2366,8 @@ it("engine-processor 分片仍限定结算管线,且棘轮不设绝对阈值", (
   expect(source, "没有排掉 processor 下的测试文件").toContain(
     "!packages/engine/src/processor/**/*.test.ts",
   );
-  // 不设绝对红线:`break: null` 是可 grep、可 review 的那一条证据。绝对阈值仍被否决(hld §2.2.7),
-  // 棘轮换进来的是相对退化(ADR-0026)。它在共享底座里一份,不在每个分片里各写一遍。
+  // 不设绝对红线:`break: null` 是可 grep、可 review 的那一条证据。棘轮只判相对退化(ADR-0026)。
+  // 阈值配置在共享底座里一份,不在每个分片里各写一遍。
   const base = readFileSync(STRYKER_BASE, "utf8");
   expect(base, "共享底座里没有把阈值显式关掉").toContain(
     "thresholds: { high: 0, low: 0, break: null }",

@@ -12,7 +12,15 @@
  * (包间类型引用经 exports + project references 解析,不用 paths),esbuild 在打包期把它们内联进单文件。
  */
 
-export type CommandName = "gen" | "run" | "report" | "match" | "replay" | "verify" | "map-lint";
+export type CommandName =
+  | "gen"
+  | "run"
+  | "report"
+  | "match"
+  | "replay"
+  | "render"
+  | "verify"
+  | "map-lint";
 
 /**
  * 子命令处理器:拿到的参数是该命令名之后的一切(子命令自带参数解析),**返回进程退出码**。
@@ -86,6 +94,18 @@ export const COMMANDS: readonly CommandSpec[] = [
     provider: "@model-war/replay",
     handler: "renderReplay",
     load: () => import("@model-war/replay"),
+  },
+  {
+    name: "render",
+    usage:
+      "modelwar render <replay.jsonl> -o <output.mp4> [--mode even|skip] [--speed <倍速>] [--no-audio] [--root <仓库根>]",
+    summary: "观战渲染:单场回放 + 地图 → 带音效的 mp4;只读回放与地图,不重跑引擎",
+    // 处理器住在 `@model-war/watch`(而不是 `replay`):它要读地图文件、spawn `ffmpeg`、
+    // 引 `@napi-rs/canvas`,这三样放进 `replay` 会把「只读回放」那条边掰弯
+    // (`.dependency-cruiser.js` 的 `replay-may-only-depend-on-schema`)。
+    provider: "@model-war/watch",
+    handler: "renderWatchVideo",
+    load: () => import("@model-war/watch"),
   },
   {
     name: "verify",

@@ -1,0 +1,121 @@
+/**
+ * 帧元数据(`frames.manifest.json`):字幕/解说层唯一要读的东西。
+ *
+ * ── 为什么它和 mp4 一起落盘 ──
+ *
+ * 观战视频分两段建:第一段(`modelwar render`)画事实,并在事实之上加战况动效与音效;
+ * 第二段(字幕、解说)只加**文字与人声**。第二段**不许重新爬回放**:重新爬一遍就是第二套
+ * 取数逻辑,两套一旦分叉,字幕说的 tick 与画面上的 tick 不是同一件事,而画面上没有任何一处
+ * 会显示这个错位。
+ *
+ * 音效归第一段,不归第二段:它和动效读同一份推导(`battle-fx.ts` 的 `cuesOf`),而那一步
+ * 消费的正是本文件逐帧记下的 tick 与事件。放到第二段就要在那里再推导一遍,于是同一记受击
+ * 会有两个时刻。
+ *
+ * 所以第一段把「每帧是哪一 tick、成片里第几秒、这一帧有哪些事件、四座资源与存活」写进一份
+ * 与画面同源的 JSON。第二段只读它 + 回放原文(查事件属主)。
+ *
+ * ── 事件不在这里补属主 ──
+ *
+ * `kind` + `subjectId` 是回放**原生**的两栏。属主(尤其死者属主)要回查相邻 tick,那一步在
+ * `subjectOwnerOf` 里,由消费者按需调用。这里补一份就等于给「同一条事实」建第二个家,
+ * 而它会被 `craft` 出来的值悄悄改写。
+ */
+
+import type { ReplayResultLine, ReplayTickLine } from "@model-war/replay";
+
+import type { SeatView } from "./replay-frame.js";
+import { FPS } from "./timeline.js";
+import type { TimelineFrame } from "./timeline.js";
+
+/**
+ * 终局事实:名次、原因、领土分。**原样引用回放的 `result` 行**(只去掉 `type`),
+ * 不在这里另定一套名次语义——`rankings[i]` 就是座位 i 的名次。
+ *
+ * 它必须进帧表:结算段在成片尾部,而第二段(字幕/解说)**不许重新爬回放**。没有这一份,
+ * 结算帧就是一段没人知道谁赢了的三秒钟画面。
+ */
+export type ResultManifest = Omit<ReplayResultLine, "type">;
+
+/** 一帧在成片里的元数据。字段名即 JSON 键名,后一段按名读。 */
+export type FrameManifest = {
+  readonly frame: number;
+  readonly tick: number;
+  /**
+   * 成片阶段。开场帧的 `tick` 是 0,但它是**亮相**不是第 0 回合的战况;
+   * 结算帧的 `tick` 是末 tick,但它画的是另一块画面、不带战况事件。
+   * 消费者必须先看这一栏再决定是否把 `events` 当战况播报。
+   */
+  readonly stage: "opening" | "battle" | "result";
+  /** 该帧在成片里的起点(秒)。跳段之后**不是** `tick / FPS`(理由见 `timeline.ts`)。 */
+  readonly timeSec: number;
+  readonly events: readonly {
+    readonly kind: string;
+    readonly subjectId: number;
+  }[];
+  readonly unitsCount: number;
+  readonly resources: readonly number[];
+  readonly alive: readonly boolean[];
+  readonly seats: readonly SeatView[];
+};
+
+/** 一份成片的帧元数据表。`mode`/`fps` 进文件头,消费者据此解释 `timeSec`。 */
+export type RenderManifest = {
+  readonly replay: string;
+  readonly map: string;
+  readonly mapHash: string;
+  readonly mode: string;
+  readonly fps: number;
+  readonly frames: number;
+  /** 回放末行 `result`(去掉 `type`)。缺 `result` 行的回放不出结算段,所以这一栏可选。 */
+  readonly result?: ResultManifest;
+  readonly manifest: readonly FrameManifest[];
+};
+
+const manifestOf = (frame: TimelineFrame, seats: readonly SeatView[]): FrameManifest => {
+  const tick: ReplayTickLine = frame.tick;
+  return {
+    frame: frame.index,
+    tick: tick.tick,
+    stage: frame.stage ?? "battle",
+    timeSec: frame.timeSec,
+    events: frame.hold
+      ? []
+      : tick.events.map((event) => ({
+          kind: event.kind,
+          subjectId: event.subjectId,
+        })),
+    unitsCount: tick.units.length,
+    resources: tick.players.map((player) => player.resources),
+    alive: tick.players.map((player) => player.alive),
+    seats,
+  };
+};
+
+/** 由帧序列 + 座位表组装整份 manifest。 */
+export const renderManifestOf = (input: {
+  readonly replay: string;
+  readonly map: string;
+  readonly mapHash: string;
+  readonly mode: string;
+  readonly frames: readonly TimelineFrame[];
+  readonly seats: readonly SeatView[];
+  readonly result?: ReplayResultLine | undefined;
+}): RenderManifest => ({
+  replay: input.replay,
+  map: input.map,
+  mapHash: input.mapHash,
+  mode: input.mode,
+  fps: FPS,
+  frames: input.frames.length,
+  ...(input.result === undefined
+    ? {}
+    : {
+        result: {
+          rankings: input.result.rankings,
+          reason: input.result.reason,
+          territoryScores: input.result.territoryScores,
+        },
+      }),
+  manifest: input.frames.map((frame) => manifestOf(frame, input.seats)),
+});

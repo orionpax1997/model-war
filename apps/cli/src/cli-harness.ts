@@ -17,12 +17,12 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
 import type { MapDefinition } from "@model-war/schema";
-// 直接 import 入口(ADR-0038 第一条)。两件事:
+import { CLI_TEST_CACHE_ROOT } from "./build-externals.js";
+import { bundleCli } from "./bundle-cli.js";
+// 直接 import 入口。两件事:
 // 1. 依赖图上多一条**最直接的边**:测试文件 → 入口源码。跨包的边指向产物(`dist/`),而
 //    `git diff` 给的是 `src/`——所以选择器(scope/)还要把源码展开成产物才看得见跨包依赖;
 //    这条边省掉的那一跳是「包内」。两者互补,不是替代。
@@ -39,7 +39,13 @@ export const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
 const mapPath = fileURLToPath(new URL("../../../maps/open-clash.json", import.meta.url));
 
-export const COMMANDS = ["gen", "run", "match", "replay", "verify", "map-lint"] as const;
+/**
+ * 子命令名的真源在 `commands.ts` 的登记表里(那份带 usage / summary / provider / handler)。
+ * 这里**不再抄一份**:抄出来的第二份会漂,而漂的方式是静默少跑——历史版本漏过 `report`,
+ * 于是「每条子命令都登记在册」那条用例从它落地的第一天起就不覆盖 `report`。
+ * `cli.test.ts` 直接遍历真实登记表。
+ */
+export { COMMANDS } from "./commands.js";
 
 export const sha256Hex = (bytes: Buffer | string): string =>
   createHash("sha256").update(bytes).digest("hex");
@@ -173,16 +179,13 @@ export interface CliHarness {
 }
 
 export const prepareCli = async (): Promise<CliHarness> => {
-  const scratch = mkdtempSync(`${tmpdir()}/modelwar-cli-`);
+  // 落在 `apps/cli/node_modules/.cache` 而不是 `tmpdir()`:产物里留成 external 的依赖
+  // (`@napi-rs/canvas` 按平台分包)要按**相对产物的 node_modules 链**解析;从 `/tmp` 往上走
+  // 没有 `node_modules`,它只会在**跑 render 的时候**炸,而那时报的是「找不到包」。
+  mkdirSync(CLI_TEST_CACHE_ROOT, { recursive: true });
+  const scratch = mkdtempSync(join(CLI_TEST_CACHE_ROOT, "modelwar-cli-"));
   const bundle = `${scratch}/modelwar.mjs`;
-  await build({
-    entryPoints: [entry],
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    target: "node24",
-    outfile: bundle,
-  });
+  await bundleCli(entry, bundle);
 
   // 目录名带序号:同一个临时根下造两个池时不会互相覆盖(否则断言顺序一变就读到别人的文件)。
   let poolSeq = 0;

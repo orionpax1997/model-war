@@ -61,7 +61,7 @@ export const STRUCTURAL_TESTS: readonly string[] = [
   "packages/tools/src/doc-homes.test.ts",
 ];
 
-/** 报告里与判定有关的那几个字段(仓库只要这四个)。 */
+/** 报告里与判定有关的那几个字段(仓库只要这五个)。 */
 export interface ProbeReport {
   /** 报告里的测试文件,仓库相对路径,去重后升序。 */
   readonly files: readonly string[];
@@ -71,7 +71,24 @@ export interface ProbeReport {
   readonly failed: number;
   /** `numPendingTests`:skip / todo 的用例数。 */
   readonly pending: number;
+  /**
+   * 失败用例里**等待超时**的那几条(`failed` 的子集)。
+   *
+   * 只用来决定**措辞**,不参与红/绿的判定:超时与断言失败都算 `failed`,两种都是红。
+   * 分开它们的唯一理由是处方不同——超时要去看等待预算(机器上跑了几路、用例里 spawn 了什么),
+   * 断言红要看判据本身。混成一句"先修它"会把人推去改一个没坏的断言,这正是实测踩过的坑。
+   */
+  readonly timedOut: number;
 }
+
+/**
+ * vitest 报超时用的那句话。实测形状是 `Error: Test timed out in 5000ms.\nIf this is a
+ * long-running test, …`——**前面挂着 `Error: `**,所以匹配的是中间那段,不是行首。
+ *
+ * 这是**上游文案**,会漂。所以它只参与措辞、不参与判定:漂了最坏是措辞退回"先修它",
+ * 而不会把一条红的变成绿的。
+ */
+const TIMEOUT_PATTERN = /\bTest timed out in \d+ ?ms\b/u;
 
 /** 探针的结论。六种,见文件头注的表。 */
 export type ProbeOutcome =
@@ -91,6 +108,8 @@ export type ProbeOutcome =
       readonly kind: "failed";
       readonly files: readonly string[];
       readonly failed: number;
+      /** `failed` 里因**等待超时**红的那几条;其余按断言失败处理。 */
+      readonly timedOut: number;
     }
   | { readonly kind: "no-report"; readonly exit: number | null };
 
@@ -116,10 +135,45 @@ export const messageOf = (outcome: ProbeOutcome): string => {
     case "all-skipped":
       return `选中的 ${String(outcome.files.length)} 个测试文件全部 skip:跳过不是证据`;
     case "failed":
-      return `选中的测试红了(${String(outcome.failed)} 条失败):先修 test:related`;
+      // 超时与断言失败都是红,处方却相反:前者的判据没说话,后者的判据在喊。
+      // 全部失败都是超时时说"要看等待预算",否则说"先修",并把超时那条的条数点出来。
+      return outcome.timedOut > 0 && outcome.timedOut === outcome.failed
+        ? `选中的测试超时了(${String(outcome.timedOut)} 条 Test timed out):` +
+            "这是**等待**不够,不是断言红了——看这几条在并发下 spawn 了什么,别去改断言"
+        : outcome.timedOut > 0
+          ? `选中的测试红了(${String(outcome.failed)} 条失败,其中 ${String(
+              outcome.timedOut,
+            )} 条是超时):超时那几条是等待不够,其余是断言在喊`
+          : `选中的测试红了(${String(outcome.failed)} 条失败):先修 test:related`;
     case "no-report":
       return `读不到 vitest 的 JSON 报告(退出码 ${outcome.exit === null ? "无" : String(outcome.exit)}):未知不是绿,先修探针`;
   }
+};
+
+/**
+ * 失败用例里超时的那几条。形状不对(没有 `assertionResults` / `failureMessages`)时数出 0:
+ * 数不出来就说"数不出来",不能因此把一条红判绿——调用方拿它只改措辞。
+ */
+const countTimeouts = (testResults: readonly unknown[]): number => {
+  let timedOut = 0;
+  for (const result of testResults) {
+    const assertions = (result as { assertionResults?: unknown }).assertionResults;
+    if (!Array.isArray(assertions)) continue;
+    for (const assertion of assertions as readonly {
+      status?: unknown;
+      failureMessages?: unknown;
+    }[]) {
+      if (assertion.status !== "failed") continue;
+      const messages = assertion.failureMessages;
+      if (!Array.isArray(messages)) continue;
+      if (
+        messages.some((message) => typeof message === "string" && TIMEOUT_PATTERN.test(message))
+      ) {
+        timedOut += 1;
+      }
+    }
+  }
+  return timedOut;
 };
 
 /**
@@ -158,6 +212,7 @@ export const parseReport = (json: string, repoRoot: string): ProbeReport | undef
     tests: count(report.numTotalTests),
     failed: count(report.numFailedTests),
     pending: count(report.numPendingTests),
+    timedOut: countTimeouts(report.testResults),
   };
 };
 
@@ -188,7 +243,12 @@ export const classify = (
   if (report === undefined) return { kind: "no-report", exit };
   if (report.tests === 0) return { kind: "no-tests" };
   if (report.failed > 0 || exit !== 0) {
-    return { kind: "failed", files: report.files, failed: report.failed };
+    return {
+      kind: "failed",
+      files: report.files,
+      failed: report.failed,
+      timedOut: report.timedOut,
+    };
   }
   if (report.pending === report.tests) return { kind: "all-skipped", files: report.files };
   const observing = structural.filter((path) => !subjects.includes(path));

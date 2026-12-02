@@ -1,0 +1,32 @@
+{
+  "name": "pixel-theme-01 · 草地哨站",
+  "attribution": "场景素材为仓库内第一方生成(见 docs/adr/0039-watch-pixel-renderer.md);立绘缺省时用几何占位。",
+  "art": {
+    "base": "kits/base.png",
+    "outpost": "kits/outpost.png",
+    "resource": "kits/resource.png",
+    "wall": "kits/wall.png",
+    "bush": "kits/bush.png",
+    "rock": "kits/rock.png",
+    "bloom": "kits/bloom.png",
+    "extra": "kits/extra.png",
+    "creekLeft": "kits/creek-left.png",
+    "creekRight": "kits/creek-right.png",
+    "resultBackdrop": "kits/result-backdrop.png"
+  },
+  "tint": {
+    "hueMin": 0.47,
+    "hueMax": 0.72,
+    "minSaturation": 0.27
+  },
+  "resourceTint": {
+    "hueMin": 0.025,
+    "hueMax": 0.14,
+    "minSaturation": 0.38
+  },
+  "terrain": {
+    "grass": [140, 185, 107],
+    "road": [142, 157, 123],
+    "roadEdge": [155, 172, 123]
+  }
+}

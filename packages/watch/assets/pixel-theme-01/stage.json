@@ -1,0 +1,121 @@
+{
+  "families": {
+    "hy4": {
+      "aliases": ["hy4", "hunyuan", "tencent"],
+      "displayName": "混元 4 Flash",
+      "file": "portraits/hy4.png",
+      "large": "portraits/hy4-large.png",
+      "anchor": [67, 176],
+      "width": 128,
+      "height": 178,
+      "poses": {
+        "eliminated": {
+          "file": "portraits/hy4-eliminated.png",
+          "large": "portraits/hy4-eliminated-large.png",
+          "anchor": [63, 178],
+          "width": 122,
+          "height": 178
+        },
+        "victory": {
+          "file": "portraits/hy4-victory.png",
+          "large": "portraits/hy4-victory-large.png",
+          "anchor": [61, 178],
+          "width": 117,
+          "height": 178
+        }
+      }
+    },
+    "deepseek": {
+      "aliases": ["deepseek"],
+      "displayName": "DeepSeek V4.1",
+      "file": "portraits/deepseek.png",
+      "large": "portraits/deepseek-large.png",
+      "anchor": [61, 174],
+      "width": 128,
+      "height": 176,
+      "anchorOverride": {
+        "x": 0.48
+      },
+      "poses": {
+        "eliminated": {
+          "file": "portraits/deepseek-eliminated.png",
+          "large": "portraits/deepseek-eliminated-large.png",
+          "anchor": [53, 176],
+          "width": 120,
+          "height": 176
+        },
+        "victory": {
+          "file": "portraits/deepseek-victory.png",
+          "large": "portraits/deepseek-victory-large.png",
+          "anchor": [56, 176],
+          "width": 122,
+          "height": 176
+        }
+      }
+    },
+    "ernie": {
+      "aliases": ["ernie", "wenxin", "baidu"],
+      "displayName": "文心 5.5",
+      "file": "portraits/ernie.png",
+      "large": "portraits/ernie-large.png",
+      "anchor": [64, 189],
+      "width": 128,
+      "height": 190,
+      "poses": {
+        "eliminated": {
+          "file": "portraits/ernie-eliminated.png",
+          "large": "portraits/ernie-eliminated-large.png",
+          "anchor": [65, 176],
+          "width": 128,
+          "height": 176
+        },
+        "victory": {
+          "file": "portraits/ernie-victory.png",
+          "large": "portraits/ernie-victory-large.png",
+          "anchor": [65, 173],
+          "width": 128,
+          "height": 173
+        }
+      }
+    },
+    "gpt": {
+      "aliases": ["gpt", "openai"],
+      "displayName": "GPT-6 Luna",
+      "file": "portraits/gpt.png",
+      "large": "portraits/gpt-large.png",
+      "anchor": [54, 189],
+      "width": 108,
+      "height": 190,
+      "poses": {
+        "eliminated": {
+          "file": "portraits/gpt-eliminated.png",
+          "large": "portraits/gpt-eliminated-large.png",
+          "anchor": [56, 190],
+          "width": 115,
+          "height": 190
+        },
+        "victory": {
+          "file": "portraits/gpt-victory.png",
+          "large": "portraits/gpt-victory-large.png",
+          "anchor": [67, 165],
+          "width": 128,
+          "height": 165
+        }
+      }
+    }
+  },
+  "c2": {
+    "platform": "kits/c2-platform.png",
+    "board": "kits/c2-board.png",
+    "stand": [78, 35],
+    "faceBottom": 92,
+    "ramp": [
+      [155, 174, 156],
+      [105, 131, 111],
+      [69, 97, 78],
+      [196, 210, 178]
+    ],
+    "ink": [34, 61, 47],
+    "dim": [56, 84, 63]
+  }
+}
