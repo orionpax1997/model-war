@@ -135,14 +135,33 @@ type EditBlock = { readonly oldText: string; readonly newText: string };
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** 单项归一:只认「`oldText` 与 `newText` 都是字符串」这一件事,多余键不影响落盘。 */
-const blockOf = (value: unknown): EditBlock | undefined => {
-  if (!isObject(value)) return undefined;
+/**
+ * 一块替换的**形状**判据:恰好 `oldText` / `newText` 两个键,两个都是字符串。
+ *
+ * ── 为什么与声明面同一口径 ──
+ *
+ * 工具声明的块写的是 `additionalProperties: false`,即**恰好**两键;`agent/action.ts` 的
+ * `isEditBlock` 在动作层判的就是它。这里曾经宽松一条(「多余键不影响落盘」),于是同一个事实
+ * 有了两个家:动作层报「形状不符」的形状,执行层却默默按两个键落盘。以**声明面**为准。
+ */
+type BlockVerdict =
+  | { readonly kind: "ok"; readonly block: EditBlock }
+  | { readonly kind: "bad"; readonly problem: string };
+
+const blockVerdictOf = (value: unknown): BlockVerdict => {
+  if (!isObject(value)) return { kind: "bad", problem: "不是 {oldText, newText} 的形状" };
+  const extra = Object.keys(value).filter((key) => key !== "oldText" && key !== "newText");
+  if (extra.length > 0) return { kind: "bad", problem: `有多余的键(${extra.join(" / ")})` };
   const oldText = value["oldText"];
   const newText = value["newText"];
-  if (typeof oldText !== "string" || typeof newText !== "string") return undefined;
-  return { oldText, newText };
+  if (typeof oldText !== "string" || typeof newText !== "string")
+    return { kind: "bad", problem: "oldText 与 newText 都必须是字符串" };
+  return { kind: "ok", block: { oldText, newText } };
 };
+
+/** 一块的归一失败:点名第几块 + 错在哪个形状上 + 收到的实际内容。 */
+const blockFailure = (number: number, problem: string, received: unknown): string =>
+  `edit:第 ${String(number)} 块:${problem}(收到:${excerpt(received)})。`;
 
 /** 归一失败时那句提示里给模型看的写法。它只出现在 `edit:` 开头的句子里。 */
 const SHAPE_HINT = "{edits: [{oldText, newText}]}";
@@ -173,11 +192,9 @@ const normalizeEdits = (value: unknown): readonly EditBlock[] | string => {
   if (Array.isArray(value)) {
     const blocks: EditBlock[] = [];
     for (const [index, item] of value.entries()) {
-      const block = blockOf(item);
-      if (block === undefined) {
-        return `edit:第 ${String(index + 1)} 块不是 {oldText, newText} 的形状(oldText 与 newText 都必须是字符串,收到:${excerpt(item)})。`;
-      }
-      blocks.push(block);
+      const verdict = blockVerdictOf(item);
+      if (verdict.kind === "bad") return blockFailure(index + 1, verdict.problem, item);
+      blocks.push(verdict.block);
     }
     if (blocks.length === 0) {
       return "edit:edits 是空的:至少给一块整份改请用 write,只改几行才用 edit。";
@@ -185,16 +202,26 @@ const normalizeEdits = (value: unknown): readonly EditBlock[] | string => {
     return blocks;
   }
   if (isObject(value)) {
-    const single = blockOf(value);
     const nested = value["edits"];
+    // 摊在顶层的那一块（`{edits, oldText, newText}` 的接线形状）：只取那两格重判一次，
+    // 不把 `edits` 这个**结构的**键算成块的多余键。
+    const flat =
+      value["oldText"] === undefined && value["newText"] === undefined
+        ? undefined
+        : blockVerdictOf({ oldText: value["oldText"], newText: value["newText"] });
     if (nested === undefined) {
-      return single === undefined
+      // 没有 `edits` 键：整个对象就是一块（单个对象那一种），于是**整体**按块判，多余键在这里被点名。
+      return flat === undefined
         ? `edit:参数不是 ${SHAPE_HINT} 的形状(收到:${excerpt(value)})。`
-        : [single];
+        : flat.kind === "bad"
+          ? `edit:参数${flat.problem}(收到:${excerpt(value)})。`
+          : [flat.block];
     }
     const base = normalizeEdits(nested);
     if (typeof base === "string") return base;
-    return single === undefined ? base : [...base, single];
+    if (flat === undefined) return base;
+    if (flat.kind === "bad") return `edit:顶层摊开的 oldText / newText ${flat.problem}。`;
+    return [...base, flat.block];
   }
   return `edit:参数不是 ${SHAPE_HINT} 的形状(收到:${excerpt(value)})。`;
 };

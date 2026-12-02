@@ -328,6 +328,24 @@ describe("edit:归一失败是可读的失败,不是抛", () => {
     expect(outcome.isError).toBe(true);
     expect(outcome.stderr).toContain("JSON 字符串");
   });
+
+  it("块上多余键被点名:与声明面的 `additionalProperties: false` 同一口径", async () => {
+    // 曾经这里写的是「多余键不影响落盘」,而工具声明里那块写的是 `additionalProperties: false`——
+    // 同一个事实两个家,而模型只能看见回显。以声明面为准:多余键回一句可读的失败。
+    const dir = workspace("ab\n");
+    const before = readFileSync(scriptPath(dir));
+    const outcome = await editScript({
+      workspaceDir: dir,
+      edits: [{ oldText: "a", newText: "X", extra: 1 }],
+    });
+
+    expect(outcome.isError).toBe(true);
+    expect(outcome.stderr).toContain("第 1 块");
+    expect(outcome.stderr).toContain("多余");
+    expect(outcome.stderr).toContain("extra");
+    // 零改写:全命中才落盘。
+    expect(readFileSync(scriptPath(dir)).equals(before)).toBe(true);
+  });
 });
 
 describe("两次连续调用看到的是同一份文件", () => {

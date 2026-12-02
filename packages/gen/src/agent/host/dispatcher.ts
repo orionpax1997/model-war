@@ -284,9 +284,19 @@ export const createSessionTools = (options: SessionToolsOptions): SessionTools =
       case "edit": {
         const parsed = parsedArgumentsOf(call.argumentsJson);
         if (parsed === undefined) return argumentShapeRefusal("edit", call.argumentsJson);
-        // 归一是**服务的**事(票 02 的 `normalizeEdits`):这里只把解析后的参数**摊开**,
-        // 于是顶层 `{oldText,newText}` 与 `{edits}` 两种写法同时到得了服务,不必先判形状。
-        return await file.edit({ workspaceDir: options.workspaceDir, ...parsed });
+        // ── 逐格显式取,不用 `...parsed` 摊开 ──
+        //
+        // 摊开把**模型的键**放到了宿主键后面:模型给 `{"edits": […], "workspaceDir": "/x"}`
+        // 时,后者覆盖宿主的工作区路径,于是「入参里没有路径这一格」这条防护在执行侧被自己
+        // 绕过(`write` 那条只取 `content`,一直是对的)。所以三格逐字点名:`edits` 与摊在顶层
+        // 的 `oldText` / `newText`——票 02 的异形归一仍然在服务里做,只是它拿到的**只有这三格**,
+        // 再也拿不到路径。三格都可以缺席(undefined),服务侧的 `normalizeEdits` 会回一条可读的失败。
+        return await file.edit({
+          workspaceDir: options.workspaceDir,
+          edits: parsed["edits"],
+          oldText: parsed["oldText"],
+          newText: parsed["newText"],
+        });
       }
       case "check":
         return await options.check({ workspaceDir: options.workspaceDir });
