@@ -161,6 +161,19 @@ export default defineConfig({
           ],
           setupFiles: ["./vitest.kernel-guard.setup.ts", RECORD_SETUP],
           execArgv: RECORD_EXEC_ARGV,
+          /**
+           * `all` 是 `unit ∪ e2e ∪ vm` 的并集,所以它的超时必须**不低于**这三位里最宽的那个。
+           *
+           * 不写这一条时它落回 vitest 默认的 5s:同一批文件走 `test:e2e` 有 300s、走
+           * `test:all` 只有 5s。而 `test:all` 与 `check` 的逐文件探针(`--project all`)都走
+           * 这条路——于是「`apps/cli/src/cli*.test.ts` 里 spawn 一个真进程」在并发下超时,
+           * 报成 `Test timed out`,看起来像断言红了,其实一条断言都没跑到。
+           *
+           * 代价是:真挂住的用例从 5s 才报变成 300s 才报。这与 `e2e` / `vm` 已有的取舍是
+           * 同一笔账——「跑不完」被报成「失败」比慢更贵,因为两者的处方方向相反。
+           */
+          testTimeout: 300_000,
+          hookTimeout: 300_000,
         },
       },
       {

@@ -504,6 +504,29 @@ const main = async (argv: readonly string[]): Promise<number> => {
   const renamedNote = describeRenamed(changeSet.entries);
   if (renamedNote !== "") process.stdout.write(renamedNote);
 
+  /**
+   * 每条改动路径在 git 里的来源。只用于把「路径没有归属」的处方说准(见
+   * `UnregisteredPathError` 头注):未跟踪文件可能是别人留下的临时文件,已跟踪文件的改动一定
+   * 是这个仓库的一部分,两者的修法相反。
+   *
+   * 优先级:未跟踪 → staged → unstaged。同一路径可能同时出现在索引与工作区(改了又 stage),
+   * 那种情况下它一定是"这个仓库的一部分",所以 staged/unstaged 优先于更弱的推断。
+   */
+  const originOf = (
+    set: ReturnType<typeof computeChangeSet>,
+  ): Readonly<Record<string, "untracked" | "staged" | "unstaged">> => {
+    const untracked = new Set(set.untracked);
+    const staged = new Set(set.staged);
+    const unstaged = new Set(set.unstaged);
+    const origin: Record<string, "untracked" | "staged" | "unstaged"> = {};
+    for (const path of set.files) {
+      if (staged.has(path)) origin[path] = "staged";
+      else if (unstaged.has(path)) origin[path] = "unstaged";
+      else if (untracked.has(path)) origin[path] = "untracked";
+    }
+    return origin;
+  };
+
   const decideNow = (): ReturnType<typeof decide> =>
     decide({
       paths: files,
@@ -516,6 +539,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
       renamedFrom: changeSet.entries.flatMap((entry) =>
         entry.from === undefined ? [] : [entry.from],
       ),
+      origin: originOf(changeSet),
     });
 
   let decision: ReturnType<typeof decide>;
@@ -636,6 +660,17 @@ const main = async (argv: readonly string[]): Promise<number> => {
     process.stdout.write(
       `  ! 产物不在盘上(${decision.notBuilt.slice(0, 3).join(", ")}` +
         `${decision.notBuilt.length > 3 ? " …" : ""}),静态映射失效,已退回全量\n`,
+    );
+  }
+  // 被放过的路径**必须逐条点名**(ADR-0038 长期约束 7)。只印计数等于没印:读者要知道
+  // "哪个文件这次没进判据、凭什么",而"跳过 3 个"回答不了这个。
+  //
+  // 这条也是本文件曾经最贵的一处困惑的来源:工作区里别人留下的文件报「路径没有归属」时,
+  // 读报的人分不清该补规则还是该移走文件。现在两类分开,各自的处方就在行内。
+  if (decision.excluded.length > 0) {
+    process.stdout.write(
+      `  · 放过 ${String(decision.excluded.length)} 个路径(不进判据):\n` +
+        decision.excluded.map((item) => `      ${item.path} — ${item.why}\n`).join(""),
     );
   }
 

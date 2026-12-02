@@ -186,6 +186,8 @@ type ProjectConfig = {
   readonly exclude: readonly string[];
   readonly setupFiles?: readonly string[];
   readonly execArgv?: readonly string[];
+  readonly testTimeout?: number;
+  readonly hookTimeout?: number;
 };
 
 /** 录制开关的环境变量名,与它换来的那一条 `--import` 的落点。 */
@@ -235,6 +237,40 @@ const picks = (project: ProjectConfig, file: string): boolean =>
   !project.exclude.some((glob) => matchesGlob(file, glob));
 
 /**
+ * 遍历时**剪掉**的目录。`readdirSync(..., { recursive: true })` 会钻进 `node_modules/.cache`,
+ * 而那里正是 `apps/cli/src/cli-harness.ts` 的临时 bundle 与临时赛季根:另一条用例正在建、正在删。
+ * 递归读全树于是会崩在 `ENOENT: scandir .../modelwar-cli-xxxx/runs/r1/matches/c0`——红的是
+ * 「配置文件不一致」,真因是两个并发用例在同一个目录里动手。
+ *
+ * 剪掉它们不改变样本:测试文件按定义就在 `src/` 下,这两个目录里的东西本来也在 `filter` 里被剔除。
+ * 于是这次改动同时把「并发下假红」和「每次递归读 20 万个文件」一起去掉。
+ */
+const PRUNED_DIRS = new Set(["node_modules", "dist", ".git"]);
+
+const testFilesUnder = (dir: string): readonly string[] => {
+  const found: string[] = [];
+  const walk = (relative: string): void => {
+    let entries: readonly import("node:fs").Dirent[];
+    try {
+      entries = readdirSync(join(dir, relative), { withFileTypes: true });
+    } catch {
+      // 目录在遍历途中消失(并发用例清理自己的临时目录):它不是样本,跳过而不是让整条判据崩掉。
+      return;
+    }
+    for (const entry of entries) {
+      const path = relative === "" ? entry.name : `${relative}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (!PRUNED_DIRS.has(entry.name)) walk(path);
+        continue;
+      }
+      if (path.endsWith(".test.ts") || path.endsWith(".prop.ts")) found.push(path);
+    }
+  };
+  walk("");
+  return found;
+};
+
+/**
  * 磁盘上所有测试文件(仓库相对、POSIX 分隔、已排序)。
  *
  * 样本取自**磁盘**而不是配置的 include:拿 include 里的 glob 当样本,`picks` 与它同源,
@@ -242,17 +278,7 @@ const picks = (project: ProjectConfig, file: string): boolean =>
  */
 const repoTestFiles = (): readonly string[] =>
   ["apps", "packages"]
-    .flatMap((parent) =>
-      readdirSync(join(repoRoot, parent), { recursive: true, encoding: "utf8" }).map((name) =>
-        [parent, name.split(sep).join("/")].join("/"),
-      ),
-    )
-    .filter(
-      (file) =>
-        (file.endsWith(".test.ts") || file.endsWith(".prop.ts")) &&
-        !file.includes("/dist/") &&
-        !file.includes("/node_modules/"),
-    )
+    .flatMap((parent) => testFilesUnder(join(repoRoot, parent)).map((path) => `${parent}/${path}`))
     .sort();
 
 describe("表:引用的脚本与路径都真实存在", () => {
@@ -303,19 +329,47 @@ describe("表:引用的脚本与路径都真实存在", () => {
 });
 
 describe("覆盖:仓库没有盲区", () => {
-  it("根目录每个条目都被覆盖(新增顶层目录即红)", () => {
+  /**
+   * 判据是「**入库的**顶层条目都有归属」,**不是**「盘上每个条目都有归属」。
+   *
+   * 这个区别不是吹毛求疵:并行会话(另一个 agent、另一个 worktree、人手边的一次实验)会在
+   * 仓库根留下未跟踪文件。按"盘上"判,这些文件会让这条用例红,而它的处方是"给 season-s6.yaml
+   * 写一条 RADIUS 规则"——把一个临时文件变成仓库的长期约定。同时 `check` 那边对未跟踪文件
+   * 走的是"放过 + 点名",两处判据会打架。
+   *
+   * 所以这里也用同一条口径:**未跟踪的条目不算仓库结构**。仍然红的是「已入库却没人认领」。
+   *
+   * 「未跟踪」还要带上**被 .gitignore 覆盖**的那一半。原先只查 `--others --exclude-standard`,
+   * 而那条命令按定义就把忽略项剔掉了:一个被忽略的本地配置文件(名册、种子、凭证)于是既不在
+   * `untracked` 里,也不在 RADIUS 里,被判成「入库却没人认领」——它的处方是给一个不入库的文件
+   * 登记长期规则。判据的对象是「已入库」,那就该问「git 认不认它」,而不是「它是否恰好未跟踪」。
+   */
+  it("根目录每个**入库**条目都被覆盖(新增顶层目录即红)", () => {
     const covered = new Set([...RADIUS.map((rule) => rule.area), ...IGNORED_AREAS]);
     // `apps` / `packages` 由下一条断言覆盖:它们的每个子包都必须有可映射的编译目录。
     const workspaceRoots = new Set(["apps", "packages"]);
+    const untracked = new Set(
+      (
+        spawnSync("git", ["ls-files", "--others", "--exclude-standard", "--directory", "-z"], {
+          cwd: repoRoot,
+          encoding: "utf8",
+        }).stdout ?? ""
+      )
+        .split("\0")
+        .filter((name) => name !== "")
+        .map((name) => name.replace(/\/$/, "")),
+    );
     const uncovered = readdirSync(repoRoot, { withFileTypes: true })
       .map((entry) => entry.name)
       .filter(
         (name) =>
           !workspaceRoots.has(name) &&
           !covered.has(name) &&
-          ![...covered].some((area) => area.startsWith(`${name}/`)),
+          ![...covered].some((area) => area.startsWith(`${name}/`)) &&
+          !untracked.has(name) &&
+          !ignoredByGit(name),
       );
-    expect(uncovered, `这些顶层条目没有规则:${uncovered.join(", ")}`).toEqual([]);
+    expect(uncovered, `这些入库的顶层条目没有规则:${uncovered.join(", ")}`).toEqual([]);
   });
 
   it("apps/ 与 packages/ 下的每个包都能进依赖图(有 tsconfig 的 rootDir/outDir)", () => {
@@ -463,6 +517,46 @@ describe("decide:图与表各管半边", () => {
     expect(() => decideOn(["future-pkg/src/index.ts"])).toThrow(UnregisteredPathError);
   });
 
+  /**
+   * `IGNORED_AREAS` 里写着"允许不登记",那它就必须**真的**被 `decide` 读。
+   *
+   * 曾经的形状是:清单由测试消费(验根目录覆盖),`decide` 却完全不看它,于是改 `.gitignore`
+   * 照样抛 `UnregisteredPathError`——清单在骗人,而骗的方向是"读的人以为已经放过"。
+   */
+  it("IGNORED_AREAS 真的被 decide 消费:命中即放过,并留下证据行", () => {
+    for (const path of [".gitignore", ".workspaces/x/2026-01-01/.check.txt"]) {
+      const decision = decide({ paths: [path], workspaces, exists: built });
+      expect(decision.excluded.map((item) => item.path)).toContain(path);
+      expect(decision.scripts, `${path} 不该因为被放过就退回全量`).not.toContain("test:all");
+    }
+  });
+
+  it("放过必须逐条给出理由(只印计数等于没印)", () => {
+    const decision = decide({ paths: [".gitignore"], workspaces, exists: built });
+    expect(decision.excluded[0]?.why.length).toBeGreaterThan(10);
+  });
+
+  /**
+   * 未跟踪的未登记路径**放过**而不是红:它可能是别的会话留在工作区里的东西。
+   *
+   * 这是有代价的一步(我自己新加、忘了登记的包也会被放过),所以断言两半:放过 + 理由里
+   * 带着"去 RADIUS 补规则"的处方。已跟踪的照旧抛。
+   */
+  it("未跟踪的未登记路径放过并点名;已跟踪的照旧抛", () => {
+    const path = "future-pkg/src/index.ts";
+    const untracked = decide({
+      paths: [path],
+      workspaces,
+      exists: built,
+      origin: { [path]: "untracked" },
+    });
+    expect(untracked.excluded.map((item) => item.path)).toContain(path);
+    expect(untracked.excluded[0]?.why).toContain("RADIUS");
+    expect(() =>
+      decide({ paths: [path], workspaces, exists: built, origin: { [path]: "staged" } }),
+    ).toThrow(UnregisteredPathError);
+  });
+
   it("前缀不会误吞相邻名字(apps/cli 不该吃掉 apps/cli-tools)", () => {
     expect(() => decideOn(["apps/cli-tools/src/index.ts"])).toThrow(UnregisteredPathError);
   });
@@ -526,7 +620,12 @@ describe("链的组成:编辑循环窄,收口宽", () => {
    * 「先修它」,而那东西没坏。反面也同样要钉:不能因为多给一次机会就把真红放成绿。
    */
   it("探针重试:只重试失败,真红两次都红,偶发红被标出来", async () => {
-    const failed: ProbeOutcome = { kind: "failed", files: ["packages/a/x.test.ts"], failed: 1 };
+    const failed: ProbeOutcome = {
+      kind: "failed",
+      files: ["packages/a/x.test.ts"],
+      failed: 1,
+      timedOut: 0,
+    };
     const ran: ProbeOutcome = {
       kind: "ran",
       behavior: ["packages/a/x.test.ts"],
@@ -556,6 +655,21 @@ describe("链的组成:编辑循环窄,收口宽", () => {
     const once = await probeOnceThenRetry(sequence(failed, ran));
     expect(once.outcome.kind).toBe("ran");
     expect(once.flaky).toBe(true);
+    // 「它红过」要带**处方**,不能只有一句"红过":超时与断言红的修法相反,而重跑绿之后
+    // 这是唯一剩下的线索。
+    expect(once.firstRed, "偶发红没留下第一次的处方").toContain("先修 test:related");
+
+    // 超时那一种:同样算偶发,但留下的那句话指向等待预算,不是断言。
+    const timedOut: ProbeOutcome = {
+      kind: "failed",
+      files: ["packages/a/x.test.ts"],
+      failed: 1,
+      timedOut: 1,
+    };
+    const flakyTimeout = await probeOnceThenRetry(sequence(timedOut, ran));
+    expect(flakyTimeout.flaky).toBe(true);
+    expect(flakyTimeout.firstRed, "超时的偶发被记成了「先修断言」").toContain("等待");
+    expect(flakyTimeout.firstRed).not.toContain("先修 test:related");
 
     // 不红的结论不重试:重试只针对“判据在喊”那一种,`no-tests` 是算出来的,不是抳出来的。
     const cheap = await probeOnceThenRetry(sequence(noTests));
@@ -639,6 +753,31 @@ describe("链的组成:编辑循环窄,收口宽", () => {
       picked("all"),
       "all 与 unit ∪ e2e ∪ vm 不是同一批文件:收口要么少跑 e2e / vm,要么把同一批文件跑两遍",
     ).toEqual([...new Set(["unit", "e2e", "vm"].flatMap(picked))].sort());
+  });
+
+  /**
+   * `all` 是 `unit ∪ e2e ∪ vm` 的并集,而**超时不会跟着文件一起并**。
+   *
+   * 不写 `testTimeout` 时它落回 vitest 默认的 5s,于是同一批文件走 `test:e2e` 有 300s、走
+   * `test:all` 与 `check` 的逐文件探针(`--project all`)只有 5s。症状不是"少跑",是**假红**:
+   * 一条 `spawnSync` 真进程的用例在并发下超时,报 `Test timed out`——读起来像断言红了,
+   * 而实际一条断言都没跑到。假红比慢坏得多,它叫人去修一个没坏的东西。
+   *
+   * 判据按**值**比,不按"配置里有没有出现 testTimeout 这个串":前者在有人把某个子集的超时
+   * 调大时也会红,后者不会。
+   */
+  it("all 的超时不低于它并集里最宽的那个子集", async () => {
+    const projects = await projectsOf();
+    const timeoutOf = (name: string): number | undefined =>
+      projects.find((candidate) => candidate.name === name)?.testTimeout;
+    const all = timeoutOf("all");
+    expect(all, "all 没设 testTimeout:它会落回默认 5s,而并集里的子集给的是 300s").toBeDefined();
+    const widest = Math.max(...["unit", "e2e", "vm"].map((name) => timeoutOf(name) ?? 0), 5_000);
+    expect(
+      all,
+      `all 的 testTimeout(${String(all)})低于并集里最宽的子集(${String(widest)}):` +
+        "同一批文件走 test:all 会比走 test:e2e 更容易假红",
+    ).toBeGreaterThanOrEqual(widest);
   });
 
   /**
@@ -1026,7 +1165,7 @@ describe("未覆盖红线:红要有出路", () => {
 
     // 反方向:这两类红有别的处方,不走“补用例或登记债务”这条路。
     expect(
-      unobservedGap("x.ts", { kind: "failed", files: ["a.test.ts"], failed: 1 }),
+      unobservedGap("x.ts", { kind: "failed", files: ["a.test.ts"], failed: 1, timedOut: 1 }),
       "测试候选红了被记成了“没人观测”:处方应该是先修测试",
     ).toBeUndefined();
     expect(

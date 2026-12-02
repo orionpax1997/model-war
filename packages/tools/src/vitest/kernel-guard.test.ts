@@ -39,6 +39,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -77,6 +78,23 @@ describe("快链上的 bwrap 是探针", () => {
   it("PATH 解析先命中探针,不是系统那份", () => {
     const dir = process.env[GUARD_ENV] ?? "";
     expect(resolveOnPath("bwrap")).toBe(join(dir, "bwrap"));
+  });
+
+  /**
+   * 目录**按进程分**,不是全局一个。
+   *
+   * 早先是一个固定路径,于是 `check` 的 4 路探针(每路还有 worker)同时 `writeFileSync` 同一个
+   * 文件、同时 `spawn` 它,命中的是 `ETXTBSY: text file is busy`——一条看起来像"沙箱坏了"的
+   * 红,而重跑就绿。判据分两层:路径里带本进程 pid(不是固定名),且它真的落在 tmpdir 下。
+   */
+  it("探针目录按进程隔离,不是所有人共用一个固定路径", () => {
+    const dir = process.env[GUARD_ENV] ?? "";
+    expect(dir).toContain(String(process.pid));
+    expect(dir.endsWith(`model-war-kernel-guard-${String(process.pid)}`)).toBe(true);
+    expect(
+      dir.startsWith(tmpdir()),
+      `探针目录跑出了 tmpdir(${dir}):它会在仓库里留下一个可执行文件`,
+    ).toBe(true);
   });
 
   it("探针拒绝执行,而且那句话指名道姓", () => {

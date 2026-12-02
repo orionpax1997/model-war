@@ -50,6 +50,7 @@ const report = (files: readonly string[], counts: Partial<ProbeReport> = {}): Pr
   tests: files.length,
   failed: 0,
   pending: 0,
+  timedOut: 0,
   ...counts,
 });
 
@@ -187,6 +188,91 @@ describe("parseReport:报告的计数与文件列表", () => {
     expect(parseReport("null", "/repo/root")).toBeUndefined();
     // 没有 `testResults` 的报告不是 json reporter 的东西:同样算读不出来。
     expect(parseReport('{"numTotalTests":0}', "/repo/root")).toBeUndefined();
+  });
+});
+
+describe("报告里的超时:只改措辞,不改判定", () => {
+  /** 一份带 `assertionResults` 的报告:超时与断言失败混在一起。 */
+  const withAssertions = (
+    assertions: readonly { status: string; failureMessages?: readonly string[] }[],
+  ): ProbeReport =>
+    parseReport(
+      JSON.stringify({
+        numTotalTests: assertions.length,
+        numFailedTests: assertions.filter((a) => a.status === "failed").length,
+        numPendingTests: 0,
+        testResults: [{ name: "/repo/root/packages/a/x.test.ts", assertionResults: assertions }],
+      }),
+      "/repo/root",
+    ) as ProbeReport;
+
+  it("数得出超时那几条(vitest 的 `Test timed out` 开头的失败消息)", () => {
+    const parsed = withAssertions([
+      {
+        status: "failed",
+        failureMessages: ["Error: Test timed out in 300000ms.\nIf this is a long-running test…"],
+      },
+      { status: "failed", failureMessages: ["AssertionError: expected 1 to be 2"] },
+      { status: "passed", failureMessages: [] },
+    ]);
+    expect(parsed.timedOut).toBe(1);
+    expect(parsed.failed).toBe(2);
+  });
+
+  it("数不出来时是 0,而不是让整条判据崩掉或改判", () => {
+    // 没有 assertionResults / 消息不是字符串:数不出来就说 0,红/绿仍由 failed 决定。
+    expect(
+      parseReport(
+        JSON.stringify({ numTotalTests: 1, testResults: [{ name: "x.test.ts" }] }),
+        "/repo/root",
+      ),
+    ).toMatchObject({ timedOut: 0 });
+    expect(
+      withAssertions([{ status: "failed", failureMessages: [42 as unknown as string] }]).timedOut,
+    ).toBe(0);
+  });
+
+  it("全是超时时处方说「等待不够」,混着断言时说「其余在喊」,断言红时原样", () => {
+    const allTimeout = classify(
+      withAssertions([{ status: "failed", failureMessages: ["Error: Test timed out in 5000ms."] }]),
+      STRUCTURAL_TESTS,
+      1,
+      [SUBJECT],
+    );
+    expect(allTimeout.kind).toBe("failed");
+    expect(messageOf(allTimeout)).toContain("等待");
+    expect(messageOf(allTimeout), "超时被说成断言红了").not.toContain("先修 test:related");
+
+    const mixed = classify(
+      withAssertions([
+        { status: "failed", failureMessages: ["Error: Test timed out in 5000ms."] },
+        { status: "failed", failureMessages: ["AssertionError: nope"] },
+      ]),
+      STRUCTURAL_TESTS,
+      1,
+      [SUBJECT],
+    );
+    expect(messageOf(mixed)).toContain("超时");
+    expect(messageOf(mixed), "混着的时候不许只说等待").toContain("其余是断言在喊");
+
+    const assertOnly = classify(
+      withAssertions([{ status: "failed", failureMessages: ["AssertionError: nope"] }]),
+      STRUCTURAL_TESTS,
+      1,
+      [SUBJECT],
+    );
+    expect(messageOf(assertOnly)).toContain("先修 test:related");
+  });
+
+  it("判定不变:超时与断言失败同样是 failed,同样是红", () => {
+    const timedOut = classify(
+      withAssertions([{ status: "failed", failureMessages: ["Error: Test timed out in 5000ms."] }]),
+      STRUCTURAL_TESTS,
+      1,
+      [SUBJECT],
+    );
+    expect(timedOut.kind).toBe("failed");
+    expect(isRed(timedOut), "超时被放成绿了:它是红,只是处方不同").toBe(true);
   });
 });
 

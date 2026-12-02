@@ -432,7 +432,18 @@ export const suitesFor = (path: string): readonly string[] => {
  */
 export const probeApplies = (path: string): boolean => !isTestCaseFile(path);
 
-/** 顶层里**允许不登记**的条目:仓库元数据与产物,改了不影响任何判据。 */
+/**
+ * 顶层里**允许不登记**的条目:仓库元数据与产物,改了不影响任何判据。
+ *
+ * ── 它必须真的被 `decide` 读,不能只是给测试算覆盖率用 ──
+ *
+ * 曾经这份清单只有 `test-layers.test.ts` 消费(拿它验"根目录每个条目都有归属"),于是
+ * 出现一个说不过去的形状:清单里明明写着 `.gitignore` / `.workspaces` 不用登记,而改了它们
+ * `decide` 照样抛 `UnregisteredPathError`。清单在骗人,而骗的方向是"读的人以为已经放过"。
+ *
+ * 现在它由 `isIgnoredArea` 消费:命中这里的路径**不进选择**,并在 `excluded` 里留一条证据行
+ * (ADR-0038 长期约束 7:「跳过必须有证据行」)。
+ */
 export const IGNORED_AREAS: readonly string[] = [
   ".git",
   ".codegraph",
@@ -501,6 +512,19 @@ export interface Decision {
    * (公共基础设施、表外的文件、多个来源里有任何一个说不清)。
    */
   readonly gatesPatterns: readonly string[];
+  /**
+   * **被放过、且必须点名打印**的路径,以及放过的理由(ADR-0038 长期约束 7:跳过必须有证据行)。
+   *
+   * 与 `hits` 分开:那一条说的是"为什么跑了这些",这一条说的是"为什么**没**跑这些"。
+   * 两者挤在一起时,读者分不清某个文件是被覆盖了还是被跳过了。
+   */
+  readonly excluded: readonly ExcludedPath[];
+}
+
+/** 一条"没跑它,理由是……"。 */
+export interface ExcludedPath {
+  readonly path: string;
+  readonly why: string;
 }
 
 export interface DecisionInput {
@@ -535,6 +559,15 @@ export interface DecisionInput {
    * 的旧侧从 `deleted` 里剔掉(旧路径仍可能被观测 map 记着,测试照跑),口径不能共用。
    */
   readonly renamedFrom?: readonly string[];
+  /**
+   * 每条路径**在 git 里是怎么来的**(`untracked` / `staged` / `unstaged`)。只用来把
+   * `UnregisteredPathError` 的处方说准,不参与选择。
+   *
+   * 为什么要它:同一个红有两种完全不同的成因——「我新加了一个包但没登记规则」要补表,
+   * 「工作区里有别人未提交的东西」不该由补表解决(那条路会把别人的临时文件登记成仓库规则)。
+   * 只报路径时这两种长得一模一样,读报的人只能猜。
+   */
+  readonly origin?: Readonly<Record<string, "untracked" | "staged" | "unstaged">>;
 }
 
 /**
@@ -584,6 +617,16 @@ const gatesPatternsOf = (input: {
   return [...patterns].sort();
 };
 
+/**
+ * 这条路径是否落在 `IGNORED_AREAS` 里(顶层条目,或它下面的任何东西)。
+ *
+ * 判据按**路径段**而不是字符串前缀:`apps/cli` 不该吃掉 `apps/cli-tools`。
+ */
+export const isIgnoredArea = (path: string): boolean => {
+  const first = path.split("/")[0];
+  return first !== undefined && IGNORED_AREAS.includes(first);
+};
+
 export const decide = (input: DecisionInput): Decision => {
   const hits: Radius[] = [];
   const chosen = new Set<string>();
@@ -602,8 +645,18 @@ export const decide = (input: DecisionInput): Decision => {
    * 打印出来。
    */
   const gone = new Set([...deleted, ...renamedFrom]);
+  /** 被放过的路径 + 理由。ADR-0038 长期约束 7:跳过必须有证据行。 */
+  const excluded: ExcludedPath[] = [];
 
   for (const path of input.paths) {
+    // 仓库元数据与产物(见 `IGNORED_AREAS` 头注):不进选择,但留证据行。
+    if (isIgnoredArea(path)) {
+      excluded.push({
+        path,
+        why: `${path.split("/")[0] ?? path}/ 是仓库元数据或产物,不影响任何判据`,
+      });
+      continue;
+    }
     const rule = ruleFor(path);
     // 产物路径先反查源码:测试会读 `dist/`,那不是第四类输入,是源码的下一跳。
     const source =
@@ -616,7 +669,25 @@ export const decide = (input: DecisionInput): Decision => {
       // 嵌套包的 `package.json` 不在表里,但它换掉的是整棵依赖树。
       chosen.add("test:all");
     } else if (!explainable && rule === undefined && !gone.has(path)) {
-      throw new UnregisteredPathError(path);
+      // ── 未跟踪的路径:放过,但必须点名 ──
+      //
+      // 为什么这一类与"已跟踪"不同:未跟踪意味着它**从没进过版本库**,于是它可能是并行会话
+      // (另一个 agent、另一个 worktree、一个人手边)留在工作区里的东西。要求它必须登记规则,
+      // 会把别人的临时文件变成仓库的长期约定;而 agent 面对这条红的实际动作是物理搬走别人的
+      // 文件——那是数据风险,不是纪律。
+      //
+      // 代价说清:如果它是**我自己**新加、忘了登记的包,这里会放过。所以证据行必须足够显眼
+      // 且带处方,让"我该去补规则"这件事仍被读到,而不是被当成"什么都没发生"。
+      if (input.origin?.[path] === "untracked") {
+        excluded.push({
+          path,
+          why:
+            "未跟踪文件,不进选择(可能是别的会话留在工作区的临时文件)。" +
+            "如果这是你新加的东西,去 RADIUS 补一条规则",
+        });
+        continue;
+      }
+      throw new UnregisteredPathError(path, input.origin?.[path]);
     }
     if (rule !== undefined && !hits.includes(rule)) hits.push(rule);
     const suites = suitesFor(path);
@@ -659,17 +730,30 @@ export const decide = (input: DecisionInput): Decision => {
     notBuilt: [...notBuilt].sort(),
     hits,
     gatesPatterns: gatesPatternsOf({ needsGates: effective.has("test:gates"), files: gatesFiles }),
+    excluded,
   };
 };
 
 /** 改了没登记的地方。**必须红**:静默跳过等于机器给人一个假的绿。 */
 export class UnregisteredPathError extends Error {
-  constructor(path: string) {
+  constructor(path: string, origin?: "untracked" | "staged" | "unstaged") {
+    // 来源不同,处方就不同。**别把「工作区里的脏文件」也推去补 RADIUS**:那条路会把别人
+    // 未提交的临时文件登记成仓库规则,而规则是长期约定,不是垃圾桶。
+    const remedy =
+      origin === "untracked"
+        ? "它在 git 里是**未跟踪**文件(从没进过版本库)。两种可能,先分清再动手:\n" +
+          "  · 就是你这次要加的东西 → 在 RADIUS 里给它一条规则;\n" +
+          "  · 是工作区里别人(或别的会话)留下的临时文件 → 移走或加进 `.gitignore`," +
+          "**不要**为它登记规则。"
+        : origin === "staged" || origin === "unstaged"
+          ? "它在 git 里是**已跟踪**文件的改动,所以是这个仓库的一部分:" +
+            "在 RADIUS 里给它一条规则(拿不准就往多的写:多跑几秒比假绿便宜)。"
+          : "请在 packages/tools/src/scope/change-radius.ts 的 RADIUS 里给它一条规则" +
+            "(拿不准就往多的写:多跑几秒比假绿便宜)。";
     super(
       `路径没有归属:${path}\n` +
         "它既不在任何工作区包的 `src/` 下(映射不到构建产物,图无从判断),也没有表规则。\n" +
-        "请在 packages/tools/src/scope/change-radius.ts 的 RADIUS 里给它一条规则" +
-        "(拿不准就往多的写:多跑几秒比假绿便宜)。",
+        remedy,
     );
     this.name = "UnregisteredPathError";
   }

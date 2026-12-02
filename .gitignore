@@ -20,9 +20,12 @@ stryker-setup-*.js
 # 本地子代理模型配置
 .pi/subagents-lite.json
 
-# 本地模型与赛季配置
+# 本地模型与赛季配置:名册与种子按当天那一轮生成,内容随 runs/ 一起漂,不入库。
+# 通配而不是逐个列:列一个具体名字的后果是下一轮换个名字再来一遍,而「它该不该入库」
+# 这件事跟名字无关。
 /models.yaml
 /season.yaml
+/season-*.yaml
 
 # 本地冻结档案与模型生成档案;已跟踪的历史文件不受忽略规则影响
 /archive/
@@ -41,6 +44,11 @@ stryker-setup-*.js
 # 对局运行产物:体量随 tick 数线性增长,保留在本地。
 runs/**
 !runs/.gitkeep
+
+# 脚本生成的工作区(`<slug>/<runId>/`):一个候选一份脚本 + 观测记录,随生成跑一次多一批。
+# 与 `packages/tools/src/scope/test-inputs.ts` 的 `OUTPUT_ROOTS` 同一条判据——那边早就把它
+# 当产物落点,这边不忽略就等于让每次 `gen` 都往工作区里扔一堆未跟踪文件。
+.workspaces/
 
 # 任务过程产物（spec / ticket），实现后随目录清理
 .scratch/
