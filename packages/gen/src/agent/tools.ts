@@ -35,6 +35,8 @@
  */
 
 import {
+  EVALUATE_CALL_LIMIT,
+  PROBE_CALL_LIMIT,
   PROBE_MATCH_LIMIT,
   TRIAL_GRID_MAP_NAMES,
   TRIAL_GRID_SEAT_COUNT,
@@ -139,7 +141,9 @@ export const AGENT_TOOLS = [
       `拿当前 /workspace/script.ts 跑完整评测计划的**前 ${String(PROBE_MATCH_LIMIT)} 场**` +
       `(按「组合 → 座位 → 地图」的场序取前缀,每个组合 ${String(TRIAL_GRID_SEAT_COUNT)} 个座位 × ` +
       `${String(TRIAL_GRID_MAP_NAMES.length)} 张地图),` +
-      "回每一条预算轨的最坏占用读数(单 tick 控制流事件、单 tick API 调用、内存),而不是只回过或不过。" +
+      "回每一条预算轨的最坏占用读数(单 tick 控制流事件、单 tick API 调用、内存),每条都带「占上限的 X%」" +
+      "与判定档(未越线 / 贴边),并带「第 N/" +
+      `${String(PROBE_CALL_LIMIT)} 次」;而不是只回过或不过。` +
       `**这不等于整张 ${String(TRIAL_MATCHES_PER_CANDIDATE)} 场网格通过**:` +
       `另 ${String(TRIAL_MATCHES_PER_CANDIDATE - PROBE_MATCH_LIMIT)} 场仍可能越线,evaluate 会照旧拦下。` +
       "不收参数,计一步,不占 evaluate 的三次额度。",
@@ -148,7 +152,9 @@ export const AGENT_TOOLS = [
   {
     name: "evaluate",
     description:
-      "把当前 /workspace/script.ts 送去跑一次完整评测(32 场),回聚合对差表、逐场一行与最差几场的展开。" +
+      "把当前 /workspace/script.ts 送去跑一次完整评测(32 场)。回的第一行是**头条**:本次总分与名次积分平均," +
+      `带「第 N/${String(EVALUATE_CALL_LIMIT)} 次」;然后是聚合对差表;最后一行指向 /workspace/.observations/<n>.md,` +
+      "逐场一行、最差三场与尾注都在那份文件的第二、三、四节(拿 sed -n 按节取)。" +
       "不收参数,计一步,而且每个会话总共只有三次——这是你唯一能看见自己排第几的机会。",
     parameters: NO_PARAMETERS,
   },

@@ -57,6 +57,14 @@ import {
 export type ProbeRequest = {
   /** 这一步 bind 成 `/workspace` 的宿主目录:服务读的就是它里面的 `script.ts`。 */
   readonly workspaceDir: string;
+  /**
+   * 第几次探针(1 起,由 dispatcher 的计数器在调用**之前**给)与它的上限。
+   *
+   * 服务自己不用它,只沿 `deps.probe` 交给试跑入口——那段文案("第 N/M 次探针")住在
+   * `apps/cli/src/trial/trial.ts`,而那个进程看不到本会话的历史。
+   */
+  readonly call: number;
+  readonly limit: number;
 };
 
 /** `createProbeService` 的依赖。 */
@@ -91,6 +99,10 @@ export const createProbeService = (deps: ProbeServiceDeps): ProbeService => {
   const limit = deps.diagnosticLimit ?? CHECK_DIAGNOSTIC_LIMIT;
 
   return async (request: ProbeRequest): Promise<ToolOutcome> => {
+    // 两次拒绝也带「第 N/M 次」:一次**尝试**就是一次调用(dispatcher 的计数在调用之前),
+    // 而 R48 那个症状是「还剩一次额度却不再用」——它看的是**每一次**回显,不只是成功的那次。
+    // 与 `evaluate` 的每一档同口径(那里四个拒绝档都带)。
+    const turnNote = `（这是第 ${String(request.call)}/${String(request.limit)} 次探针）`;
     let source: string;
     try {
       source = readFileSync(join(request.workspaceDir, SCRIPT_SOURCE_NAME), "utf8");
@@ -98,19 +110,26 @@ export const createProbeService = (deps: ProbeServiceDeps): ProbeService => {
       return {
         exitCode: 1,
         stdout: "",
-        stderr: `probe:${WORKSPACE_SCRIPT_PATH} 不存在:先把脚本写到那里再探。\n`,
+        stderr: `probe:${WORKSPACE_SCRIPT_PATH} 不存在:先把脚本写到那里再探${turnNote}。\n`,
       };
     }
 
     const stagingDir = mkdtempSync(join(tmpdir(), "model-war-probe-"));
     try {
-      const compiled: CompileResult = compile({ root: deps.root, stagingDir, source });
+      const compiled: CompileResult = compile({
+        root: deps.root,
+        stagingDir,
+        source,
+      });
       if (!compiled.ok) {
         const entries = tscDiagnostics(compiled.diagnostics).slice(0, limit);
         return {
           exitCode: 1,
           stdout: "",
-          stderr: ["probe:提交的脚本编译不过,这一次不探(先用 check 修掉):", ...entries].join("\n"),
+          stderr: [
+            `probe:提交的脚本编译不过,这一次不探(先用 check 修掉)${turnNote}:`,
+            ...entries,
+          ].join("\n"),
         };
       }
 
@@ -122,11 +141,18 @@ export const createProbeService = (deps: ProbeServiceDeps): ProbeService => {
         model: deps.model,
         artifactPath: compiled.jsPath,
         matchLimit,
+        // 「第 N/M 次」随这一次读数一起交回:额度用完之前模型全程看不见自己还剩几次。
+        call: request.call,
+        limit: request.limit,
       });
 
       // 退出码原样留着:0 = 前 N 场没越线,1 = 已越线。**都不是 `isError`**——它是一次
       // 被受理并跑完的工具调用,读数好坏是 `stdout` 里那段文案的事。
-      return { exitCode: result.passed ? 0 : 1, stdout: result.stdout, stderr: "" };
+      return {
+        exitCode: result.passed ? 0 : 1,
+        stdout: result.stdout,
+        stderr: "",
+      };
     } finally {
       // 编译产物只在这一次调用里活着:探针不产出候选,没有要留下的产物字节。
       rmSync(stagingDir, { recursive: true, force: true });

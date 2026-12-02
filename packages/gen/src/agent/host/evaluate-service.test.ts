@@ -165,6 +165,8 @@ describe("快照即提交:两份字节在跑之前落定", () => {
     expect(second.exitCode).toBe(1);
     expect(second.submission).toBeUndefined();
     expect(second.stderr).toContain("已经评过一次了");
+    // 被拒的一次同样是「一次调用」：次数照样回显（R48 盯的是每一次）。这一次是第 2 次。
+    expect(second.stderr).toContain("第 2/3 次");
     // 既有那份证据没有被改掉(快照仍是第一次评的那份字节)。
     expect(
       readFileSync(
@@ -175,8 +177,8 @@ describe("快照即提交:两份字节在跑之前落定", () => {
   });
 });
 
-describe("观测外置:stdout 只给聚合对差表 + 一行路径", () => {
-  it("stdout 只有判定行、对差表与指针,逐场明细留在观测文件里", async () => {
+describe("观测外置:stdout = 头条 + 对差表 + 一行导航", () => {
+  it("首行是头条(总分 + 名次积分平均 + 第 N/3 次),逐场明细留在观测文件里", async () => {
     const dir = workspace(SOURCE);
     const calls: Array<{ artifactPath: string; observationsPath: string }> = [];
     const service = createEvaluateService(depsOf({ trial: completeGridTrial({ calls }) }));
@@ -184,16 +186,28 @@ describe("观测外置:stdout 只给聚合对差表 + 一行路径", () => {
     const outcome = await service({ workspaceDir: dir, call: 1, step: 1 });
     const stdout = outcome.stdout;
 
-    // 判定行说清跑了几场(分母是计划场数,不缩)。
-    expect(stdout.split("\n")[0]).toBe("evaluate:通过(32/32 场)");
+    // ── 首行 = 可读的头条 ──
+    //
+    // 夹具的终局事实是「四方并列第一」→ 每场 1.5 分 × 32 场 = 48，均分 1.50。
+    // 「第 1/3 次」也在这一行：旧文案里没有任何次数信息，模型剩一次额度时不知道（R48）。
+    expect(stdout.split("\n")[0]).toBe(
+      "evaluate: 本次总分 48（名次积分平均 1.50 / 32 场已知，第 1/3 次）；预算未触限（32/32 场）",
+    );
+    // 「通过」这个与成绩混淆的判定词不再出现（spec 要求换成「预算未触限」）。
+    expect(stdout).not.toContain("通过");
     // 聚合对差表在:八格一行一格,带同格变化(第一次评测没有对照物 → 明写)。
     expect(stdout).toContain("一、对差表");
     expect(stdout.match(/与上一次评测同一格：无上一次评测。/g)).toHaveLength(8);
-    // 逐场一行与最差三场**不在** stdout 上(常驻上下文只留聚合)。
-    expect(stdout).not.toContain("二、逐场一行");
-    expect(stdout).not.toContain("三、最差三场");
-    // 最后一行是模型能直接读的绝对路径。
-    expect(stdout.trimEnd().split("\n").at(-1)).toBe("完整观测:/workspace/.observations/1.md");
+    // 逐场一行与最差三场的**正文**不在 stdout 上(常驻上下文只留聚合):判据是「没有那种行」,
+    // 而不是「没有那个词」——末行那一行导航必须点名各节,那正是「买的和卖的一样」的落点。
+    expect(stdout).not.toMatch(/^ {2}#\d{2} \| /mu);
+    expect(stdout).not.toMatch(/^- 第 \d+ 个对局/mu);
+    const nav = stdout.trimEnd().split("\n").at(-1) ?? "";
+    expect(nav).toContain("完整观测:/workspace/.observations/1.md");
+    for (const section of ["一、对差表", "二、逐场一行", "三、最差三场", "尾注"]) {
+      expect(nav).toContain(section);
+    }
+    expect(nav).toContain("sed -n");
     // 体量口径:常驻观测压在 1k token 量级(这里按字符给一个宽松上限)。
     expect(stdout.length).toBeLessThan(2_000);
 
@@ -323,7 +337,14 @@ describe("拒绝语义:不白花一次信息机会", () => {
     const outcome = await service({ workspaceDir: dir, call: 1, step: 1 });
     expect(outcome.exitCode).toBe(1);
     expect(outcome.submission).toBeUndefined();
-    expect(outcome.stdout).toContain("evaluate:拦下 · 试跑未通过");
+    expect(outcome.stdout).toContain("evaluate: 拦下 · 试跑未通过");
+    // 拦下那一档同样带头条与次数:一次尝试就是一次调用,额度在那里也在走。
+    expect(outcome.stdout).toContain("第 1/3 次");
+    // 本服务自己的判定词里不出现「通过」：拦下那一行引的是试跑入口的原话（「试跑未通过：…」），
+    // 那句话与 probe 的越线档逐字同源，不算我们的判定词；我们要拆掉的是 `evaluate:通过(N/N 场)`
+    // 那种「跑完了 = 通过」的混淆。
+    expect(outcome.stdout).not.toContain("evaluate:通过");
+    expect(outcome.stdout.trimStart().startsWith("evaluate: 拦下")).toBe(true);
     // 拦下的那一次同样给聚合对差表:模型要看见「拦下时这张网格长什么样」。
     expect(outcome.stdout).toContain("一、对差表");
   });

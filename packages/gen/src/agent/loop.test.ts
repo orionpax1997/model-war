@@ -185,6 +185,75 @@ it("步数耗尽:max-steps,步号等于上限,不多打一次模型", async () =
   expect(model.calls).toHaveLength(2);
 });
 
+it("R48：临近步数上限时,回显末尾缀「还剩 N 步,建议 evaluate 或 finish」", async () => {
+  // 真档现象:最后 13 轮一直在改脚本,一次 evaluate 都没再用——直到步数墙撞上来。判据因此不是
+  // 「终止原因对不对」(那条早就有),而是**模型在墙之前看得见墙**。
+  const model = stubClient(Array.from({ length: 14 }, () => ACTION));
+  const executor = fakeExecutor(Array.from({ length: 14 }, () => OK));
+  const result = await runAgentSession(
+    requestOf({ model, executor: executor.executor, maxSteps: 14 }),
+  );
+
+  expect(result.termination).toBe("max-steps");
+  // 第 1 步之后还剩 13 步:不缀(离终点还远,这句话每一步都要占一行上下文)。
+  expect(result.steps[0]?.stdout).toBe("");
+  // 从剩余 12 步起每一步都看得见,并且数得对(第 2 步之后剩 12 步,一路递减到第 13 步之后剩 1)。
+  const hints = result.steps.flatMap(
+    (step) => /\[还剩 (\d+) 步,建议 evaluate 或 finish\]$/u.exec(step.stdout ?? "")?.slice(1) ?? [],
+  );
+  expect(hints).toEqual(["12", "11", "10", "9", "8", "7", "6", "5", "4", "3", "2", "1"]);
+  // 后缀在**截断之后**拼:它自己永远不会被截掉（那是模型最需要看到它的那一步）。
+  const secondToLast = result.steps.at(-2)?.stdout ?? "";
+  expect(secondToLast.endsWith("[还剩 1 步,建议 evaluate 或 finish]")).toBe(true);
+  // 落档的字节与发回历史的字节同源（历史那一份由同一条观测渲染）。
+  expect(model.calls.at(-1)?.messages.at(-1)?.content).toContain("还剩 1 步");
+  // 最后一步已经到墙（剩余 0 步）:不再缀一句「还剩 0 步」——那一步之后没有下一步可安排了。
+  expect(result.steps.at(-1)?.stdout).toBe("");
+});
+
+it("收工那一步不缀「还剩 N 步」:会话在这一步结束,再提醒一次是错的话", async () => {
+  const model = stubClient([ACTION, ACTION, ACTION, ACTION]);
+  const executor = fakeExecutor([OK, OK, { ...OK, done: true }]);
+  const result = await runAgentSession(
+    requestOf({ model, executor: executor.executor, maxSteps: 4 }),
+  );
+  expect(result.termination).toBe("done");
+  // 前两步真跑了动作，剩余 2 / 1 步 → 有后缀；收工那一步没有。
+  expect(result.steps[1]?.stdout).toBe("[还剩 2 步,建议 evaluate 或 finish]");
+  expect(result.steps[2]?.stdout).toBe("");
+});
+
+it("后缀在截断之后拼：顶到 16 KiB 上限的输出照样看得见「还剩 N 步」", async () => {
+  // 先截断再缀（`observationOf` 头注里的那个判断）:反过来做的话,输出恰好顶满上限时后缀会
+  // 连同尾部一起被吃掉——而那正是模型最需要看到它的一步。
+  const huge = "x".repeat(40_000);
+  const model = stubClient([ACTION, ACTION]);
+  const executor = fakeExecutor([{ stdout: huge, stderr: "", exitCode: 0 }, OK]);
+  const result = await runAgentSession(
+    requestOf({ model, executor: executor.executor, maxSteps: 13 }),
+  );
+  const first = result.steps[0]?.stdout ?? "";
+  expect(first).toContain("[观测被截断]");
+  expect(first.endsWith("\n[还剩 12 步,建议 evaluate 或 finish]")).toBe(true);
+});
+
+it("被拒的那一步不缀「还剩 N 步」:它已经说了自己为什么被拒", async () => {
+  // 拒绝档走的是 `noActionObservation`（退出码 64），它自己的那句话才是下一步的处方；
+  // 再缀一句预算提醒会与那句抢注意力。
+  const model = stubClient([toolCall("bash", "{oops"), ACTION, toolCall("bash", "{oops"), ACTION]);
+  const executor = fakeExecutor([OK, OK]);
+  const result = await runAgentSession(
+    requestOf({ model, executor: executor.executor, maxSteps: 4 }),
+  );
+  // 被拒的第 1 步（解析失败，一条命令都没跑）→ 没有后缀，即使那时剩余步数已经够近了。
+  expect(result.steps[0]?.exitCode).toBe(ACTION_REJECT_EXIT_CODE);
+  expect(result.steps[0]?.stdout).toBe("");
+  expect(result.steps[0]?.stderr).not.toContain("还剩");
+  // 真跑了的第 2 步（剩余 2 步）→ 有后缀。
+  expect(result.steps[1]?.stdout).toBe("[还剩 2 步,建议 evaluate 或 finish]");
+  expect(result.steps[2]?.stderr).not.toContain("还剩");
+});
+
 it("总墙钟耗尽:下一步开始前就停下,不把已跑完的步算丢", async () => {
   const clock = clockOf();
   const model = stubClient([ACTION, ACTION, ACTION, ACTION]);
@@ -263,7 +332,10 @@ it("调用被总墙钟中止:终止原因是 wall-clock,而那一行日志照旧
 
 it("上下文守卫:上一轮读数到窗口 80% 即停,不是估算", async () => {
   const model = stubClient([
-    reply("", { toolCalls: ACTION_TOOL_CALLS, usage: { prompt_tokens: 8_000 } }),
+    reply("", {
+      toolCalls: ACTION_TOOL_CALLS,
+      usage: { prompt_tokens: 8_000 },
+    }),
     ACTION,
   ]);
   const executor = fakeExecutor([OK]);
@@ -285,12 +357,20 @@ it("上下文守卫:上一轮读数到窗口 80% 即停,不是估算", async () 
 
 it("读数没到 80% 时不触发守卫", async () => {
   const model = stubClient([
-    reply("", { toolCalls: ACTION_TOOL_CALLS, usage: { prompt_tokens: 7_999 } }),
+    reply("", {
+      toolCalls: ACTION_TOOL_CALLS,
+      usage: { prompt_tokens: 7_999 },
+    }),
     ACTION,
   ]);
   const executor = fakeExecutor([OK, OK]);
   const result = await runAgentSession(
-    requestOf({ model, executor: executor.executor, contextLength: 10_000, maxSteps: 2 }),
+    requestOf({
+      model,
+      executor: executor.executor,
+      contextLength: 10_000,
+      maxSteps: 2,
+    }),
   );
   expect(result.termination).toBe("max-steps");
   expect(result.steps).toHaveLength(2);
@@ -314,7 +394,10 @@ it("连续三次 `malformed-arguments` 即停:每步都是 none + 退出码 64,�
   expect(executor.requests).toHaveLength(0);
   for (const step of result.steps) {
     // 被拒的**哪一档**是档案里的一格,不只是纠正消息里的一段散文:三次都是 `malformed-arguments`。
-    expect(step.action).toEqual({ kind: "none", rejectReason: "malformed-arguments" });
+    expect(step.action).toEqual({
+      kind: "none",
+      rejectReason: "malformed-arguments",
+    });
     expect(step.exitCode).toBe(ACTION_REJECT_EXIT_CODE);
     expect(step.stderr).toContain("arguments 不能用");
     // 被拒的那一次调用的字节仍落档:读侧看得见模型当时写的到底是什么。
@@ -352,7 +435,10 @@ it("四档拒绝各自计一步,并且都回纠正消息", async () => {
   expect(result.steps[2]?.stderr).toContain("`shell`");
   // 多次调用的那一步没有「那一次」可指,所以不记 `toolCall`。
   expect(result.steps[1]?.toolCall).toBeUndefined();
-  expect(result.steps[2]?.toolCall).toEqual({ name: "shell", argumentsJson: '{"command":"ls"}' });
+  expect(result.steps[2]?.toolCall).toEqual({
+    name: "shell",
+    argumentsJson: '{"command":"ls"}',
+  });
 });
 
 it("解析失败不是「连续」时清零:两次失败一次成功,不会停在第三次失败上", async () => {
@@ -401,11 +487,19 @@ it("截断重试并入同一步:第二次成功就照常执行,attempts 是 2", 
   // 时钟冻结:`sendMs` 的断言是「这一行记了模型的耗时」,不是「耗时恰好不是 0」——
   // 拿真钟去断言 0 会让这条用例在机器忙的时候随机红(两次 `Date.now()` 之间过了 1 ms)。
   const result = await runAgentSession(
-    requestOf({ model, executor: executor.executor, maxSteps: 1, now: () => 0 }),
+    requestOf({
+      model,
+      executor: executor.executor,
+      maxSteps: 1,
+      now: () => 0,
+    }),
   );
 
   expect(result.steps).toHaveLength(1);
-  expect(result.steps[0]?.action).toEqual({ kind: "bash", command: "ls /contract" });
+  expect(result.steps[0]?.action).toEqual({
+    kind: "bash",
+    command: "ls /contract",
+  });
   expect(result.turns).toEqual([
     {
       kind: "response",
@@ -437,7 +531,10 @@ it("第二次仍截断:转格式反馈,不执行也不退避,步照记", async (
   expect(result.steps[0]?.stderr).toBe(TRUNCATED_RESPONSE_FEEDBACK);
   expect(result.steps[0]?.exitCode).toBe(ACTION_REJECT_EXIT_CODE);
   expect(executor.requests).toHaveLength(0);
-  expect(result.turns[0]).toMatchObject({ attempts: 2, finishReason: "length" });
+  expect(result.turns[0]).toMatchObject({
+    attempts: 2,
+    finishReason: "length",
+  });
   expect(result.termination).toBe("max-steps");
 });
 
@@ -557,7 +654,10 @@ it("结果侧证据原样落步,没有结果时不写空壳", async () => {
   const result = await runAgentSession(
     requestOf({ model, executor: executor.executor, maxSteps: 2 }),
   );
-  expect(result.steps[0]?.result).toEqual({ kind: "tsc", errorCodes: ["TS2322"] });
+  expect(result.steps[0]?.result).toEqual({
+    kind: "tsc",
+    errorCodes: ["TS2322"],
+  });
   expect("result" in (result.steps[1] ?? {})).toBe(false);
 });
 
@@ -565,7 +665,12 @@ it("原文与发回去的字节同源:病态保护生效时两处仍是同一份
   const huge = "x".repeat(70_000);
   const calls: (readonly ChatMessage[])[] = [];
   const responses: ModelResponse[] = [
-    { text: huge, finishReason: "stop", usage: {}, toolCalls: ACTION_TOOL_CALLS },
+    {
+      text: huge,
+      finishReason: "stop",
+      usage: {},
+      toolCalls: ACTION_TOOL_CALLS,
+    },
     {
       text: "",
       finishReason: "tool_calls",
@@ -600,7 +705,13 @@ it("推理随消息带走但不落过程记录", async () => {
   };
   const calls: (readonly ChatMessage[])[] = [];
   const responses: ModelResponse[] = [
-    { text: "", finishReason: "tool_calls", usage: {}, toolCalls: ACTION_TOOL_CALLS, reasoning },
+    {
+      text: "",
+      finishReason: "tool_calls",
+      usage: {},
+      toolCalls: ACTION_TOOL_CALLS,
+      reasoning,
+    },
     {
       text: "",
       finishReason: "tool_calls",
@@ -668,7 +779,12 @@ it("atMs 是相对会话起点的偏移,harnessMs 是 sendMs 的补集", async (
   const model = {
     send: async (): Promise<ModelResponse> => {
       clock.advance(100);
-      return { text: "", finishReason: "tool_calls", usage: {}, toolCalls: ACTION_TOOL_CALLS };
+      return {
+        text: "",
+        finishReason: "tool_calls",
+        usage: {},
+        toolCalls: ACTION_TOOL_CALLS,
+      };
     },
   };
   const executor = fakeExecutor([
@@ -682,7 +798,12 @@ it("atMs 是相对会话起点的偏移,harnessMs 是 sendMs 的补集", async (
     },
   ]);
   const result = await runAgentSession(
-    requestOf({ model, executor: executor.executor, maxSteps: 2, now: clock.now }),
+    requestOf({
+      model,
+      executor: executor.executor,
+      maxSteps: 2,
+      now: clock.now,
+    }),
   );
 
   // 第一步:起点 0,模型 100ms,沙箱 30ms。

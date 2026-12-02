@@ -46,6 +46,15 @@ export type SplitArgs = {
    * 这里只摘。
    */
   readonly matchLimit: string | undefined;
+  /**
+   * `--probe-call` 的值(这是本会话第几次探针)。只由试跑入口的**探针模式**读。
+   *
+   * 它与 `--probe-limit` 一起把「第 N/M 次」写进那一段文案。为什么由 gen 传而不由入口自己数:
+   * 计数器在 gen 的 dispatcher(会话级状态),入口是一次子进程、看不到本会话的历史。
+   */
+  readonly probeCall: string | undefined;
+  /** `--probe-limit` 的值(本会话的探针上限)。同上,真源在 gen 的 dispatcher。 */
+  readonly probeLimit: string | undefined;
   /** `--plan` 出现即 true(试跑入口:只造计划并打印,不跑对局)。 */
   readonly planMode: boolean;
   readonly positional: readonly string[];
@@ -58,6 +67,8 @@ const VALUED_FLAGS = {
   "--observations": "observationsPath",
   "--expected-plan": "expectedPlanPath",
   "--match-limit": "matchLimit",
+  "--probe-call": "probeCall",
+  "--probe-limit": "probeLimit",
 } as const satisfies Record<string, keyof SplitArgs>;
 
 /** 不带值的 flag 清单:出现即 true(没有值要摘,也不会吃掉后面的位置参数)。 */
@@ -99,6 +110,8 @@ export const splitArgs = (args: readonly string[]): SplitArgs => {
     observationsPath: flags.get("observationsPath"),
     expectedPlanPath: flags.get("expectedPlanPath"),
     matchLimit: flags.get("matchLimit"),
+    probeCall: flags.get("probeCall"),
+    probeLimit: flags.get("probeLimit"),
     planMode,
     positional,
   };

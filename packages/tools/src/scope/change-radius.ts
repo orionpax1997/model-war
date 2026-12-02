@@ -126,6 +126,11 @@ export const RADIUS: readonly Radius[] = [
     why: "同上:这条 CLI 冒烟要真 bwrap + 真网格,归 `sandbox`、被 `all` 排除;不指名这一族,改它就只剩一条债可走",
   },
   {
+    area: "apps/cli/src/trial/run-trial-script.ts",
+    suites: ["test:e2e"],
+    why: "它的判据只有 `trial/run-trial-script.test.ts`,而那份住在 `e2e` project 里、被 `all` 排除——依赖图对它答不出候选,不指名就只剩一条债可走;纯判定(配额解析、三档文案)已经抽到同目录的 `trial.ts`,那一半由 `all` 里的 `trial.test.ts` 覆盖",
+  },
+  {
     area: "packages/tools",
     suites: ["test:gates"],
     fallback: true,

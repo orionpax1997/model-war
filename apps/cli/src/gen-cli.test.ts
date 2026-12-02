@@ -414,12 +414,19 @@ it(
       expect(meta.harnessVersion).toBe(HARNESS_VERSION);
       expect(meta.contextLength).toBe(100_000);
 
-      // evaluate 那一步的 stdout 只给聚合对差表与一行路径(「观测外置」)。
+      // evaluate 那一步的 stdout = 头条 + 聚合对差表 + 一行导航(「观测外置」)。
       const evaluateStdout = meta.steps[1]?.stdout ?? "";
-      expect(evaluateStdout).toContain("evaluate:通过");
+      // 头条在前:本次总分与名次积分平均,带「第 N/3 次」。
+      expect(evaluateStdout.split("\n")[0]).toContain("本次总分");
+      expect(evaluateStdout).toContain("名次积分平均");
+      expect(evaluateStdout).toContain("第 1/3 次");
+      // 「通过」不再是判定词:跑完只说明预算没触限。
+      expect(evaluateStdout).toContain("预算未触限");
       expect(evaluateStdout).toContain("一、对差表");
       expect(evaluateStdout).toContain("完整观测:/workspace/.observations/1.md");
-      expect(evaluateStdout).not.toContain("二、逐场一行");
+      // 逐场一行与最差三场的**正文**不常驻,但导航行必须点名它们分在哪几节。
+      expect(evaluateStdout).not.toMatch(/^ {2}#\d{2} \| /mu);
+      expect(evaluateStdout).toContain("二、逐场一行");
 
       // ── 候选:一次 evaluate 一条,无 `stage`,步号即那一步 ──
       expect(meta.optimization.version).toBe(3);
