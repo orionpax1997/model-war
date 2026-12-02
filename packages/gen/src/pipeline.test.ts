@@ -47,7 +47,11 @@ import { AGENT_TOOLS } from "./agent/tools.js";
 import { ACTION_REJECT_EXIT_CODE } from "./agent/action.js";
 import { withHostBash, withRealBash } from "./agent/sandbox.fixture.js";
 import type { AgentExecResult } from "./agent/types.js";
-import { TRUNCATED_RESPONSE_FEEDBACK } from "./agent/truncate.js";
+import {
+  OBSERVATION_LIMITS,
+  TRUNCATED_RESPONSE_FEEDBACK,
+  truncateObservation,
+} from "./agent/truncate.js";
 import { completeGridTrial } from "./trial-grid.fixture.js";
 import { sha256Hex } from "./archive.js";
 import { gridPlanFixture } from "./trial-plan.fixture.js";
@@ -1183,3 +1187,292 @@ it("本族未声明工具能力就在**起跑前**拒跑:零次模型调用,零�
   // 一次都没开始:没有推进到落档那一步。
   expect(existsSync(join(root, "archive/alpha/r1/meta.json"))).toBe(false);
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 票 05:一次 write → edit → check 的会话，在档案里读得出来
+//
+// 这一组用例压在 `pipeline.test.ts` 而不在 `loop.test.ts`，因为被测对象是**落档形态**：
+// `meta.steps[]` 里的动作档名、工具调用的逐字字节、观测原文、以及那几步在盘上留下的字节。
+// `loop.test.ts` 里执行器是假的，`steps` 只在内存里；只有走到 `generateOneModel` 的出口，
+// 「档案不说谎」这件事才有可断言的载体。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 首发脚本：两处待改。第二处是**多行块**，钉住「一次调用的多块」不是「一块一次调用」。 */
+const FIRST_SCRIPT = [
+  "// 首发版本:下面两处待改",
+  "function loop(): void {",
+  "  const next = 1;",
+  "  if (next > 0) {",
+  "    void next;",
+  "  }",
+  "}",
+  "",
+].join("\n");
+
+/** 第一块：单行替换。 */
+const EDIT_A = { oldText: "const next = 1;", newText: "const next = 2;" };
+
+/** 第二块：跨行替换（`oldText` 里带换行，落进 `argumentsJson` 时是转义字节）。 */
+const EDIT_B = {
+  oldText: "  if (next > 0) {\n    void next;\n  }\n",
+  newText: "  if (next > 2) {\n    void next;\n  }\n",
+};
+
+/**
+ * 渠道给的那串字节：**故意带空格**。`JSON.parse` 再 `stringify` 会抹掉这些空格，而发回下一轮
+ * 用的就是这串字节——所以「逐字落盘」只有拿原文比才验得出来。
+ */
+const WRITE_ARGS = `{ "content" : ${JSON.stringify(FIRST_SCRIPT)} }`;
+const EDIT_ARGS =
+  `{ "edits" : [ ` +
+  `{ "oldText" : ${JSON.stringify(EDIT_A.oldText)} , "newText" : ${JSON.stringify(EDIT_A.newText)} }, ` +
+  `{ "oldText" : ${JSON.stringify(EDIT_B.oldText)} , "newText" : ${JSON.stringify(EDIT_B.newText)} } ` +
+  "] }";
+
+it("写→改→检查→评测→收工:五步的动作档、逐字调用、观测原文与块级落点都在 meta.json 里", async () => {
+  const root = mkRoot();
+  const workspaceDir = join(root, "ws");
+  mkdirSync(workspaceDir, { recursive: true });
+  const scriptPath = join(workspaceDir, "script.ts");
+
+  // 发回去的历史按会话走线性重发：记下每次 send 收到的消息，配对关系从那一侧看。
+  const sentMessages: (readonly ChatMessage[])[] = [];
+  const stub = stubClient([
+    toolCall("write", WRITE_ARGS),
+    toolCall("edit", EDIT_ARGS),
+    toolOf("check"),
+    toolOf("evaluate"),
+    toolOf("finish"),
+  ]);
+  const recording = {
+    calls: stub.calls,
+    send: async (messages: readonly ChatMessage[], params: ModelParams) => {
+      sentMessages.push(messages);
+      return stub.send(messages, params);
+    },
+  };
+
+  // 这条会话里**没有 bash 步**：`write` / `edit` / `check` / `evaluate` / `finish` 全走宿主分派，
+  // 不经过 `sandbox.run`。所以宿主的 bash 替身一次都不该被调到——它就是这条路径的反证。
+  const bashCalls: string[] = [];
+  const outcome = await withHostBash(
+    (command) => {
+      bashCalls.push(command);
+      return stepOk();
+    },
+    () =>
+      generateOneModel(
+        requestWith(root, { createClient: () => recording, workspaceDir, maxSteps: 5 }),
+        configOf(),
+      ),
+  );
+
+  expect(bashCalls).toEqual([]);
+  expect(outcome.kind).toBe("frozen");
+  if (outcome.kind !== "frozen") return;
+  const meta = metaOf(root);
+  const steps = meta.steps ?? [];
+
+  // ① 五步落得下来，档名就是票 03 正名的那两档：`write` / `edit` 出现，说明**真的写了文件**，
+  //    而 `finish` 在档案里读作 `done`（工具名与档案枚举名不同的那一对）。
+  expect(steps).toHaveLength(5);
+  expect(meta.protocolRounds).toBe(5);
+  expect(steps.map((step) => step.action.kind)).toEqual([
+    "write",
+    "edit",
+    "check",
+    "evaluate",
+    "done",
+  ]);
+  expect(meta.termination).toBe("done");
+  expect(meta.atStep).toBe(5);
+
+  // ② 每一步的工具调用逐字落档：名字对得上，`argumentsJson` 与桩里给的那串**字节**逐字相等。
+  expect(steps.map((step) => step.toolCall?.name)).toEqual([
+    "write",
+    "edit",
+    "check",
+    "evaluate",
+    "finish",
+  ]);
+  expect(steps[0]?.toolCall).toEqual({ name: "write", argumentsJson: WRITE_ARGS });
+  expect(steps[1]?.toolCall).toEqual({ name: "edit", argumentsJson: EDIT_ARGS });
+  // 反证：落档的那串字节**不等于**重新序列化一次的结果（空格被抹掉），所以上两条不是自证的。
+  expect(WRITE_ARGS).not.toBe(JSON.stringify({ content: FIRST_SCRIPT }));
+
+  // ③ 观测原文落档 = 模型当时看到的观测（用户故事 9）。两个回显都是**读数**而不是转储：
+  //    `write` 报字符数与行数，`edit` 再加一个块数——块数就是这一条用例里「多块」的证据。
+  expect(steps[0]?.stdout).toContain("Successfully wrote");
+  expect(steps[1]?.stdout).toContain("Successfully edited");
+  expect(steps[1]?.stdout).toContain("2 blocks");
+  // `check` 那一步是**真跑**的 tsc（不是替身）：版本号只可能来自现场那一次调用。
+  expect(steps[2]?.exitCode).toBe(0);
+  expect(steps[2]?.stdout).toContain("类型检查通过(tsc ");
+  expect(steps[3]?.stdout).toContain("evaluate:通过");
+  // 结果侧证据只在**有问题**时才有：干净的一步不写 `result`（`check-service` 的判据）。
+  // 类型错误那一档长什么样，见下面「检查→修→再评」那条用例。
+  expect(steps[2]?.result).toBeUndefined();
+
+  // 第一步就是「上一个版本的字节」：上一步写的是下一步要改的那一版。
+  const written = FIRST_SCRIPT;
+  expect(written).toContain(EDIT_A.oldText);
+  expect(written).toContain(EDIT_B.oldText);
+  // 读盘用**宿主**路径（工作区就是那个目录），断言的是字节。
+  const afterEdit = readFileSync(scriptPath, "utf8");
+  expect(afterEdit).toBe(
+    written.replace(EDIT_A.oldText, EDIT_A.newText).replace(EDIT_B.oldText, EDIT_B.newText),
+  );
+  expect(afterEdit).toContain(EDIT_A.newText);
+  expect(afterEdit).toContain(EDIT_B.newText);
+  expect(afterEdit).not.toContain(EDIT_A.oldText);
+  expect(afterEdit).not.toContain(EDIT_B.oldText);
+
+  // ⑤ `tool_call_id` 配对：`call-1` / `call-2` / … 与步号一致，assistant 与 tool 两条逐对相等。
+  //    第 i 次 send 收到前 i 步的历史（第一次 send 还没有任何一轮），所以配对按轮展开。
+  expect(sentMessages).toHaveLength(5);
+  for (const [index, messages] of sentMessages.entries()) {
+    const assistants = messages.filter((message) => message.role === "assistant");
+    const tools = messages.filter((message) => message.role === "tool");
+    expect(assistants).toHaveLength(index);
+    expect(tools).toHaveLength(index);
+    for (const [turn, assistant] of assistants.entries()) {
+      expect(assistant.toolCallId).toBe(`call-${String(turn + 1)}`);
+      expect(tools[turn]?.toolCallId).toBe(assistant.toolCallId);
+    }
+  }
+  // 发回去的那串字节就是落盘的那串（「发回去的 == 落盘的」）：两条写通路的参数原文在第二轮、
+  // 第三轮的历史里逐字重发，与 `steps[0/1].toolCall.argumentsJson` 同源。
+  expect(sentMessages[1]?.[2]?.toolCalls?.[0]?.argumentsJson).toBe(WRITE_ARGS);
+  expect(
+    sentMessages[2]?.filter((message) => message.role === "assistant")[1]?.toolCalls?.[0]
+      ?.argumentsJson,
+  ).toBe(EDIT_ARGS);
+
+  // ⑥ `evaluate` 出候选：一次评测一条，步号就是那一步。
+  const candidates = candidatesOf(meta);
+  expect(candidates).toHaveLength(1);
+  expect(candidates[0]?.step).toBe(4);
+
+  // ⑦ 身份字段成套：新 digest 与工具面同源（改工具面就断代）。
+  expect(meta.harnessDigest).toBe(HARNESS_DIGEST);
+  expect(meta.harnessVersion).toBe(HARNESS_VERSION);
+  // 冻结的三件套就是 `edit` 之后那一版字节（「上一步写的是下一步要改的那一版」读侧可核）。
+  expect(readFileSync(join(root, "archive/alpha/r1/script.ts"), "utf8")).toBe(afterEdit);
+}, 60_000);
+
+it('检查→修→再评:check 撞上类型错误时结果侧证据落成 {kind:"tsc",errorCodes},edit 修完仍能评出候选', async () => {
+  // 上一条用例里 `check` 是干净通过的，于是那一步**没有** `result`（判据：没有问题就不写这一格）。
+  // 这一条补的是它的反面，并且补成一条完整的闭环：坏脚本 → check 报 tsc → **edit 修** → evaluate 出候选。
+  //
+  // ── 为什么这一格不能塞进上一条 ──
+  //
+  // 「五步里有 `steps[2].result` 是 `kind: "tsc"`」与「同一会话冻结成成功档」在**构造上**不能同时成立：
+  // tsc 报错 ↔ 那份字节编不出产物 ↔ `evaluate` 会以「编译不过」拒评 ↔ 零候选即失败档。
+  // 所以票面那两条判据分成两条用例：上一条钉五步的档名与逐字字节，这一条钉结果侧证据，
+  // 而它在同一格里同时钉住了 `edit` 能把 check 报的那条错真的改掉。
+  const root = mkRoot();
+  const workspaceDir = join(root, "ws");
+  mkdirSync(workspaceDir, { recursive: true });
+  const broken = "function loop(): void {\n  const n: number = missingName;\n}\n";
+  const fixed = "function loop(): void {\n  const n: number = 0;\n}\n";
+  const brokenArgs = `{ "content" : ${JSON.stringify(broken)} }`;
+  const fixArgs = `{ "edits" : [ { "oldText" : "= missingName;", "newText" : "= 0;" } ] }`;
+  const model = stubClient([
+    toolCall("write", brokenArgs),
+    toolOf("check"),
+    toolCall("edit", fixArgs),
+    toolOf("evaluate"),
+    toolOf("finish"),
+  ]);
+  const outcome = await withHostBash(
+    () => stepOk(),
+    () =>
+      generateOneModel(
+        requestWith(root, { createClient: () => model, workspaceDir, maxSteps: 5 }),
+        configOf(),
+      ),
+  );
+
+  expect(outcome.kind).toBe("frozen");
+  if (outcome.kind !== "frozen") return;
+  const steps = metaOf(root).steps ?? [];
+  expect(steps.map((step) => step.action.kind)).toEqual([
+    "write",
+    "check",
+    "edit",
+    "evaluate",
+    "done",
+  ]);
+  // 结果侧证据：`result` 存在、`kind: "tsc"`、`errorCodes` 是数组（不是一句散文）。
+  expect(steps[1]?.exitCode).toBe(1);
+  expect(steps[1]?.result).toEqual({ kind: "tsc", errorCodes: ["TS2304"] });
+  // 逐字贴票面：「`errorCodes` 是数组」。`toEqual` 已经蕴含它，但那一格是读侧要遍历的东西，
+  // 它从数组退化成字符串（或者被折叠成一句话）时这条断言会先红。
+  expect(Array.isArray(steps[1]?.result?.errorCodes)).toBe(true);
+  // 散文那一路同时还在：`result` 是**归纳**，不是替代品。
+  expect(steps[1]?.stdout).toContain("TS2304");
+  // 修好之后那一步没有 `result`（同一格里的两档，读侧分得开）。
+  expect(steps[2]?.exitCode).toBe(0);
+  expect(steps[2]?.stdout).toContain("Successfully edited");
+  // 修的是**同一份** script.ts：档案里冻结的那份字节就是修完那份，且 `missingName` 不在了。
+  const frozenSource = readFileSync(join(root, "archive/alpha/r1/script.ts"), "utf8");
+  expect(frozenSource).toBe(fixed);
+  expect(frozenSource).not.toContain("missingName");
+  expect(candidatesOf(outcome.meta)[0]?.step).toBe(4);
+}, 60_000);
+
+/** 一整份脚本：`lines` 行注释垫底 + 一个入口。用它造出「远超单步观测上限」的一次 `write`。 */
+const bigScript = (lines: number): string =>
+  `${Array.from({ length: lines }, (_, index) => `// 第 ${String(index + 1)} 行:只占字节。`).join("\n")}\nfunction loop() {}\n`;
+
+it("旗梯:整份写入远超单步观测上限也不被拒,回显仍是短句(读侧不会静默截断)", async () => {
+  // 「`write` 回显短、不会被截」这条假设有一个**反面**：如果哪天有人给 `write` 加一条
+  // 「单步观测上限之外的内容不许写」的锁，或者让它把整份内容回显出来，这条用例必须亮红，
+  // 而不是因为「反正截断了看不出来」而静默通过。所以这里喂一份 21 KiB 的 content：
+  // 它**超过** 16 KiB 的单步观测上限，却仍在上限 32 KiB 的脚本体积之内（不触发冻结期拦截）。
+  const root = mkRoot();
+  const workspaceDir = join(root, "ws");
+  mkdirSync(workspaceDir, { recursive: true });
+  const content = bigScript(700);
+  expect(Buffer.byteLength(content, "utf8")).toBeGreaterThan(OBSERVATION_LIMITS.stdout.limitBytes);
+  const args = `{ "content" : ${JSON.stringify(content)} }`;
+  const model = stubClient([toolCall("write", args), toolOf("finish")]);
+  const outcome = await withHostBash(
+    () => stepOk(),
+    () =>
+      generateOneModel(
+        requestWith(root, { createClient: () => model, workspaceDir, maxSteps: 2 }),
+        configOf(),
+      ),
+  );
+
+  // 没有 `evaluate` 就是零候选（失败档）：这一条读的是 `write` **那一步**的过程记录，
+  // 冻结与候选不在它的射程里。
+  expect(outcome.kind).toBe("failed");
+  if (outcome.kind !== "failed") return;
+  const step = outcome.agent.steps[0];
+  // ① 整份写进去了：字节逐字相等，退出码 0（「超上限」没有变成一次拒绝）。
+  expect(step?.exitCode).toBe(0);
+  expect(step?.toolCall).toEqual({ name: "write", argumentsJson: args });
+  expect(readFileSync(join(workspaceDir, "script.ts"), "utf8")).toBe(content);
+  // ② 回显是**读数**：只有那一句，字节数远小于上限，因此这一步**没有**触发截断告示。
+  const stdout = step?.stdout ?? "";
+  expect(stdout).toBe(
+    `Successfully wrote /workspace/script.ts (${String(content.length)} chars, ${String(
+      content.split("\n").length,
+    )} lines).\n`,
+  );
+  expect(Buffer.byteLength(stdout, "utf8")).toBeLessThan(OBSERVATION_LIMITS.stdout.limitBytes);
+  expect(stdout).not.toContain("观测被截断");
+  // ③ 拿真的截断函数再判一次：这一串字节「本身就在上限之内」，所以落盘的 == 截断后的。
+  expect(truncateObservation("stdout", stdout)).toBe(stdout);
+  // ④ 假设的反面，机械地钉在这里：如果回显改成了「把整份内容转储回来」，那一串**一定**越过
+  //    上限、**一定**带告示——于是 ② 那几条「短句 + 无告示」的断言不可能因为「反正截断了
+  //    看不出来」而静默通过。两侧都断言，旗梯才有意义（一侧绿、另一侧本该红）。
+  expect(Buffer.byteLength(content, "utf8")).toBeGreaterThan(
+    OBSERVATION_LIMITS.stdout.limitBytes * 1.2,
+  );
+  const dumpEcho = truncateObservation("stdout", content);
+  expect(dumpEcho).toContain("[观测被截断]");
+  expect(dumpEcho).not.toBe(content);
+}, 60_000);
