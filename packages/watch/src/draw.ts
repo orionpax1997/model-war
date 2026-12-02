@@ -27,8 +27,9 @@ import {
   SIDE,
   type Battlefield,
 } from "./battlefield.js";
-import { paintBattleFx } from "./battle-fx-draw.js";
-import type { FxPlan } from "./battle-fx-layer.js";
+import { paintBattleFx, paintResultWorkers } from "./battle-fx-draw.js";
+import type { FilmMotion, FxPlan } from "./battle-fx-layer.js";
+import type { MotionFacing, MotionFrame } from "./motion.js";
 import { loadPack, type Pack } from "./pixel-assets.js";
 import type { FrameView, SeatView } from "./replay-frame.js";
 import { drawResult } from "./result-screen.js";
@@ -155,6 +156,23 @@ export type Paint = {
    */
   readonly fx?: FxPlan;
   /**
+   * 这一帧的行进插值:单位 id → 画在哪。缺省时每个单位都定格在自己的格子上,
+   * 单帧绘图与截图对比因此仍然能复现「回放那一格」的画面。
+   */
+  readonly motion?: MotionFrame | undefined;
+  /**
+   * 这一帧静止单位的朝向(由 `motion.ts` 的 `MotionPlan.facingOf` 给)。
+   *
+   * 与 `motion` 分开是因为它们回答两件事:`motion` 说「正在走、走成什么样」,这一份说
+   * 「没在走,但脸朝哪边」。合成一份就得给每个静止单位也编一个位置条目。
+   */
+  readonly facing?: MotionFacing | undefined;
+  /**
+   * 与 `motion` 同一帧、同一份计划,只是已换成成片坐标:动效层(农民剪影与血条)画在那层。
+   * 两处必须由同一次换算得出,否则剪影与战场层的人会差一像素。
+   */
+  readonly fxMotion?: FilmMotion;
+  /**
    * 战场层不画农民。动效层会用农夫剪影(空手/抬镐/端篮)重画它们,同一个人不能出现两次。
    * 只在带动效层时打开。
    */
@@ -176,9 +194,10 @@ export const paintFrame = (
   ctx.clearRect(0, 0, LOGIC_W, LOGIC_H);
   ctx.imageSmoothingEnabled = false;
 
-  // 结算帧的战场层不画动效层重绘的农民:结算帧根本没有动效层。
+  // 结算帧的战场层不画农民:农民由动效层手绘的那一套重画(见下 `paintResultWorkers`)。
+  // 素材包里没有农民贴图,所以他要是落到 `paintArt` 上就会变成另一种人。
   const resultStage = paint.stage === "result" && paint.result !== undefined;
-  const fieldPaint: Paint = resultStage ? { ...paint, skipWorkers: false } : paint;
+  const fieldPaint: Paint = resultStage ? { ...paint, skipWorkers: true } : paint;
 
   // 战场底板只覆盖中央区;两侧留给浅溪。
   ctx.save();
@@ -187,9 +206,10 @@ export const paintFrame = (
   drawBattlefield(surface, fieldPaint);
   ctx.restore();
 
-  // 结算帧到此为止:成片帧是另一块画面(整幅覆盖),浅溪、动效层与展位都不属于它。
+  // 结算帧到此为止:成片帧是另一块画面(整幅覆盖),浅溪、占点弧与展位都不属于它。
   // 逻辑画布只用来提供「终局战场」那张图,缩放着贴进结算页的地图框。
   if (resultStage && paint.result !== undefined) {
+    const fxFrame = paint.fx?.frameOf(paint.view.index);
     const drawn = drawResult({
       ctx: surface.frameCtx,
       stage: surface.stage,
@@ -201,6 +221,17 @@ export const paintFrame = (
       seats: surface.seats,
       // 结算段就是帧序列的尾 `RESULT_FRAMES` 帧:画内进度由它算,不另外传一份。
       at: paint.view.index - (paint.frameCount - RESULT_FRAMES),
+      ...(paint.fx === undefined || fxFrame === undefined
+        ? {}
+        : {
+            paintWorkers: (box) => {
+              paintResultWorkers(surface.frameCtx, fxFrame, {
+                colors: paint.fx!.colors,
+                box,
+                ...(paint.fxMotion === undefined ? {} : { motion: paint.fxMotion }),
+              });
+            },
+          }),
     });
     if (drawn) return;
   }
@@ -226,6 +257,7 @@ export const paintFrame = (
       maxHp: paint.maxHpOf,
       colors: paint.fx.colors,
       artOf: paint.fx.artOf,
+      ...(paint.fxMotion === undefined ? {} : { motion: paint.fxMotion }),
     });
   }
 

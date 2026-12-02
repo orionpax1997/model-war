@@ -84,10 +84,35 @@ export {
   paintBattleFx,
   paintCapture,
   paintDamage,
+  paintResultWorkers,
+  resultBoxPointOf,
   type CaptureArt,
+  type ResultMapBox,
 } from "./battle-fx-draw.js";
 
-export { fxPlanOf, type FxPlan } from "./battle-fx-layer.js";
+export { fxPlanOf, filmMotionOf, type FilmMotion, type FxPlan } from "./battle-fx-layer.js";
+
+export {
+  motionPlanOf,
+  MOVE_LIFT,
+  PHASE_LIMIT,
+  type MotionFacing,
+  type MotionFrame,
+  type MotionPlan,
+  type MotionPlanInput,
+  type MotionStep,
+} from "./motion.js";
+
+export {
+  CAVALRY_CYCLE,
+  CAVALRY_GLYPH,
+  INFANTRY_CYCLE,
+  isSilhouetteRole,
+  paintUnit,
+  UNIT_ART,
+  type UnitRole,
+  type UnitSilhouette,
+} from "./unit-art.js";
 
 export {
   renderManifestOf,
@@ -149,6 +174,7 @@ export {
   drawResult,
   rankingRowsOf,
   RESULT_SLIDE_FRAMES,
+  resultMapBoxOf,
   resultViewOf,
   type RankingRow,
   type ResultPaint,

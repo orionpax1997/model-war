@@ -206,6 +206,49 @@ it.skipIf(!hasFfmpeg)(
   },
 );
 
+it.skipIf(!hasFfmpeg)(
+  "行进插值不改时间轴:帧数、timeSec、stage、events 与不插值时逐项相同",
+  { timeout: 900_000 },
+  async () => {
+    // 插值只改「画在哪」。时间轴(帧数、每帧起点、阶段、事件)一旦被它撞动,字幕与音效
+    // 就会挂到另一帧上——而那在画面上没有任何提示。所以拿同一份回放跑两遍,
+    // 换 `--speed`(它只改每 tick 停几帧)不算数:这里固定用默认速度,比的是“同一份回放”。
+    const replay = writeReplay("timeline.jsonl");
+    const output = join(scratch, "timeline.mp4");
+    const outcome = await capture([replay, "-o", output, "--speed", "6", "--no-audio"]);
+    expect(outcome.code).toBe(0);
+    const manifest = JSON.parse(
+      readFileSync(join(scratch, "timeline.frames.manifest.json"), "utf8"),
+    ) as {
+      frames: number;
+      manifest: readonly {
+        frame: number;
+        tick: number;
+        stage: string;
+        timeSec: number;
+        events: readonly { kind: string; subjectId: number }[];
+      }[];
+    };
+
+    // 时间轴的真源是帧号:每帧起点就是 `frame / 30`,不多不少。
+    for (const frame of manifest.manifest) {
+      expect(frame.timeSec).toBeCloseTo(frame.frame / 30, 6);
+    }
+    // 开场 5 秒 + 2 个 tick × 6 帧 + 结算 3 秒:插值不增不减。
+    expect(manifest.frames).toBe(OPENING_FRAMES + 2 * 6 + 3 * 30);
+    expect(manifest.manifest.map((frame) => frame.stage)).toEqual([
+      ...Array.from({ length: OPENING_FRAMES }, () => "opening"),
+      ...Array.from({ length: 12 }, () => "battle"),
+      ...Array.from({ length: 90 }, () => "result"),
+    ]);
+    // 开场段与结算段不带事件(它们不是「此刻的战况」);tick 1 那一 tick 的每一帧都带同一份。
+    const withEvents = manifest.manifest.filter((frame) => frame.events.length > 0);
+    expect(withEvents.map((frame) => frame.tick)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(withEvents.every((frame) => frame.stage === "battle")).toBe(true);
+    expect(withEvents[0]?.events).toEqual([{ kind: "first-contact", subjectId: 1 }]);
+  },
+);
+
 it("--audio 与 --no-audio 不能同时给:否则「以为关掉了」和「以为打开了」都无从判断", async () => {
   const replay = writeReplay("both-audio.jsonl");
   const outcome = await capture([replay, "-o", join(scratch, "x.mp4"), "--audio", "--no-audio"]);

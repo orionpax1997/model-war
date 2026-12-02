@@ -11,7 +11,12 @@
  * ── 地图从逻辑画布取,不从成片帧取 ──
  *
  * 成片帧里躺着动效(血条、描边扫亮)与浅溪贴图,把它们缩进地图框里等于把上一 tick 的战斗
- * 痕迹当成终局快照的一部分。逻辑画布(960×540)只含地形、据点与单位,是「终局战场」本身。
+ * 痕迹当成终局快照的一部分。逻辑画布(960×540)只含地形与据点,是「终局战场」本身。
+ *
+ * 单位里**只有农民**被重画一次:它在整个视频里都只有动效层手绘的那一种外观(素材包里
+ * 没有它的贴图),所以和地图一起缩下去会变成另一种人。农民因此由 `paintWorkers` 在**成片
+ * 坐标**里画进同一个框,尺寸与战斗帧一致;占点弧与血条不画——那两样说的是「此刻正在
+ * 发生什么」,而结片面回答的是「这局谁赢了」。
  *
  * ── 名次只有一份真源 ──
  *
@@ -24,6 +29,7 @@ import { createCanvas, type Canvas, type SKRSContext2D } from "@napi-rs/canvas";
 import type { ReplayOutcomeReason, ReplayResultLine } from "@model-war/replay";
 
 import { ARENA_W, LOGIC_H, SIDE } from "./battlefield.js";
+import type { ResultMapBox } from "./battle-fx-draw.js";
 import type { PackImage } from "./pixel-assets.js";
 import { familyOf, type SeatView } from "./replay-frame.js";
 import { drawStandIn, type Portrait, type StageAssets, type StagePose } from "./watch-screen.js";
@@ -293,6 +299,11 @@ export type ResultPaint = {
   readonly seats: readonly SeatView[];
   /** 结算段的第几帧(0 起)。地图展开只在头 `RESULT_SLIDE_FRAMES` 帧发生。 */
   readonly at: number;
+  /**
+   * 地图贴完之后的重叠层(农民)。它拿到的是**地图这一帧实际贴到的矩形**,所以展开过渡
+   * 期间农民跟着框一起缩放,不会有一帧又对不上。不给则只画地图。
+   */
+  readonly paintWorkers?: (box: ResultMapBox) => void;
 };
 
 /**
@@ -386,6 +397,24 @@ const drawPanel = (ctx: SKRSContext2D, paint: ResultPaint, view: ResultView): vo
   say(ctx, `${paint.mapName}  /  第 ${String(paint.endTick)} 回合`, x, 1008, 19, { color: MUTED });
 };
 
+/**
+ * 地图框内那块战场的矩形(成片坐标)。展开过渡的头 `RESULT_SLIDE_FRAMES` 帧从满帧战场区收到框内。
+ *
+ * 抽成纯函数:地图贴图与农民落位必须用**同一个**矩形。两处各算一次就会有一帧农民站歪,
+ * 而那不会有任何报错。
+ */
+export const resultMapBoxOf = (at: number): ResultMapBox => {
+  const t = Math.min(1, (at + 1) / RESULT_SLIDE_FRAMES);
+  const q = 1 - (1 - t) ** 3;
+  const mix = (from: number, to: number): number => Math.round(from + (to - from) * q);
+  return {
+    x: mix(MAP_FROM.x, MAP_BOX.x),
+    y: mix(MAP_FROM.y, MAP_BOX.y),
+    width: mix(MAP_FROM.width, MAP_BOX.width),
+    height: mix(MAP_FROM.height, MAP_BOX.height),
+  };
+};
+
 /** 地图框与终局战场。头 `RESULT_SLIDE_FRAMES` 帧从满帧战场区收缩到框内。 */
 const drawMap = (ctx: SKRSContext2D, paint: ResultPaint): void => {
   panelFrame(
@@ -399,21 +428,10 @@ const drawMap = (ctx: SKRSContext2D, paint: ResultPaint): void => {
     "#31433b",
     "#627a6e",
   );
-  const t = Math.min(1, (paint.at + 1) / RESULT_SLIDE_FRAMES);
-  const q = 1 - (1 - t) ** 3;
-  const mix = (from: number, to: number): number => Math.round(from + (to - from) * q);
+  const box = resultMapBoxOf(paint.at);
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(
-    paint.map,
-    SIDE,
-    0,
-    ARENA_W,
-    LOGIC_H,
-    mix(MAP_FROM.x, MAP_BOX.x),
-    mix(MAP_FROM.y, MAP_BOX.y),
-    mix(MAP_FROM.width, MAP_BOX.width),
-    mix(MAP_FROM.height, MAP_BOX.height),
-  );
+  ctx.drawImage(paint.map, SIDE, 0, ARENA_W, LOGIC_H, box.x, box.y, box.width, box.height);
+  paint.paintWorkers?.(box);
 };
 
 /** 结算页的尺寸:底纹与铺底色的范围。 */

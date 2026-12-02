@@ -27,9 +27,10 @@ import { dirname, join, resolve } from "node:path";
 import { parseReplay, ReplayReadError } from "@model-war/replay";
 
 import { audioPlanOf, renderAudio, wavOf } from "./battle-audio.js";
-import { fxPlanOf } from "./battle-fx-layer.js";
+import { filmMotionOf, fxPlanOf } from "./battle-fx-layer.js";
 import { cellCenter } from "./battlefield.js";
-import { createSurface, encodePng, paintFrame, registerFont } from "./draw.js";
+import { createSurface, encodePng, paintFrame, registerFont, type Paint } from "./draw.js";
+import { motionPlanOf } from "./motion.js";
 import { renderManifestOf } from "./manifest.js";
 import { familyOf, findMapByHash, MapLookupError, resultOf, seatsOf } from "./replay-frame.js";
 import { loadRenderRules, RulesetLookupError } from "./rules.js";
@@ -281,6 +282,13 @@ const renderNow = (options: Options): number => {
     cellOf: (x, y) => cellCenter(surface, x, y),
   });
   const openingAt = 0;
+  // 行进插值只改「画在哪」:它读帧序列与格子几何,不碰时间轴、不碰 tick 对象。
+  // 结算帧(`hold === true`)不进计划——那份画面是终局快照,本来就不应该动。
+  const motion = motionPlanOf({
+    frames: outputFrames,
+    cellOf: (x, y) => cellCenter(surface, x, y),
+    speed: options.speed,
+  });
   const audio = options.audio
     ? audioPlanOf({
         cues: fx.cues,
@@ -290,6 +298,23 @@ const renderNow = (options: Options): number => {
       })
     : undefined;
   const stagingDir = mkdtempSync(join(tmpdir(), "modelwar-watch-"));
+
+  /**
+   * 这一帧的行进插值:逻辑像素给战场层,成片像素给动效层。
+   * 两个消费者拿的是**同一份计划**的同一次换算,所以剪影与战场层的人不会差一像素。
+   * 结算帧也走这条路:那画面里的农民与战斗帧是同一套剪影,位置也来自同一份计划。
+   */
+  const motionOf = (index: number): Pick<Paint, "motion" | "fxMotion" | "facing"> => {
+    const planned = motion.frameOf(index);
+    // 静止朝向与位置是两份不同的答案,所以分开取:这一帧可能一个人都没在走,但都记得脸朝哪边。
+    const still = motion.facingOf(index);
+    const face = still === undefined ? {} : { facing: still };
+    if (planned === undefined) return face;
+    const film = filmMotionOf(planned);
+    return film === undefined
+      ? { motion: planned, ...face }
+      : { motion: planned, fxMotion: film, ...face };
+  };
 
   try {
     outputFrames.forEach((frame, at) => {
@@ -311,6 +336,7 @@ const renderNow = (options: Options): number => {
           ...(frame.showcase === undefined ? {} : { showcase: frame.showcase }),
           fx,
           ...(fx === undefined ? {} : { skipWorkers: true }),
+          ...motionOf(frame.index),
         },
         options.mode,
         options.replayPath,

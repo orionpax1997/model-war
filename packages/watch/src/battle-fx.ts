@@ -90,6 +90,8 @@ export type CaptureState = {
 /** 一次受击留下的血条:位置、当前血量、兵种、距离受击多少帧。 */
 export type DamageState = {
   readonly at: Point;
+  /** 受击者的单位 id:血条跟着人走,而行进插值是按 id 给的。 */
+  readonly unitId: number;
   readonly hp: number;
   readonly type: string;
   readonly age: number;
@@ -102,6 +104,7 @@ export type TickState = {
   /** 最近一次受击距离现在多少 tick;渲染时换算成帧。 */
   readonly recent: readonly {
     readonly at: Point;
+    readonly unitId: number;
     readonly hp: number;
     readonly type: string;
     readonly sinceTick: number;
@@ -311,7 +314,13 @@ export const statesOf = (
       (previous?.units ?? []).map((unit) => [unit.id, unit]),
     );
     const workers = new Map<number, WorkerState>();
-    const recent: { at: Point; hp: number; type: string; sinceTick: number }[] = [];
+    const recent: {
+      at: Point;
+      unitId: number;
+      hp: number;
+      type: string;
+      sinceTick: number;
+    }[] = [];
 
     for (const unit of tick.units) {
       const old = oldUnits.get(unit.id);
@@ -320,6 +329,7 @@ export const statesOf = (
       if (since !== undefined)
         recent.push({
           at: at(unit),
+          unitId: unit.id,
           hp: unit.hp,
           type: unit.type,
           sinceTick: since,
@@ -435,6 +445,7 @@ export const planFx = (
       if (!battle || hitFrame === undefined) continue;
       damage.push({
         at: hurt.at,
+        unitId: hurt.unitId,
         hp: hurt.hp,
         type: hurt.type,
         age: frame.index - hitFrame,

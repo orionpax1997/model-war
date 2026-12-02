@@ -14,6 +14,9 @@ import { expect, it } from "vitest";
 
 import type { MapDefinition, ReplayResultLine, ReplayTickLine } from "@model-war/replay";
 
+import { cellCenter } from "./battlefield.js";
+import { filmFootOf, fxPlanOf } from "./battle-fx-layer.js";
+import { resultBoxPointOf } from "./battle-fx-draw.js";
 import {
   createSurface,
   encodePng,
@@ -21,7 +24,11 @@ import {
   FRAME_WIDTH,
   paintFrame,
   type Paint,
+  type Surface,
 } from "./draw.js";
+import { loadPack } from "./pixel-assets.js";
+import { resultMapBoxOf, RESULT_SLIDE_FRAMES } from "./result-screen.js";
+import { RESULT_FRAMES } from "./timeline.js";
 import type { SeatView } from "./replay-frame.js";
 
 /** 一张最小但合法形状的地图:6×6 平原 + 一格墙。尺寸不做 64——绘制逻辑与 size 无关。 */
@@ -182,3 +189,148 @@ it("出局只改自己的展位:其余像素逐字节相同,展位内真的变�
   expect(inside, "出局态没画出任何变化").toBeGreaterThan(0);
   expect(outside, "出局波及了战场:它只该改自己的展位").toBe(0);
 });
+
+// ---------------------------------------------------------------------------
+// 结算画面里的农民:与战斗帧同一套剪影,不是另一张素材。
+// ---------------------------------------------------------------------------
+
+/**
+ * 一张带农民的结算帧。
+ *
+ * `frameCount` 与 `RESULT_FRAMES` 决定这一帧在结算段里的进度:`at = index − (frameCount − RESULT_FRAMES)`。
+ * 这里把 index 放在结算段第 20 帧,于是地图框已经展开到位。
+ */
+const resultPaintOf = (surface: Surface, workerMotion?: Paint["fxMotion"]): Paint => {
+  const line = tick(6, 2);
+  return {
+    view: { index: RESULT_FRAMES + 20, timeSec: 0, tick: line, seats: SEATS },
+    frameCount: RESULT_FRAMES + 90,
+    result: RESULT,
+    maxHpOf: () => 12,
+    captureTicks: 10,
+    stage: "result",
+    fx: fxPlanOf({
+      frames: [{ index: RESULT_FRAMES + 20, tick: line, stage: "result" }],
+      ticks: [line],
+      map: MAP,
+      pack: loadPack(),
+      colors: new Map(SEATS.map((seat) => [seat.seat, seat.color])),
+      cellOf: (x, y) => cellCenter(surface, x, y),
+    }),
+    ...(workerMotion === undefined ? {} : { fxMotion: workerMotion }),
+  };
+};
+
+it("结算帧里那个农民是动效层的剪影:站位处画出了草帽农夫,不是空地也不是素材贴图", () => {
+  // 农民在整个视频里只有一种外观(动效层手绘的草帽农夫)。素材包里已经没有农民贴图
+  // (`kits/worker.png` 已删),所以这条断言真正钉住的是「结算帧也走同一条绘制路径」:
+  // 站位处必须出现剪影本身的多档颜色,而不是一整块地面。
+  const surface = createSurface(MAP, SEATS);
+  paintFrame(surface, resultPaintOf(surface), "skip", "r");
+  const result = pixelsOf(surface);
+
+  // 农民该在哪:与绘图走同一条映射(`resultMapBoxOf` + `resultBoxPointOf`)。
+  const at = resultBoxPointOf(filmFootOf(...cellCenter(surface, 3, 3)), resultMapBoxOf(20));
+
+  const colors = new Set<string>();
+  for (let dy = -20; dy <= 4; dy += 1) {
+    for (let dx = -12; dx <= 12; dx += 1) {
+      const x = Math.round(at.x + dx);
+      const y = Math.round(at.y + dy);
+      const index = (y * FRAME_WIDTH + x) * 4;
+      colors.add(
+        `${String(result[index])},${String(result[index + 1])},${String(result[index + 2])}`,
+      );
+    }
+  }
+  // 草帽农夫自己用到墨黑、麦秆黄、肤色与阵营色若干档;地面只有两三种绿。
+  expect(colors.size, "结算框里农民站着的位置没有画出剪影").toBeGreaterThanOrEqual(6);
+}, 120_000);
+
+it("结算框与农民共用同一个矩形:展开尚未到位时两者一起缩放", () => {
+  // 地图贴图与农民是两处代码,矩形各算一次就会有一帧农民站歪——而那不会报错。
+  // 这里把「共用」本身断言掉:第 0 帧(刚出现)的框必须比走到位的框大。
+  const first = resultMapBoxOf(0);
+  const settled = resultMapBoxOf(RESULT_SLIDE_FRAMES);
+  expect(first.width).toBeGreaterThan(settled.width);
+  expect(first.height).toBeGreaterThan(settled.height);
+  // 走到位之后不再变:结片段剩下的帧都停在同一块。
+  expect(resultMapBoxOf(RESULT_SLIDE_FRAMES + 40)).toEqual(settled);
+  // 恒等映射:框等于满帧战场时,成片脚点原样不动(农民与地形不会错位)。
+  const film = { x: 206 + 400, y: 500 };
+  const identity = resultBoxPointOf(film, {
+    x: 206,
+    y: 0,
+    width: FRAME_WIDTH - 206 * 2,
+    height: FRAME_HEIGHT,
+  });
+  expect(identity.x).toBeCloseTo(film.x, 5);
+  expect(identity.y).toBeCloseTo(film.y, 5);
+});
+
+// ---------------------------------------------------------------------------
+// 三类战斗单位的剪影:远程与骑兵原本根本没有贴图,画面上完全看不见。
+// ---------------------------------------------------------------------------
+
+/** 一个只有三个兵种的 tick:近战、远程、骑兵各一,站在同一行。 */
+const troops = (at: number, shift = 0): ReplayTickLine => {
+  const line = tick(at, 2);
+  return {
+    ...line,
+    units: [
+      { id: 1, owner: 0, type: "melee", x: 2 + shift, y: 2, hp: 12, carrying: 0 },
+      { id: 2, owner: 1, type: "ranged", x: 3 + shift, y: 2, hp: 4, carrying: 0 },
+      { id: 3, owner: 2, type: "cavalry", x: 4 + shift, y: 2, hp: 6, carrying: 0 },
+    ],
+  };
+};
+
+/** 某单位脚下那一小块里出现过多少种颜色。地面上只有两三种绿,剪影自己是多档的。 */
+const colorsAround = (
+  surface: Surface,
+  cell: readonly [number, number],
+  radius = { x: 22, y: 30 },
+): number => {
+  const data = pixelsOf(surface);
+  const x0 = (cell[0] + 103) * 2;
+  const y0 = (cell[1] + 2) * 2;
+  const seen = new Set<string>();
+  for (let y = y0 - radius.y; y <= y0 + 2; y += 1) {
+    for (let x = x0 - radius.x; x <= x0 + radius.x; x += 1) {
+      const at = (y * FRAME_WIDTH + x) * 4;
+      if ((data[at + 3] ?? 0) <= 127) continue;
+      seen.add(`${String(data[at])},${String(data[at + 1])},${String(data[at + 2])}`);
+    }
+  }
+  return seen.size;
+};
+
+it("三类战斗单位都画得出来:远程与骑兵不再是空地(它们原本没有贴图)", () => {
+  // 素材包里只有 melee 一张兵种图,远程与骑兵在 `paintArt` 里取不到图就直接 return ——
+  // 于是那两类单位在画面上完全不存在,受伤时只剩一条浮空血条。这里逐类断言站位上有剪影。
+  const surface = createSurface(MAP, SEATS);
+  const line = troops(0);
+  paintFrame(surface, { ...paint(0, 2), view: { ...paint(0, 2).view, tick: line } }, "even", "r");
+  for (const unit of line.units) {
+    const colors = colorsAround(surface, cellCenter(surface, unit.x, unit.y));
+    expect(colors, `${unit.type} 站位处没有画出剪影`).toBeGreaterThanOrEqual(6);
+  }
+}, 120_000);
+
+it("阵营色只染衣裳:同一剪影换阵营色后,不同颜色数不变", () => {
+  // 「只染衣裳」意味着剪影的结构(墨线、钢盾、木弩、马身)与阵营色无关。
+  // 若整块平涂阵营色,颜色数会塌到两三档;这里要求两版都有同样多的档位。
+  const shot = (color: string): number => {
+    const seats = SEATS.map((seat) => (seat.seat === 0 ? { ...seat, color } : seat));
+    const surface = createSurface(MAP, seats);
+    const line = troops(0);
+    paintFrame(
+      surface,
+      { ...paint(0, 2), view: { ...paint(0, 2).view, tick: line, seats } },
+      "even",
+      "r",
+    );
+    return colorsAround(surface, cellCenter(surface, 2, 2));
+  };
+  expect(shot("#4d6bfe")).toBe(shot("#ffc857"));
+}, 120_000);

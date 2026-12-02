@@ -22,11 +22,10 @@
 
 import { createCanvas, type Canvas, type SKRSContext2D } from "@napi-rs/canvas";
 import type { MapDefinition } from "@model-war/replay";
-import type { ReplayUnitType } from "@model-war/schema";
-
 import type { Paint } from "./draw.js";
 import { paintArt, type Pack } from "./pixel-assets.js";
-import type { SeatView } from "./replay-frame.js";
+import { NEUTRAL_COLOR, type SeatView } from "./replay-frame.js";
+import { isSilhouetteRole, paintUnit, UNIT_ART } from "./unit-art.js";
 
 /** 成片尺寸(输出像素)。逻辑画布是它的一半。 */
 export const FRAME_W = 1920;
@@ -264,13 +263,30 @@ export const createBackdrop = (field: Battlefield): Canvas => {
   return canvas;
 };
 
-/** 单位与据点的请求尺寸(逻辑像素)。 */
-const UNIT_SCALE: Readonly<Record<ReplayUnitType, readonly [number, number]>> = {
-  worker: [14, 9],
-  melee: [10, 12],
-  ranged: [12, 11],
-  cavalry: [13, 13],
+/**
+ * 没有剪影的兵种(只剩农民)仍走素材的请求尺寸。
+ *
+ * 农民在实际渲染路径上恒由动效层手绘(`skipWorkers`),这条只为「不带动效层的单帧绘图」
+ * 保留:那种画法要能画出回放那一格的画面,而不是少一个人。
+ */
+const ART_SCALE: Readonly<Record<string, { readonly width: number; readonly height: number }>> = {
+  worker: { width: 14, height: 9 },
 };
+
+/**
+ * 单位脚点在逻辑画布里的位置:脚 = 格心 + 2,再夹进战场内,贴边的单位不被裁掉。
+ *
+ * 两个绘图层共用这一条:剪影与素材都从这里落地,所以换兵种不会顺手挪半格。
+ */
+export const footOf = (
+  field: Battlefield,
+  cx: number,
+  cy: number,
+  width: number,
+): readonly [number, number] => [
+  Math.max(width / 2, Math.min(LOGIC_W - (width + 1) / 2, cx)),
+  Math.max(1, Math.min(LOGIC_H - 3, cy + 2)),
+];
 
 export const SITE_SCALE = {
   base: [34, 27],
@@ -303,6 +319,10 @@ export const siteRoleOf = (
  *
  * `paint.skipWorkers` 时战场层不画农民:动效层用农夫剪影(空手/抬镐/端篮)重画它们,
  * 同一个人不能出现两次。其余兵种仍由这里画。
+ *
+ * 战斗单位**不再走素材贴图**:`unit-art.ts` 手绘点阵,画在同一张逻辑画布上。理由不是
+ * 画风偏好——远程与骑兵根本没有贴图,受伤时只剩一条浮空血条。四类单位因此统一:同一张脸、
+ * 同一套朝向、阵营色只染衣裳。
  */
 export const drawBattlefield = (field: Battlefield, paint: Paint): void => {
   const { ctx } = field;
@@ -344,27 +364,53 @@ export const drawBattlefield = (field: Battlefield, paint: Paint): void => {
 
   for (const unit of tick.units) {
     if (paint.skipWorkers === true && unit.type === "worker") continue;
-    const [cx, cy] = cellCenter(field, unit.x, unit.y);
-    const [w, h] = UNIT_SCALE[unit.type];
+    // 行进插值只改「画在哪」:脚点取插值后的格心,画起来连续;抬升只作用在剪影上。
+    const moved = paint.motion?.get(unit.id);
+    const [cx, cy] = moved?.cell ?? cellCenter(field, unit.x, unit.y);
+    const lift = moved?.lift ?? 0;
     const color = colorOf(field, unit.owner);
+    // 朝向的记忆在 `motion.ts`:行进时取这一步的方向,停下时取上一次的方向。
+    // 两者都缺(从没横向走过)时朝右——与素材贴图的默认朝向一致。
+    const stepped = moved?.facing ?? 0;
+    const facing = stepped === 0 ? (paint.facing?.get(unit.id) ?? 1) : stepped;
+    const silhouette = isSilhouetteRole(unit.type)
+      ? {
+          role: unit.type,
+          color: color ?? NEUTRAL_COLOR,
+          phase: moved?.phase ?? 0,
+          walk: moved !== undefined,
+          facing,
+        }
+      : undefined;
+    const size =
+      silhouette === undefined
+        ? (ART_SCALE[unit.type] ?? { width: 10, height: 10 })
+        : UNIT_ART[silhouette.role];
     layers.push({
+      // 排序也用插值后的脚点 y:否则行进中前后遮挡会闪一下。
       y: cy,
       order: 1,
       draw: () => {
+        const at = footOf(field, cx, cy, size.width);
+        if (silhouette !== undefined) {
+          paintUnit(ctx, silhouette, [at[0], at[1] - lift]);
+          return;
+        }
         const art = paintArt(field.pack, unit.type, {
-          width: w,
-          height: h,
-          flip: unit.type === "worker" && unit.x >= field.map.size / 2,
+          width: size.width,
+          height: size.height,
           ...(color === undefined ? {} : { color }),
         });
         if (art === undefined) return;
-        const foot = Math.max(art.height - 1, Math.min(LOGIC_H - 3, cy + 2));
-        const drawX = Math.max(art.width / 2, Math.min(LOGIC_W - (art.width + 1) / 2, cx));
         ctx.fillStyle = "rgba(39,57,38,0.31)";
         ctx.beginPath();
-        ctx.ellipse(drawX, foot + 1, Math.max(1, art.width / 2), 2, 0, 0, Math.PI * 2);
+        ctx.ellipse(at[0], at[1] + 1, art.width / 2, 2, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.drawImage(art, Math.round(drawX - art.width / 2), Math.round(foot - art.height + 1));
+        ctx.drawImage(
+          art,
+          Math.round(at[0] - art.width / 2),
+          Math.round(at[1]) - art.height + 1 - lift,
+        );
       },
     });
   }

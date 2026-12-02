@@ -67,29 +67,33 @@ it("包里缺某个角色:按角色取图返回 undefined,不抛错(外观缺图
 
 it("真实素材包:各角色都在(含结算页底纹),且都能取到方图 bytes", () => {
   const pack = loadPack();
-  for (const role of [
-    "base",
-    "outpost",
-    "resource",
-    "wall",
-    "worker",
-    "melee",
-    "bush",
-    "rock",
-    "resultBackdrop",
-  ]) {
+  for (const role of ["base", "outpost", "resource", "wall", "bush", "rock", "resultBackdrop"]) {
     expect(pack.art(role), role).toBeDefined();
     expect(pack.art(role)?.width).toBeGreaterThan(0);
   }
   expect(pack.manifest.attribution).not.toBe("");
 });
 
+it("真实素材包没有任何兵种贴图:四类单位只有手绘剪影那一种外观", () => {
+  // 农民在整段视频里都由 `drawFarmer` 手绘(空手/抬镐/端篮三态必须用轮廓区分);近战、远程、
+  // 骑兵由 `unit-art.ts` 的 `paintUnit` 手绘。素材包里一旦又出现兵种图,战场层就会把它画出来
+  // ——于是同一支部队有两种长相,而结片面会把其中一种缩进地图框。
+  //
+  // 这条判据从「只有农民手绘」扩到「四类都手绘」,因为远程与骑兵原本根本没有贴图:
+  // 它们在画面上完全不可见,受伤时只剩一条浮空血条。
+  const pack = loadPack();
+  for (const role of ["worker", "melee", "ranged", "cavalry"]) {
+    expect(pack.art(role), role).toBeUndefined();
+  }
+});
+
 it("替色:同一角色两个阵营色画出来不同;中立再不同(灰)", () => {
+  // 替色逻辑本身用据点测:兵种已改手绘,素材包里不再有它们的图。
   const pack = loadPack();
   const size = { width: 20, height: 16 };
-  const blue = paintArt(pack, "worker", { ...size, color: "#4d6bfe" });
-  const amber = paintArt(pack, "worker", { ...size, color: "#ffc857" });
-  const neutral = paintArt(pack, "worker", size);
+  const blue = paintArt(pack, "base", { ...size, color: "#4d6bfe" });
+  const amber = paintArt(pack, "base", { ...size, color: "#ffc857" });
+  const neutral = paintArt(pack, "base", size);
   expect(blue).toBeDefined();
   const bytes = (canvas: NonNullable<typeof blue>): Uint8ClampedArray =>
     canvas.getContext("2d").getImageData(0, 0, size.width, size.height).data;
@@ -101,7 +105,7 @@ it("替色:同一角色两个阵营色画出来不同;中立再不同(灰)", () 
 
 it("替色不动透明区:轮廓外的像素保持全透明", () => {
   const pack = loadPack();
-  const art = paintArt(pack, "melee", { width: 32, height: 32, color: "#e852a0" });
+  const art = paintArt(pack, "base", { width: 32, height: 32, color: "#e852a0" });
   const data = art!.getContext("2d").getImageData(0, 0, 32, 32).data;
   // 四角必然是轮廓外:素材是居中的小人。
   for (const [x, y] of [

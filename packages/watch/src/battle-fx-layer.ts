@@ -19,6 +19,7 @@ import type { ActiveCue, Cue, FxFrame, Point } from "./battle-fx.js";
 import { cuesOf, planFx, statesOf } from "./battle-fx.js";
 import type { CaptureArt } from "./battle-fx-draw.js";
 import { silhouetteOf } from "./battle-fx-draw.js";
+import type { MotionFrame } from "./motion.js";
 import { paintArt, type Pack } from "./pixel-assets.js";
 
 /** 一条 `captured` 动效可以贴的剪影。 */
@@ -50,17 +51,44 @@ export type FxPlanInput = {
 };
 
 /**
- * 格子坐标 → 成片像素。
+ * 逻辑像素里的格心 → 成片像素里的脚点。
  *
  * 与战场层同一条公式:单位脚点 = `min(LOGIC_H-3, cy+2)`,再横移 `SIDE` 并 2× 放大。
  * 动效全在成片坐标里画,所以这里一次算完,不在绘图时反复换算。
  */
+export const filmFootOf = (cx: number, cy: number): Point => ({
+  x: (SIDE + cx) * 2,
+  y: Math.min(LOGIC_H - 3, cy + 2) * 2,
+});
+
+/** 格子坐标 → 成片像素。 */
 const projectorOf =
   (cellOf: FxPlanInput["cellOf"]) =>
-  (cell: readonly [number, number]): Point => {
-    const [cx, cy] = cellOf(cell[0], cell[1]);
-    return { x: (SIDE + cx) * 2, y: Math.min(LOGIC_H - 3, cy + 2) * 2 };
-  };
+  (cell: readonly [number, number]): Point =>
+    filmFootOf(...cellOf(cell[0], cell[1]));
+
+/** 这一帧的行进插值,换成成片坐标。`at` 是脚点;`lift` 是抬起高度(成片像素,= 逻辑 lift × 2)。 */
+export type FilmMotion = ReadonlyMap<
+  number,
+  { readonly at: Point; readonly lift: number; readonly facing: -1 | 0 | 1 }
+>;
+
+/**
+ * 逻辑像素的行进插值 → 成片像素。
+ *
+ * 动效层画在成片坐标里,而插值计划给的已经是格子中心(逻辑像素,不是格子索引)。
+ * 换算只此一处:`footOf` 与 `projectorOf` 是同一条公式,所以农民剪影、血条与战场层贴的
+ * 是同一个脚点;`lift` 乘 2 是逻辑像素 → 成片像素。
+ */
+export const filmMotionOf = (motion: MotionFrame | undefined): FilmMotion | undefined => {
+  if (motion === undefined) return undefined;
+  return new Map(
+    [...motion].map(([unitId, step]) => [
+      unitId,
+      { at: filmFootOf(step.cell[0], step.cell[1]), lift: step.lift * 2, facing: step.facing },
+    ]),
+  );
+};
 
 /** 一座据点该贴哪张图、贴在哪——与 `drawBattlefield` 完全同一套几何。 */
 const siteArtOf = (

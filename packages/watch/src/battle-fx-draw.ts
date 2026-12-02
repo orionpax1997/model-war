@@ -22,6 +22,9 @@
 
 import type { SKRSContext2D } from "@napi-rs/canvas";
 
+import { ARENA_W, LOGIC_H, SIDE } from "./battlefield.js";
+import { BRASS, INK, shadeOf, SKIN, WHEAT } from "./unit-palette.js";
+import type { FilmMotion } from "./battle-fx-layer.js";
 import type {
   ActiveCue,
   CaptureState,
@@ -38,13 +41,9 @@ const clamp = (value: number): number => Math.max(0, Math.min(1, value));
 const snap = (value: number): number => Math.round(value / 2) * 2;
 const ease = (value: number): number => 1 - (1 - value) ** 2;
 
-const INK = "#2a242a";
-const BRASS = "#bd8852";
-const WHEAT = "#f0c679";
 const LIGHT = "#fff2c8";
 const STRAW = "#ffdc8b";
 const SOOT = "#49362c";
-const SKIN = "#ce976c";
 const SPARK = "#ff9d60";
 const STONE = "#bcc6bc";
 
@@ -150,15 +149,6 @@ const mote = (
   }
 };
 
-const shadeOf = (hex: string): string =>
-  `#${[1, 3, 5]
-    .map((at) =>
-      Math.round(Number.parseInt(hex.slice(at, at + 2), 16) * 0.61)
-        .toString(16)
-        .padStart(2, "0"),
-    )
-    .join("")}`;
-
 // ---------------------------------------------------------------------------
 // 农民 C｜草帽农夫
 // ---------------------------------------------------------------------------
@@ -212,6 +202,8 @@ export const drawFarmer = (
   worker: WorkerState,
   color: string,
   phase: number,
+  /** 行进中的抬起高度(成片像素)。人抬起时影子留在地上,所以只有剪影与篮子被抬。 */
+  lift = 0,
 ): void => {
   const { at } = worker;
   const flip = worker.facing === -1 ? -1 : 1;
@@ -220,6 +212,8 @@ export const drawFarmer = (
   ctx.beginPath();
   ctx.ellipse(at.x, at.y + 1, 8, 2, 0, 0, TAU);
   ctx.fill();
+  ctx.save();
+  ctx.translate(0, -lift);
   glyph(
     ctx,
     at.x - flip * 8,
@@ -250,6 +244,7 @@ export const drawFarmer = (
       flip,
     );
   }
+  ctx.restore();
 };
 
 // ---------------------------------------------------------------------------
@@ -560,11 +555,83 @@ export const paintDamage = (
   }
 };
 
+/** 结片面里地图框(成片坐标)。由 `result-screen.ts` 给出,**与地图贴图用的是同一个矩形**。 */
+export type ResultMapBox = {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+};
+
+/** 战场在成片里的矩形(1960 前的原尺寸):`MAP_FROM` 与展开前的满帧战场是同一块。 */
+const FILM_ARENA = { x: SIDE * 2, width: ARENA_W * 2, height: LOGIC_H * 2 } as const;
+
+/**
+ * 成片坐标 → 结片面地图框内的坐标。
+ *
+ * 地图贴图是从逻辑画布 `SIDE,0,ARENA_W,LOGIC_H` 缩进框里的,所以一个成片脚点要按**同一条**
+ * 线性映射平移:先退回到战场矩形里的相对位置,再按框的尺寸放回去。抽成纯函数是为了能单独断言
+ * 「框等于满帧战场时映射是恒等」——农民与地形错位不会有任何报错,只会看起来站偏。
+ */
+export const resultBoxPointOf = (at: Point, box: ResultMapBox): Point => ({
+  x: box.x + ((at.x - FILM_ARENA.x) * box.width) / FILM_ARENA.width,
+  y: box.y + (at.y * box.height) / FILM_ARENA.height,
+});
+
+/**
+ * 结片面地图框里的农民:草帽农夫三态与战斗帧同一套(`drawFarmer`),直接画到成片层。
+ *
+ * ── 为什么农民要单独画,而不是跟地图一起缩 ──
+ *
+ * 农民在整个视频里只有一种外观:动效层手绘的草帽农夫。素材包里没有它的贴图,
+ * 所以结片面没有「跟地图一起缩的那份农民」可用;把它画到逻辑画布上再整幅缩放,会让
+ * 这个近 2× 的缩放把 2 px 的剪影糊成一条并让横纵比例不一致。成片层直接画则同一尺寸、
+ * 同一剪影,框边裁掉不留半截人。
+ *
+ * 没有行进插值:结片段的帧共用最后一 tick 的状态,本来就该静止;给了 `motion` 也照用,
+ * 免得两个入口对同一份计划给出两种位置。
+ */
+export const paintResultWorkers = (
+  ctx: SKRSContext2D,
+  frame: FxFrame,
+  options: {
+    readonly colors: ReadonlyMap<number, string>;
+    readonly box: ResultMapBox;
+    readonly motion?: FilmMotion;
+  },
+): void => {
+  const { box } = options;
+  const moved = (id: number) => options.motion?.get(id);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(box.x, box.y, box.width, box.height);
+  ctx.clip();
+  for (const [id, worker] of frame.workers) {
+    const color = options.colors.get(worker.owner);
+    if (color === undefined) continue;
+    const step = moved(id);
+    const at = resultBoxPointOf(step?.at ?? worker.at, box);
+    drawFarmer(
+      ctx,
+      step === undefined
+        ? { ...worker, at }
+        : { ...worker, at, moved: true, facing: step.facing === 0 ? worker.facing : step.facing },
+      color,
+      frame.since,
+      step?.lift ?? 0,
+    );
+  }
+  ctx.restore();
+};
+
 /**
  * 画这一帧的战场动态层。
  *
  * 顺序即遮挡关系:占领进度弧(贴地) → 瞬时效(尘土、碎屑) → 交战胜条(不遮挡的单位上标)
  * → 农民。农民是「此刻在做什么」的主体,最后画,不被尘土盖住。
+ *
+ * 结片面不用这个函数:它只画农民(见 `paintResultWorkers`),不画占点弧与血条——那两样是
+ * 「此刻正在发生什么」,而结片面回答「这局谁赢了」。
  */
 export const paintBattleFx = (
   ctx: SKRSContext2D,
@@ -574,15 +641,49 @@ export const paintBattleFx = (
     readonly maxHp: MaxHp;
     readonly colors: ReadonlyMap<number, string>;
     readonly artOf: (cue: ActiveCue) => CaptureArt | undefined;
+    /**
+     * 这一帧的行进插值(单位 id → 成片坐标与抬起高度,已由装配层换算成成片像素)。
+     * 农民剪影与血条都从这里取位置:同一份计划、一次换算,不在绘图里第二次算位置。
+     * 缺条目 = 这个单位这一帧不插值。
+     */
+    readonly motion?: FilmMotion;
   },
 ): void => {
   paintCapture(ctx, frame.capture, options.captureTicks);
   paintEffects(ctx, frame.active, options.artOf);
-  const points = [...frame.workers.values()].map((worker) => worker.at);
-  paintDamage(ctx, frame.damage, options.maxHp, points);
-  for (const worker of frame.workers.values()) {
+  const moved = (id: number) => options.motion?.get(id);
+  const points = [...frame.workers.entries()].map(([id, worker]) => moved(id)?.at ?? worker.at);
+  paintDamage(
+    ctx,
+    // 血条挂在头顶:它跟人一起抬同一段距离,否则条会从头顶滑到胸口。
+    frame.damage.map((hurt) => {
+      const step = moved(hurt.unitId);
+      return {
+        ...hurt,
+        at: step === undefined ? hurt.at : { x: step.at.x, y: step.at.y - step.lift },
+      };
+    }),
+    options.maxHp,
+    points,
+  );
+  for (const [id, worker] of frame.workers) {
     const color = options.colors.get(worker.owner);
     if (color === undefined) continue;
-    drawFarmer(ctx, worker, color, frame.since);
+    const step = moved(id);
+    drawFarmer(
+      ctx,
+      // 插值期间就是一个正在迈步的单位:`moved`/`facing` 跟着这一步走,而不是滞后一 tick。
+      step === undefined
+        ? worker
+        : {
+            ...worker,
+            at: step.at,
+            moved: true,
+            facing: step.facing === 0 ? worker.facing : step.facing,
+          },
+      color,
+      frame.since,
+      step?.lift ?? 0,
+    );
   }
 };
