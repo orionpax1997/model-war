@@ -158,17 +158,9 @@ const actionOf = (parsed: Extract<ActionParse, { kind: "ok" }>): ArchiveStepActi
       // `parseAction` 只在 `bash` 这一档产出 `command`,别处不会走到这里。
       return { kind: "bash", command: parsed.command ?? "" };
     case "write":
+      return { kind: "write" };
     case "edit":
-      // ⚠️ 占位档(`write` / `edit` 的真实档位待定)。
-      //
-      // 这两档的正确形状是各自一档(`{kind: "write"}` / `{kind: "edit"}`),那会动
-      // `ArchiveStepAction` 与 `V4_ONLY_STEP_ACTION_KINDS`,也就动了档案形状版本——那是接线那一步的
-      // 裁决,不是声明这一步的。在那之前它们的执行体也还没接上:dispatcher 对这两个名字仍走 fail-closed
-      // 的拒绝,所以「这一步没有动作落盘」在观察上是真的,`none` 不是一句假话。
-      //
-      // 工具名本身不丢:`steps[i].toolCall` 里带着 `{name: "write" | "edit", argumentsJson}`,
-      // 逐字字节的家在那里,这一格只是它的派生注解。
-      return { kind: "none" };
+      return { kind: "edit" };
     case "check":
       return { kind: "check" };
     case "probe":

@@ -400,13 +400,13 @@ const observeServices = (options: {
 };
 
 /**
- * 把执行器接到两条路上:**`bash` 去沙箱,其余四个去宿主**。
+ * 把执行器接到两条路上:**`bash` 去沙箱,其余六个去宿主**。
  *
  * ── 分流只按工具名,不按任何字节的形状 ──
  *
  * `bash` 那一步 = 一次 `sandbox.run`,整条命令串原样交给一次 `bash -c`(宿主不切块:手工切块与
- * `for … done` 的收尾撞车)。`check` / `probe` / `evaluate` / `finish` 一步 = 一次
- * `tools.dispatch`:它们**不在沙箱里**,沙箱里连这三个名字都没有。旧世界那条「薄壳经 fd 3
+ * `for … done` 的收尾撞车)。`write` / `edit` / `check` / `probe` / `evaluate` / `finish` 一步 = 一次
+ * `tools.dispatch`:它们**不在沙箱里**,沙箱里连这六个名字都没有。旧世界那条「薄壳经 fd 3
  * 敲宿主」的通道已删(票 03)——分流的判据从「沙箱里有没有同名薄壳」变成「这次调用的是谁」。
  *
  * ── 两条路的回包形状不同,而差别是有意义的 ──
@@ -799,7 +799,7 @@ export const generateOneModel = async (
       executor,
       system: prompt.system,
       firstUser: prompt.user,
-      // 五个工具的声明(票 01 的 `AGENT_TOOLS`)。这是**协议面**:它每轮都带,不从 `params` 走。
+      // 七个工具的声明(`AGENT_TOOLS`)。这是**协议面**:它每轮都带,不从 `params` 走。
       tools: AGENT_TOOLS,
       params,
       contextLength,

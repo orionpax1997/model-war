@@ -51,7 +51,7 @@ export type AgentExecRequest = {
   readonly call: ToolCall;
   /**
    * `bash` 那一步要跑的命令串:动作层从 `call.argumentsJson` 解析并校验过的**派生值**。
-   * 其余四个工具没有这一格(它们做什么由 `/workspace/script.ts` 决定)。
+   * 其余六个工具没有这一格(它们做什么由 `/workspace/script.ts` 决定)。
    */
   readonly command?: string;
 };

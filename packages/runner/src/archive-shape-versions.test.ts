@@ -136,7 +136,7 @@ it("v3 真档（glyph-cluster 的瘦身副本）：装载、报告读出，步�
 
 // ── v4：新形状读得出来，且 `toolCall` 是逐字字节 ──────────────────────────────
 
-it("v4 档：装载、报告读出,六档动作各归各档(bash / check / probe / evaluate / done)", async () => {
+it("v4 档：装载、报告读出,各档动作各归各档(bash / check / probe / evaluate / done)", async () => {
   const root = copyFixture("v4-tool-call");
   const stored = metaOf(root, V4_SLUG, V4_RUN);
   expect(stored["archiveSchemaVersion"]).toBe(4);
@@ -151,7 +151,8 @@ it("v4 档：装载、报告读出,六档动作各归各档(bash / check / probe
   expect(report.kind).toBe("success");
   expect(report.shape.archiveSchemaVersion).toBe(4);
   expect(report.protocolRounds).toBe(7);
-  // 五个声明的工具在同一条 steps 里都有写者:`check` / `probe` 两档不再被投影成 `null`。
+  // 这份夹具里的五档动作在同一条 steps 里都有写者:`check` / `probe` 两档不再被投影成 `null`。
+  // (`write` / `edit` 是 v4 定形状之后加的档,入库夹具里没有它们——它们由 gen 侧的单测覆盖。)
   expect(report.steps?.entries.map((entry) => entry.action)).toEqual([
     "bash",
     "check",
@@ -377,6 +378,34 @@ it("v3 档塞一条 probe 动作:同样拒读并点名 probe", () => {
     ) as never,
   );
   expect(issues[0]?.message).toContain("probe");
+});
+
+it("v3 档塞一条 `write` / `edit` 动作:同样拒读,并且各自点名", () => {
+  // `write` / `edit` 是**后续**加进 v4 的两档(那时 v4 已经定型、版本号仍是 4)。对 v3 来说它们
+  // 与 `check` / `probe` 是同一件事:那时这个世界里没有它们,所以同样拒读、同样点名。
+  // 这一条钉的是「加档不升版本」那半边:形状层收的是**并集**,版本的排除仍然只有
+  // `V4_ONLY_STEP_ACTION_KINDS` 这一处。
+  for (const kind of ["write", "edit"]) {
+    const root = mkdtempSync(join(scratch, `v3-${kind}-`));
+    writeMinimalV3(root, { ...STEP_BASE, action: { kind } });
+    const [issue] = archiveShapeIssuesOf(
+      JSON.parse(
+        readFileSync(
+          join(root, "archive", "v3mut", "2026-01-05T00-00-00-001Z", "meta.json"),
+          "utf8",
+        ),
+      ) as never,
+    );
+    expect(issue?.kind).toBe("archive-step-shape");
+    expect(issue?.pointer).toBe("/steps/0/action/kind");
+    // 点名的是那个动作本身:笼统的「形状不合法」修不了。
+    expect(issue?.message).toContain(kind);
+    // 同一份步把形状版本改成 4 就合法(写侧已经会产出这两档)。
+    const path = join(root, "archive", "v3mut", "2026-01-05T00-00-00-001Z", "meta.json");
+    const meta = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    writeFileSync(path, `${JSON.stringify({ ...meta, archiveSchemaVersion: 4 }, null, 2)}\n`);
+    expect(archiveShapeIssuesOf(JSON.parse(readFileSync(path, "utf8")) as never)).toEqual([]);
+  }
 });
 
 it("v3 档的步带 `toolCall`:拒读(工具调用信封是 v4 的形状)", () => {

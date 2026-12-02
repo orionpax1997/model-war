@@ -140,8 +140,16 @@ export const OPTIMIZATION_CANDIDATE_LIMIT = EVALUATE_CALL_LIMIT;
  *
  * v3 档**照旧可读、不迁移、不回填**：`archive/` 下已经有真档，它们是校准 harness 的证据，
  * 改写它们的形状等于改证据。两个版本的差别只有一条，而且判据只有一处（见 runner 的
- * `archiveShapeIssuesOf` 的 `archive-step-shape`）：**v3 的步里不许出现 `check` / `probe`，
- * 也不许带 `toolCall` 或 `action.rejectReason`**——那时这三样在世界里根本不存在。
+ * `archiveShapeIssuesOf` 的 `archive-step-shape`）：**v3 的步里不许出现 `check` / `probe` /
+ * `write` / `edit`，也不许带 `toolCall` 或 `action.rejectReason`**——那时这些在世界里根本不存在。
+ *
+ * ── 加档不升版本：`write` / `edit` 是并集扩展 ──
+ *
+ * v4 定形状之后又多了 `write` / `edit` 两档动作，而 `ARCHIVE_SCHEMA_VERSION` **仍然记 4**。
+ * 理由是判别联合的**并集**扩展：老档一个字节都不用改，它们不会有这两档，读侧照样认得；
+ * 而「v3 不许有它们」由 `V4_ONLY_STEP_ACTION_KINDS` 在装载期拒读，不需要第二个版本号。
+ * 升一次版本的真实代价是**所有旧档要被读侧重新分类**，而这次没有任何旧档的形状被改动——
+ * 为此升号等于用一次伪断代换一句「这次真的改了形状」。
  *
  * 所以常量分两件：`ARCHIVE_SCHEMA_VERSION` 是**写侧**写的那个数，`ARCHIVE_SCHEMA_VERSIONS`
  * 是**读侧**认的那些数。写成一件（`enum` 里含本版的 const）会让「新档写哪个」变成一个巧合。
@@ -260,10 +268,26 @@ export type ArchiveStepAction =
    * 可以含换行），原样交给一次 `bash -c`。
    *
    * 它是**派生值**，逐字字节的家是 `steps[i].toolCall.argumentsJson`。v4 起这一档的语义收窄成
-   * 「真的跑了一个 shell」：`check` / `probe` / `evaluate` / `finish` 都有自己的档，模型调它们
-   * 时不再借道 `bash`（新世界里没有一次 `bash -c` 跑过它们）。
+   * 「真的跑了一个 shell」：`write` / `edit` / `check` / `probe` / `evaluate` / `finish` 都有自己的档，
+   * 模型调它们时不再借道 `bash`（新世界里没有一次 `bash -c` 跑过它们）。
    */
   | { readonly kind: "bash"; readonly command: string }
+  /**
+   * 这一步调用了 `write` 工具：把 `/workspace/script.ts` **整份覆盖**成本次给的 `content`。
+   *
+   * **v4 后续新增（不升版本）**。独立成档而不记成 `bash` 或 `none`：那是让档案说谎——新世界里
+   * 没有一次 `bash -c` 跑过 `write`，而它确实写了一份文件。内容本身不进这一格：逐字字节的家
+   * 是 `steps[i].toolCall.argumentsJson`，落盘事实在 `steps[i].stdout`（`(N chars, M lines)`）。
+   * v3 档**拒读**这一档（那时世界里没有这个工具）。
+   */
+  | { readonly kind: "write" }
+  /**
+   * 这一步调用了 `edit` 工具：在当前的 `/workspace/script.ts` 上做多块替换（全命中或零改写）。
+   *
+   * **v4 后续新增（不升版本）**，理由同 `write`。改了几块、失败在第几块都在 `steps[i].stdout` /
+   * `steps[i].stderr` 里，那一格不进档案形状。v3 档**拒读**这一档。
+   */
+  | { readonly kind: "edit" }
   /**
    * 这一步调用了 `check` 工具：tsc + 静态校验，一个候选都不产出。
    *
@@ -652,7 +676,8 @@ const OPTIMIZATION_GRID_JSON_SCHEMA = {
 } as const;
 
 /**
- * 一步的动作：判别联合，六档（`bash` / `check` / `probe` / `evaluate` / `done` / `none`）。
+ * 一步的动作：判别联合，八档（`bash` / `write` / `edit` / `check` / `probe` / `evaluate` /
+ * `done` / `none`）。
  *
  * ── 为什么这里只有**一套** schema，不并排两套（v3 与 v4）──
  *
@@ -661,7 +686,7 @@ const OPTIMIZATION_GRID_JSON_SCHEMA = {
  * 条件 schema（`if/then/else` 直接报错）。并排两套进 `oneOf` 也不行：`oneOf` 要**恰好一条**匹配，
  * 而 v4 的 `bash` 分支是 v3 的 `bash` 分支的超集，两个分支会同时命中。
  *
- * 所以形状这一层收**并集**（六档 + 可选 `toolCall`），按版本的排除写在装载期那一条判据里
+ * 所以形状这一层收**并集**（八档 + 可选 `toolCall`），按版本的排除写在装载期那一条判据里
  * （runner 的 `archiveShapeIssueOf` / `archiveShapeIssuesOf` 的 `archive-step-shape`，CLI 它渲染成
  * 诊断、runner 它抛成拒读）。代价是「v3 档塞 `{kind:"check"}`」由装载期而不是 ajv 拒；收益是
  * 判据只有一处，而且它能**点名** `check`——ajv 的 `oneOf` 失败给不出这个名字。
@@ -676,6 +701,18 @@ const ARCHIVE_STEP_ACTION_JSON_SCHEMA = {
         kind: { type: "string", const: "bash" },
         command: { type: "string", minLength: 1 },
       },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["kind"],
+      properties: { kind: { type: "string", const: "write" } },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["kind"],
+      properties: { kind: { type: "string", const: "edit" } },
     },
     {
       type: "object",
@@ -715,8 +752,13 @@ const ARCHIVE_STEP_ACTION_JSON_SCHEMA = {
   ],
 } as const;
 
-/** v4 新增、v3 世界里不存在的那两档动作。装载期按形状版本拒读 v3 里的它们。 */
-export const V4_ONLY_STEP_ACTION_KINDS = ["check", "probe"] as const;
+/**
+ * v4 新增、v3 世界里不存在的那几档动作。装载期按形状版本拒读 v3 里的它们。
+ *
+ * 名字跟着声明走而不是按时间分拨:`check` / `probe` 是换协议那一次加的，`write` / `edit` 是
+ * 后续加的两档——对 v3 来说它们同一件事:那时这个世界里没有它们，所以一视同仁地拒读。
+ */
+export const V4_ONLY_STEP_ACTION_KINDS = ["check", "probe", "write", "edit"] as const;
 
 /**
  * 一步发起的那一次工具调用（v4 新增）：逐字字节的家。

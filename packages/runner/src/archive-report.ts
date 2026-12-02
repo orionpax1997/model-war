@@ -2412,7 +2412,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
        * 回答「`raw` 是空串的那一步到底干了什么」——逐字字节读不出人话，而解析值又不能拿来
        * 充当「发回去的那串」；两个都给，读者才看得出它们在哪里分岔。
        *
-       * 只有 `bash` 那一档有 `command`（其余四个工具不收参数），所以那一格缺席时不渲染半边。
+       * 只有 `bash` 那一档有 `command`（其余工具都不带这一格，`write`/`edit` 的内容也不进档案形状），所以那一格缺席时不渲染半边。
        * v3 档没有 `toolCall`（那时还没有工具调用信封），整节不渲染。
        */
       const calls = steps.entries.filter((step) => step.toolCall !== null);

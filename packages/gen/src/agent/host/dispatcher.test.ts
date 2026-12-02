@@ -19,12 +19,17 @@
  * 结构化的工具调用。判据的对象不存在了,用例随之消失,而不是「少测了」。
  */
 
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
 
 import { PROBE_CALL_LIMIT } from "@model-war/schema";
 
+import { SCRIPT_SOURCE_NAME } from "../../archive.js";
 import { harnessManifest } from "../identity.js";
-import type { ToolCall } from "../tools.js";
+import { HOST_SERVICE_TOOLS, type ToolCall } from "../tools.js";
 import type { CheckService } from "./check-service.js";
 import {
   createSessionTools,
@@ -33,6 +38,7 @@ import {
   QUOTA_EXHAUSTED_MESSAGE,
   REFUSAL_EXIT_CODE,
   SESSION_EXPIRED_MESSAGE,
+  TOOL_USAGE,
   UNKNOWN_TOOL_MESSAGE,
   type SessionTools,
 } from "./dispatcher.js";
@@ -101,13 +107,15 @@ const session = (
     readonly now?: () => number;
     readonly evaluateLimit?: number;
     readonly probeLimit?: number;
+    /** 写通路的落点在它下面:要给真文件时就传一个真目录。 */
+    readonly workspaceDir?: string;
   } = {},
 ) => {
   const check = recorder();
   const evaluate = recorder();
   const probe = recorder();
   const tools = createSessionTools({
-    workspaceDir: "/tmp/ws",
+    workspaceDir: options.workspaceDir ?? "/tmp/ws",
     deadlineAtMs: options.deadlineAtMs ?? 1_000_000,
     check: options.check ?? okCheck(check),
     evaluate: options.evaluate ?? okEvaluate(evaluate),
@@ -211,6 +219,17 @@ describe("配额与身份清单同源", () => {
 });
 
 describe("白名单", () => {
+  it("宿主工具名单就是声明减 `bash`:六个,`write` / `edit` 也在里面", () => {
+    // 名单是**派生**的(`HOST_SERVICE_TOOLS`),这一条钉的是它的宽度:名单宽一位而
+    // `switch` 没有对应分支,那个工具会在执行时落进 `default` 的 fail-closed 拒绝——
+    // 「声明了但宿主没实现」。反过来 `switch` 多一档而名单少一位则是「实现了但没声明」。
+    // 两个方向都由这一条与它下面的行为用例一起钉住。
+    expect(HOST_SERVICE_TOOLS).toEqual(["write", "edit", "check", "probe", "evaluate", "finish"]);
+    expect(HOST_SERVICE_TOOLS).toHaveLength(6);
+    // `bash` 不在名单里:它由 loop 交给沙箱执行,不经宿主分派。
+    expect(HOST_SERVICE_TOOLS).not.toContain("bash");
+  });
+
   it("名单外的工具名被拒,两个执行函数零调用,而且不落进 `finish`", async () => {
     const { tools, check, evaluate } = session();
     const outcome = await ask(tools, callOf("rm", '{"args":["-rf","/"]}'));
@@ -318,14 +337,16 @@ describe("evaluate 的会话级配额", () => {
 });
 
 describe("会话墙钟", () => {
-  it("到点即拒:四个工具都零执行,`evaluate` 的计数也不消耗,`finish` 也不置位", async () => {
+  it("到点即拒:六个工具都零执行,`evaluate` 的计数也不消耗,`finish` 也不置位", async () => {
     const { tools, check, evaluate, probe } = session({
       deadlineAtMs: 1_000,
       now: () => 1_000,
     });
     expect(tools.expired()).toBe(true);
     expect(tools.remainingMs()).toBe(0);
-    for (const tool of ["check", "probe", "evaluate", "finish"]) {
+    // 六个宿主工具一个都不例外:`write` / `edit` 也在这里,尽管它们只动宿主的工作区文件——
+    // 一个已经没时间继续的会话不该还在写盘。
+    for (const tool of ["write", "edit", "check", "probe", "evaluate", "finish"]) {
       const outcome = await ask(tools, callOf(tool));
       expect(outcome.exitCode).toBe(REFUSAL_EXIT_CODE);
       expect(outcome.isError).toBe(true);
@@ -467,5 +488,152 @@ describe("probe 的会话级配额", () => {
     expect(outcome.isError).toBe(true);
     expect(outcome.stderr).toContain("网格起不来");
     expect(tools.probeCalls()).toBe(1);
+  });
+});
+
+// ── write / edit:两条写通路也在分派里,而且不是被兜底吞掉的 ─────────────────────
+//
+// 这一组的夹具**不注入假实现**:工作区是真的临时目录,服务是真的 `file-service`
+// (`SessionToolsOptions.file` 的缺省值)。理由:`write` / `edit` 能不能执行,断言的对象是
+// 「文件里落了什么字节 + 回给模型哪句话」,而假实现只能证明「我们调了那个函数」——那是实现细节。
+//
+// 这一组同时钉另一件事:两个名字在 `switch` 里是**显式分支**,不是「不是 bash 就去宿主」那种兜底。
+// 兜底的特征是「删掉分支也照样绿」——这里的每条用例都会在删掉对应 `case` 之后变红。
+
+const scratch = mkdtempSync(join(tmpdir(), "modelwar-dispatcher-file-"));
+
+afterAll(() => rmSync(scratch, { force: true, recursive: true }));
+
+/** 一个真工作区:里面**没有** `script.ts`(要给「文件不存在」的用例留出这个状态)。 */
+const workspaceOf = (name: string): string => mkdtempSync(join(scratch, `${name}-`));
+
+const scriptOf = (workspaceDir: string): string => join(workspaceDir, SCRIPT_SOURCE_NAME);
+
+/** 一次带真参数的调用:参数原文逐字给,分派侧自己解析(与渠道给的一模一样)。 */
+const writeCall = (content: string): ToolCall => ({
+  name: "write",
+  argumentsJson: JSON.stringify({ content }),
+});
+
+const editCall = (...blocks: readonly { oldText: string; newText: string }[]): ToolCall => ({
+  name: "edit",
+  argumentsJson: JSON.stringify({ edits: blocks }),
+});
+
+describe("write / edit:写通路归宿主,落点在 workspaceDir/script.ts", () => {
+  it("`write` 整份覆盖:文件里就是那些字节,回显带 (N chars, M lines)", async () => {
+    const workspaceDir = workspaceOf("write-ok");
+    const { tools } = session({ workspaceDir });
+    const content = "export const tick = () => {};\n";
+    const outcome = await ask(tools, writeCall(content));
+    expect(outcome.exitCode).toBe(0);
+    expect(outcome.isError).toBeUndefined();
+    // 逐字落盘:`content` 是唯一真源,不重编码、不加尾巴。
+    expect(readFileSync(scriptOf(workspaceDir), "utf8")).toBe(content);
+    // 回显的读数让模型不必回头 `wc`(`M` 按 `split("\n")` 数,末尾换行多算一行)。
+    expect(outcome.stdout).toContain("Successfully wrote");
+    expect(outcome.stdout).toContain(`(${String(content.length)} chars, 2 lines)`);
+  });
+
+  it("`edit` 在 `write` 落下的字节上改一处:同一份快照全命中,回显带块数", async () => {
+    const workspaceDir = workspaceOf("edit-ok");
+    const { tools } = session({ workspaceDir });
+    await ask(tools, writeCall("const a = 1;\nconst b = 2;\n"));
+    const outcome = await ask(
+      tools,
+      editCall({ oldText: "const b = 2;", newText: "const b = 20;" }),
+    );
+    expect(outcome.exitCode).toBe(0);
+    expect(outcome.isError).toBeUndefined();
+    expect(readFileSync(scriptOf(workspaceDir), "utf8")).toBe("const a = 1;\nconst b = 20;\n");
+    expect(outcome.stdout).toContain("Successfully edited");
+    expect(outcome.stdout).toContain("1 blocks");
+  });
+
+  it("`edit` 的**块级**失败经分派出来是一条 isError,并且点名第几块", async () => {
+    // 这一条钉的是分工:块级失败不是 `malformed-arguments`(那不是「这一步被拒」,是「这次改写
+    // 没成」),所以它必须作为一条**工具结果**回到模型手里,带着它唯一能用的信息——第几块。
+    const workspaceDir = workspaceOf("edit-block-fail");
+    const { tools } = session({ workspaceDir });
+    await ask(tools, writeCall("const a = 1;\n"));
+    const outcome = await ask(
+      tools,
+      editCall(
+        { oldText: "const a = 1;", newText: "const a = 2;" },
+        { oldText: "不存在的文本", newText: "x" },
+      ),
+    );
+    expect(outcome.exitCode).toBe(1);
+    expect(outcome.isError).toBe(true);
+    expect(outcome.stderr).toContain("block 2: not found");
+    // 零改写:第一块对得上也不落盘(全命中才写),所以文件还是原来那份。
+    expect(readFileSync(scriptOf(workspaceDir), "utf8")).toBe("const a = 1;\n");
+  });
+
+  it("`edit` 的交叉块也点名:`block 1: overlaps block 2`", async () => {
+    // 「相邻允许、交叉拒绝」那条形状在分派侧也要看得见:它决定了模型下一轮是「合并成一块」
+    // 还是「拆成两条调用」。
+    const workspaceDir = workspaceOf("edit-overlap");
+    const { tools } = session({ workspaceDir });
+    await ask(tools, writeCall("abcdef\n"));
+    const outcome = await ask(
+      tools,
+      editCall({ oldText: "abcd", newText: "X" }, { oldText: "cdef", newText: "Y" }),
+    );
+    expect(outcome.isError).toBe(true);
+    expect(outcome.stderr).toContain("overlaps");
+    expect(readFileSync(scriptOf(workspaceDir), "utf8")).toBe("abcdef\n");
+  });
+
+  it("`argumentsJson` 是坏 JSON 时回一句可读的拒绝:不抛、不写盘、标成 isError", async () => {
+    // 动作层已经把它判成 `malformed-arguments` 了,但执行侧是**第二道**:跨包那条字面量桥
+    // (`executor-bridge`)直接调 `tools.dispatch`,那一步不经过动作层。让 `JSON.parse` 抛出去
+    // 会被折成「工具服务内部错误」,把模型能自己修的格式错记成宿主环境故障。
+    const workspaceDir = workspaceOf("bad-json");
+    const { tools } = session({ workspaceDir });
+    for (const tool of ["write", "edit"]) {
+      const outcome = await ask(tools, { name: tool, argumentsJson: '{"content": ' });
+      expect(outcome.exitCode).toBe(PROTOCOL_EXIT_CODE);
+      expect(outcome.isError).toBe(true);
+      expect(outcome.stderr).toContain(`用法:${tool}`);
+      expect(outcome.stderr).toContain("参数读不懂");
+    }
+    // 一次都没写:没有半成品文件。
+    expect(() => readFileSync(scriptOf(workspaceDir), "utf8")).toThrow(/ENOENT/u);
+  });
+
+  it("`write` 缺 `content` 时同样是一条可读拒绝,不是一次空写", async () => {
+    // 空写会**清空** script.ts:把「参数写坏」变成「文件没了」是比拒绝更坏的处方。
+    const workspaceDir = workspaceOf("write-no-content");
+    const { tools } = session({ workspaceDir });
+    await ask(tools, writeCall("const a = 1;\n"));
+    for (const argumentsJson of ["{}", '{"path":"/etc/passwd"}', '{"content":123}']) {
+      const outcome = await ask(tools, { name: "write", argumentsJson });
+      expect(outcome.exitCode).toBe(PROTOCOL_EXIT_CODE);
+      expect(outcome.isError).toBe(true);
+      expect(outcome.stderr).toContain("参数读不懂");
+    }
+    expect(readFileSync(scriptOf(workspaceDir), "utf8")).toBe("const a = 1;\n");
+  });
+
+  it("会话墙钟到点之后 `write` 也不执行:文件不会被建出来", async () => {
+    // 会话墙钟判在**名字与参数面之后、任何服务之前**:一个已经没时间继续的会话不该还在写盘。
+    // 这一条与 `check` / `evaluate` 那一组同源,只是落点从「服务零调用」换成「文件不存在」。
+    const workspaceDir = workspaceOf("write-expired");
+    const { tools } = session({ workspaceDir, deadlineAtMs: 1_000, now: () => 1_000 });
+    const outcome = await ask(tools, writeCall("const a = 1;\n"));
+    expect(outcome.exitCode).toBe(REFUSAL_EXIT_CODE);
+    expect(outcome.isError).toBe(true);
+    expect(outcome.stderr).toContain(SESSION_EXPIRED_MESSAGE.trim());
+    expect(() => readFileSync(scriptOf(workspaceDir), "utf8")).toThrow(/ENOENT/u);
+  });
+
+  it("用法文案与收参数的事实一致:`write` 说参数格,`edit` 说块形状", () => {
+    // 它是**给模型读的**:参数写坏时它照着这句话就能改对,而「不接受参数」那种话在这里是错的。
+    expect(TOOL_USAGE.write).toContain("content");
+    expect(TOOL_USAGE.edit).toContain("edits");
+    for (const usage of [TOOL_USAGE.write, TOOL_USAGE.edit]) {
+      expect(usage).not.toContain("不接受参数");
+    }
   });
 });
