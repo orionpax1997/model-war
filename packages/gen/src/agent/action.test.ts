@@ -1,5 +1,6 @@
 /**
- * 动作解析的单测:四个接受路径、四个拒绝路径,以及纠正消息的逐字自洽性。
+ * 动作解析的单测:收参数的三种形状与不收参数的形状各走一遍接受路径,四个拒绝路径,
+ * 以及纠正消息的逐字自洽性。
  *
  * 断言的都是**回给模型的字面结论**(工具名与参数原文 / 纠正消息说了什么),不是内部步骤:
  * 解析器的全部作用就是把一串 `ToolCall` 变成这两种结论之一,中间过程没有第二个观察点。
@@ -8,7 +9,7 @@
 import { expect, it } from "vitest";
 
 import { ACTION_REJECT_EXIT_CODE, ACTION_REJECT_REASONS, parseAction } from "./action.js";
-import type { ToolCall } from "./tools.js";
+import { TOOL_NAMES, type ToolCall } from "./tools.js";
 
 const call = (name: string, args: unknown): ToolCall => ({
   name,
@@ -32,7 +33,7 @@ const rejectLines = (correction: string): readonly string[] => {
   return lines.slice(start + 1).filter((line) => line.startsWith("- "));
 };
 
-// ── 四个接受路径 ────────────────────────────────────────────────────────────
+// ── 接受路径 ────────────────────────────────────────────────────────────────
 
 it("bash:那条命令串原样交出去(含换行),`argumentsJson` 也原样保留", () => {
   const argumentsJson = '{"command":"ls /contract\\ncat /contract/README.md"}';
@@ -57,7 +58,31 @@ it("check / probe / evaluate / finish:不收参数,空对象与空串两种形�
   }
 });
 
-// ── 四个拒绝路径 ────────────────────────────────────────────────────────────
+it("write:只收 `{content}`,原样交给执行体,没有 `command` 这一格", () => {
+  const argumentsJson = '{"content":"export const name = \\"hi\\";\\n"}';
+  const parsed = parseAction([{ name: "write", argumentsJson }]);
+  expect(parsed).toEqual({ kind: "ok", tool: "write", argumentsJson });
+  expect(parsed.kind === "ok" && "command" in parsed).toBe(false);
+});
+
+it("edit:规范形状 `{edits: [{oldText, newText}, …]}` 过,异形形状也过(归一在宿主 file-service)", () => {
+  // 规范形状:块级细节(匹配不到 / 歧义 / 重叠)是**工具结果**,不是「没有动作」。
+  expect(
+    parseAction([call("edit", { edits: [{ oldText: "const a = 1;", newText: "const a = 2;" }] })]),
+  ).toMatchObject({ kind: "ok", tool: "edit" });
+  // `edits` 的值是 JSON 字符串或单个对象:它们只差一层归一,而那一层在宿主侧。
+  // 在这里拒掉等于把「稍后会被 normalize 成合法数组」的调用判成没有动作。
+  expect(parseAction([call("edit", { edits: '[{"oldText":"a","newText":"b"}]' })])).toMatchObject({
+    kind: "ok",
+    tool: "edit",
+  });
+  expect(parseAction([call("edit", { edits: { oldText: "a", newText: "b" } })])).toMatchObject({
+    kind: "ok",
+    tool: "edit",
+  });
+});
+
+// ── 拒绝路径 ────────────────────────────────────────────────────────────────
 
 it("零次调用:只说了话,纠正消息说清「一次都没有」", () => {
   const parsed = rejectOf(parseAction([]), "no-tool-call");
@@ -76,10 +101,27 @@ it("多于一次调用:一次都不执行,纠正消息说清发起了几次", ()
   expect(parsed.correction).toContain("同一条");
 });
 
-it("工具名不认识:点名那个名字,并列出声明的五个", () => {
+it("工具名不认识:点名那个名字,并列出声明的七个", () => {
   const parsed = rejectOf(parseAction([call("shell", { command: "ls" })]), "unknown-tool");
   expect(parsed.correction).toContain("`shell`");
-  expect(parsed.correction).toContain("bash / check / probe / evaluate / finish");
+  // 逐字对住声明:名字清单不手写第二份,否则它就是一句不会随时间更新的谎话。
+  expect(parsed.correction).toContain("本会话声明的七个是");
+  expect(parsed.correction).toContain(TOOL_NAMES.join(" / "));
+});
+
+it("坏参数那条反例把七个工具的处方都点名:没有工具被漏成「另外四个」", () => {
+  const parsed = rejectOf(
+    parseAction([{ name: "bash", argumentsJson: "{" }]),
+    "malformed-arguments",
+  );
+  // 收参数的三条各自的参数格必须逐字在场——模型是靠这三个字面量照抄的。
+  expect(parsed.correction).toContain('`{"command": "<一条命令串>"}`');
+  expect(parsed.correction).toContain('`{"content": "<整份文件内容>"}`');
+  expect(parsed.correction).toContain('{"edits"');
+  // 不收参数的四个:一个不少地被点名为「不收参数」。
+  for (const name of ["check", "probe", "evaluate", "finish"]) {
+    expect(parsed.correction).toContain(`\`${name}\``);
+  }
 });
 
 it("参数坏了:坏 JSON / 形状不符 / 多余键都归同一档,纠正消息带那串字节的开头", () => {
@@ -106,12 +148,40 @@ it("参数坏了:坏 JSON / 形状不符 / 多余键都归同一档,纠正消息
   ).toContain("{oops");
 });
 
+it("write / edit 的坏形状与 bash 的坏形状同一档:归 `malformed-arguments`,纠正消息点到工具名", () => {
+  const bad = [
+    // write:多余键 / 缺 `content` / `content` 空串 / `content` 不是字符串。
+    { name: "write", argumentsJson: '{"content": "a", "extra": 1}' },
+    { name: "write", argumentsJson: '{"text": "a"}' },
+    { name: "write", argumentsJson: '{"content": ""}' },
+    { name: "write", argumentsJson: '{"content": 1}' },
+    // edit:顶层多余键 / `edits` 空数组 / 项缺 `newText` / 项多余键 / `edits` 是数字或 null /
+    // 项不是对象 / 顶层键根本不是 `edits`。
+    { name: "edit", argumentsJson: '{"edits": [{"oldText": "a", "newText": "b"}], "extra": 1}' },
+    { name: "edit", argumentsJson: '{"edits": []}' },
+    { name: "edit", argumentsJson: '{"edits": [{"oldText": "a"}]}' },
+    { name: "edit", argumentsJson: '{"edits": [{"oldText": "a", "newText": "b", "x": 1}]}' },
+    { name: "edit", argumentsJson: '{"edits": 3}' },
+    { name: "edit", argumentsJson: '{"edits": null}' },
+    { name: "edit", argumentsJson: '{"edits": true}' },
+    { name: "edit", argumentsJson: '{"edits": ["a"]}' },
+    { name: "edit", argumentsJson: '{"blocks": []}' },
+  ] as const;
+  for (const one of bad) {
+    const parsed = rejectOf(parseAction([one]), "malformed-arguments");
+    // 点名称**那一次调用的是哪个工具**:处方不同(一个要 `{content}`,一个要 `{edits}`)。
+    expect(parsed.correction).toContain(`\`${one.name}\` 时给的 arguments`);
+  }
+});
+
 // ── 纠正消息的逐字自洽 ───────────────────────────────────────────────────────
 
 it("纠正消息带逐字正例与逐字反例,并标出这一次踩到的是哪一种", () => {
   const parsed = rejectOf(parseAction([]), "no-tool-call");
-  // 正例是逐字的、可直接照抄的:四个工具各一条。
+  // 正例是逐字的、可直接照抄的:六个工具各一条。
   expect(parsed.correction).toContain(`bash {"command": "ls /workspace"}`);
+  expect(parsed.correction).toContain(`write {"content":`);
+  expect(parsed.correction).toContain(`edit {"edits": [{`);
   expect(parsed.correction).toContain("check {}");
   expect(parsed.correction).toContain("evaluate {}");
   expect(parsed.correction).toContain("finish {}");
