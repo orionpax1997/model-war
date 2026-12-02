@@ -1308,7 +1308,14 @@ it("写→改→检查→评测→收工:五步的动作档、逐字调用、观
   // `check` 那一步是**真跑**的 tsc（不是替身）：版本号只可能来自现场那一次调用。
   expect(steps[2]?.exitCode).toBe(0);
   expect(steps[2]?.stdout).toContain("类型检查通过(tsc ");
-  expect(steps[3]?.stdout).toContain("evaluate:通过");
+  // `evaluate` 那一步的回显是**头条**（票 06 换掉了旧的 `通过(N/M 场)`）：本次总分、名次积分
+  // 平均、分母与「第 N/M 次」，再有「预算未触限」。这里的 `1/3` 是**调用次数**（本会话第一次
+  // 评测），不是步号——步号是 5 步里的第 4 步，两者在档案里是两格。
+  const evaluateLine = steps[3]?.stdout?.split("\n")[0] ?? "";
+  expect(evaluateLine).toContain("本次总分");
+  expect(evaluateLine).toContain("名次积分平均");
+  expect(evaluateLine).toContain("第 1/3 次");
+  expect(evaluateLine).toContain("预算未触限");
   // 结果侧证据只在**有问题**时才有：干净的一步不写 `result`（`check-service` 的判据）。
   // 类型错误那一档长什么样，见下面「检查→修→再评」那条用例。
   expect(steps[2]?.result).toBeUndefined();
@@ -1437,11 +1444,14 @@ it("旗梯:整份写入远超单步观测上限也不被拒,回显仍是短句(�
   expect(Buffer.byteLength(content, "utf8")).toBeGreaterThan(OBSERVATION_LIMITS.stdout.limitBytes);
   const args = `{ "content" : ${JSON.stringify(content)} }`;
   const model = stubClient([toolCall("write", args), toolOf("finish")]);
+  // `maxSteps` 故意给宽（20）：这一条要证明的是「大文件写入不被拒 + 回显是短句」，而不是
+  // 「剩余步数提示不存在」。压在 2 步会让「还剩 1 步」那句后缀落进 `stdout`，于是 ② 的等式
+  // 断言变成在测那句提示。桩只有两步（`write` → `finish`），剩下的步数到不了。
   const outcome = await withHostBash(
     () => stepOk(),
     () =>
       generateOneModel(
-        requestWith(root, { createClient: () => model, workspaceDir, maxSteps: 2 }),
+        requestWith(root, { createClient: () => model, workspaceDir, maxSteps: 20 }),
         configOf(),
       ),
   );
