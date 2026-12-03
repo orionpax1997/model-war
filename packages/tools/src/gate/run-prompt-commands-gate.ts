@@ -33,6 +33,7 @@ import {
   AGENT_TEMPLATE_PATH,
   absentToolFindings,
   commandListFindings,
+  compositeExitFindings,
   derivedBinaries,
   listedCommands,
   type PromptCommandFinding,
@@ -86,6 +87,7 @@ const main = (): number => {
   const findings: readonly PromptCommandFinding[] = [
     ...commandListFindings(template, binaries),
     ...absentToolFindings(template),
+    ...compositeExitFindings(template),
   ];
 
   for (const finding of findings) {
@@ -95,8 +97,9 @@ const main = (): number => {
   process.stdout.write(
     findings.length === 0
       ? `✓ 命令清单门禁:${scale}——首条消息里的静态二进制清单与 rootfs 常量逐项相等,` +
-          "缺项(awk / sleep)与替代写法都在。宿主工具那一节归 `gate:prompt:tools`。\n" +
-          "命令清单门禁:绿(模型看到的就是沙箱里有的)\n"
+          "缺项(awk / sleep)与替代写法都在,复合命令退出码的取法(取自最后一条、尾链 grep 不代表前段失败)也说清了。" +
+          "宿主工具那一节归 `gate:prompt:tools`。\n" +
+          "命令清单门禁:绿(模型看到的就是沙箱里有的,而且知道自己读到的那一个退出码是谁的)\n"
       : `命令清单门禁:红(${String(findings.length)} 处)。${scale}。` +
           "改文案或改常量,两者必须说同一件事——模型只知道文案那一份。\n",
   );

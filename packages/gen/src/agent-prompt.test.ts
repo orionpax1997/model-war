@@ -159,6 +159,25 @@ it("首条消息里不出现契约正文的特征串", () => {
   }
 });
 
+it("首条消息说清了复合命令的退出码只取最后一条**——链尾 grep 退 1 不代表前段失败(s60)**", () => {
+  // 一步就是一次 `bash -c "$1"`,而 `SandboxStepResult` 只有一个 `exitCode`
+  // (`sandbox/execute.ts`),所以分段退出码拿不到。模型唯一的依据就是这一句话:少了它,
+  // 一次「重写成功、尾链 grep 没命中」的回执会被读成「整串失败」,而真档 s60 因此多花了两步
+  // 去确认一件已经做成了的事。
+  //
+  // 这一条与 `gate:prompt:commands` 里的 `compositeExitFindings` 是同一事实的两层:门禁判
+  // **模板文本里有那两句**(并在散文被删时红),这里判**模型真读到的那份成品里也有**
+  // (渲染会替换占位符,若那两句落在被替掉的那一段里,门禁绿而模型看不到)。
+  const { user } = prompt();
+  expect(user, "首条消息没给 bash 那条 bullet 退出码的取法").toContain("退出码只取最后一条命令的");
+  expect(user, "首条消息没说清链尾 grep 的 exit 1 不代表前段失败").toContain(
+    "不代表前面那半重写失败了",
+  );
+  // 分离面:两种连接词各说一件事，只说一个会让人以为另一个相同。
+  expect(user).toContain("`a && b` 在 `a` 失败处就停");
+  expect(user).toContain("`a; b` 不管 `a` 成没成都跑 `b`");
+});
+
 it("首条消息里没有未替换的占位符,也不复制骨架本身", () => {
   const { user } = prompt();
   expect(user).not.toContain("{{");

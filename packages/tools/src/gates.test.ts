@@ -1251,6 +1251,33 @@ it("命令清单门禁:删掉「没有 sleep / awk」那句时变红(缺项也�
   expect(script("gate:prompt:commands").status, "还原后门禁没有回到绿").toBe(0);
 });
 
+it("命令清单门禁:删掉「复合命令退出码取自最后一条」那句时变红(s60)", () => {
+  // 复合命令的**退码只说一件事**:`a && b` 的是 `b` 的,`a; b` 的也是 `b` 的。所以链尾一条
+  // `grep` 没命中时 `exit 1` 不代表前面的重写失败——真档 s60 因此多花了两步去确认。分段退出码
+  // 拿不到(那要改沙箱执行器),于是模型唯一的依据就是这句话:删掉它就是门禁红。
+  const violated = withPatchedText(
+    AGENT_TEMPLATE_FILE,
+    (source) => source.replace("不代表前面那半重写失败了", "前面那半一定失败了"),
+    () => script("gate:prompt:commands"),
+  );
+  expect(violated.status, "丢掉「不代表前段失败」的说明时门禁必须非零退出").toBe(1);
+  expect(violated.output, violated.output).toContain("grep");
+  expect(script("gate:prompt:commands").status, "还原后门禁没有回到绿").toBe(0);
+});
+
+it("命令清单门禁:删掉「退出码取自最后一条命令」那句时也红(两句各报一次)", () => {
+  // 两句各自能单独被删,所以它们不共用一条断言:只留下「grep 不代表失败」而不说清退码是怎么
+  // 取的,模型在别的连接词上(`;` vs `&&`)照旧会误读。
+  const violated = withPatchedText(
+    AGENT_TEMPLATE_FILE,
+    (source) => source.replace("退出码只取最后一条命令的", "退出码看情况"),
+    () => script("gate:prompt:commands"),
+  );
+  expect(violated.status, "丢掉「取自最后一条」的说明时门禁必须非零退出").toBe(1);
+  expect(violated.output, violated.output).toContain("最后一条");
+  expect(script("gate:prompt:commands").status, "还原后门禁没有回到绿").toBe(0);
+});
+
 it("命令清单门禁:二进制那一节的标题换词时红在标题上(不把整组报成「清单没写」)", () => {
   // 标题是分组的判据:它一换词,整节清单就不再算数。诊断必须指得到那一行,
   // 否则人会去补八九条清单项,而真正该改的只是一行标题。

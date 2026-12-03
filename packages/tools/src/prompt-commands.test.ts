@@ -25,6 +25,7 @@ import {
   HOST_TOOL_GROUP_HEADING,
   absentToolFindings,
   commandListFindings,
+  compositeExitFindings,
   derivedBinaries,
   listedCommands,
 } from "./prompt-commands.ts";
@@ -138,4 +139,41 @@ it("缺项说明与替代写法:删掉那句话即红,删掉 `read -t` 也红", 
 
   const withoutAlternative = TEMPLATE.replace("`read -t 1 </dev/null`", "别的方式");
   expect(red(absentToolFindings(withoutAlternative))).toContain("read -t");
+});
+
+// ── 复合命令的退出码:它只说一件事,首条消息要把那件事说清（票 10） ────────
+//
+// 「分段退出码」拿不到(一步是一次 `bash -c`,`SandboxStepResult` 只有一个 `exitCode`),所以
+// 判据落在模型读到的那段文本上。两句各自可单独被删,所以各报一条。
+
+/** 一份带两句可观测性说明的模板:与真模板同形。 */
+const WITH_COMPOSITE_EXIT = TEMPLATE.replace(
+  "- `bash` — 命令串的执行者。",
+  "- `bash` — 命令串的执行者:退出码只取最后一条命令的;链尾 `grep` 没命中时 `exit 1` " +
+    "不代表前面那半重写失败了。",
+);
+
+it("复合命令可观测:两句都在时绿", () => {
+  expect(compositeExitFindings(WITH_COMPOSITE_EXIT)).toEqual([]);
+});
+
+it("复合命令可观测:删掉「退出码取自最后一条」即红,并点名 `bash -c` 那一步", () => {
+  const withoutLast = WITH_COMPOSITE_EXIT.replace("退出码只取最后一条命令的;", "");
+  const findings = compositeExitFindings(withoutLast);
+  expect(findings).toHaveLength(1);
+  expect(red(findings)).toContain("最后一条");
+  // 诊断要指得到那一步的执行形状,否则人会去改沙箱执行器。
+  expect(red(findings)).toContain("bash -c");
+});
+
+it("复合命令可观测:删掉「尾链 grep 不代表失败」即红(s60)", () => {
+  const withoutGrep = WITH_COMPOSITE_EXIT.replace("不代表前面那半重写失败了", "");
+  const findings = compositeExitFindings(withoutGrep);
+  expect(findings).toHaveLength(1);
+  expect(red(findings)).toContain("grep");
+  expect(red(findings)).toContain("s60");
+});
+
+it("复合命令可观测:两句全删时报两条(不是一句正则合成一条)", () => {
+  expect(compositeExitFindings(TEMPLATE)).toHaveLength(2);
 });
