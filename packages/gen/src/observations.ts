@@ -421,7 +421,7 @@ const renderDiffTable = (
     }
   }
   return [
-    "一、对差表（座位 × 地图聚合；Δ = 本次评测 − 上一次评测，分差 = 第一名领土分 − 候选领土分，末位 = 名次为本场最差名次、含并列、四方全并列时不算）",
+    `${sectionHead(FEEDBACK_SECTIONS.diff)}（座位 × 地图聚合；Δ = 本次评测 − 上一次评测，分差 = 第一名领土分 − 候选领土分，末位 = 名次为本场最差名次、含并列、四方全并列时不算）`,
     ...rows,
   ].join("\n");
 };
@@ -502,7 +502,7 @@ const renderMatchList = (
     return `  #${String(fact.match.matchIndex).padStart(2, "0")} | ${fact.match.map} | 座位${String(fact.match.candidateSeat)} | 组合${combo} | ${value.join(" | ")}${mirror}`;
   });
   return [
-    "二、逐场一行（列序：场次 | 图 | 候选座位 | 组合（该场轮空的陪练） | 候选名次 | 四方领土分（按座位 0..3） | 结束原因；「本场对手与你字节相同」= 候选编译产物与该场某位对手的脚本摘要相同，镜像局照跑）",
+    `${sectionHead(FEEDBACK_SECTIONS.matches)}（列序：场次 | 图 | 候选座位 | 组合（该场轮空的陪练） | 候选名次 | 四方领土分（按座位 0..3） | 结束原因；「本场对手与你字节相同」= 候选编译产物与该场某位对手的脚本摘要相同，镜像局照跑）`,
     ...rows,
   ].join("\n");
 };
@@ -545,22 +545,160 @@ const renderWorst = (facts: readonly MatchFacts[]): string => {
   });
   const empty = worst.length === 0 ? ["  （没有可展开的场次：既无终局事实，也无观测行。）"] : [];
   return [
-    "三、最差三场（排序：候选名次积分升序 → 候选领土分升序 → 场次升序；终局未知的场次不进排序、不足三场时按场次补足，不当作零分）",
+    `${sectionHead(FEEDBACK_SECTIONS.worst)}（排序：候选名次积分升序 → 候选领土分升序 → 场次升序；终局未知的场次不进排序、不足三场时按场次补足，不当作零分）`,
     ...empty,
     ...blocks,
   ].join("\n");
 };
+
+/**
+ * 完整观测的三节：**节号**（`sed` 的锚点）与**节名**。
+ *
+ * 这份常量有两个读者，而它们必须逐字一致：`renderScoreSourceFeedback` 拼的那三行标题行
+ * （`sectionHead(...)` 之后接各自的括注），与 `renderObservationsNav` 那行导航——导航教模型
+ * 用 `sed -n '/^二、/,/^三、/p'` 取某一节，锚的就是节号。曾经两者各抄一份：改标题时导航不会
+ * 跟着改，于是模型照着导航取到一个已经不存在的节名，而 stdout 里看不出这件事。
+ *
+ * 节号只以「锚点」的身份出现在这里（它是 `sed` 用来切段的东西），不是给人读的序号。
+ */
+const FEEDBACK_SECTIONS = {
+  diff: { mark: "一、", title: "对差表" },
+  matches: { mark: "二、", title: "逐场一行" },
+  worst: { mark: "三、", title: "最差三场" },
+} as const;
+
+/** 一节的标题行开头（节号 + 节名）；三个渲染函数都在它后面接自己的括注。 */
+const sectionHead = (section: { readonly mark: string; readonly title: string }): string =>
+  `${section.mark}${section.title}`;
 
 /** 口径尾注：解释各栏怎么读，不解释为什么。 */
 const FEEDBACK_TRAILER =
   "调用、即时错误返回与结算事实分别计量；undefined 返回不代表行动生效。movedSteps 是实际格移动次数，captureEvents 是占点事件次数，productionOrdersStarted 是开始订单数。快照读数不覆盖全部结算变化。终局 tick 是已执行 tick 数；淘汰 tick 为从零开始的编号。名次积分按并列占用名次区间均分；timeout 的第一名不代表胜利。这些观测不说明原因；依据既有契约返回完整脚本。";
 
 /**
- * `evaluate` 的 **stdout** 那一块：覆盖声明 + 对差表，仅此而已（「观测外置，而不是压缩」）。
+ * 一个候选在这张网格上的**头条读数**：Σ 名次积分、它的分母与「终局可用几场」。
+ *
+ * ── 分母是**计划场数**，与档案里的那一个数同源 ──
+ *
+ * 头条的均分与 `TrialGridScore.averagePoints`（`trial-grid-summary.ts`：`totalPoints /
+ * plan.matches.length`）必须是**同一个数**。曾经不是：头条拿「终局可用场数」当分母，缺场时
+ * 均分比整张网格的分数好读一点——于是模型读到的「我的分数」与最终成绩不是一件事，而它没有
+ * 任何办法从回显里看出这两者不同。这不是体现「缺失不补零」，是把一个缩了的分母伪装成成绩。
+ *
+ * Σ 仍然**只累加终局可用的场次**（那是 `coverageLine` 的口径，缺失不补零）；缺了几场靠文案
+ * 说清，不靠缩小分母：`名次积分平均 1.50，按 32 场计；终局可用 30 场`。缩分母不许隐形，
+ * 而「缺场」本身也仍然摊开写着——两个事实都要在，不能让一个替另一个说话。
+ *
+ * 算术放在这里而不是服务里：这是**渲染的口径**，与对差表、逐场一行同一族；服务只负责把
+ * `readings` 与 `plan` 递过来。
+ */
+export type ScoreHeadline = {
+  /** Σ 逐场候选名次积分（只累加终局可用的场次）。 */
+  readonly totalPoints: number;
+  /** 均分的分母：**计划场数**（`plan.matches.length`），与档案里的 `countedMatches` 同源。 */
+  readonly countedMatches: number;
+  /** 终局可用的场数（Σ 实际累加了几场）。与分母不是一个数，缺场时两者不同。 */
+  readonly knownMatches: number;
+  /** `totalPoints / countedMatches`；计划里一场都没有时为 0。 */
+  readonly averagePoints: number;
+};
+
+export const scoreHeadlineOf = (
+  readings: readonly TrialObservationLine[],
+  plan: TrialPlan,
+): ScoreHeadline => {
+  const known = factsOf(plan, readings).filter(
+    (fact): fact is ObservedMatch => fact.kind === "observed",
+  );
+  const totalPoints = known.reduce((sum, fact) => sum + fact.points, 0);
+  return {
+    totalPoints,
+    countedMatches: plan.matches.length,
+    knownMatches: known.length,
+    averagePoints: plan.matches.length === 0 ? 0 : totalPoints / plan.matches.length,
+  };
+};
+
+/**
+ * 总分的写法：整数原样、半数写一位（`48` / `47.5`）。
+ *
+ * 总分是「Σ 每场名次积分」，场数固定、单场 0..3，所以它只可能是整数或 `x.5`——两位小数在这
+ * 一格里没有信息量（`47.50` 与 `47.5` 是同一个数，却多一位噪声）。头注以前写的就是「半数写
+ * 一位」，实现却是 `toFixed(2)`：`47.5` 印成 `47.50`。这里以头注为准改实现。其余情况（理论
+ * 上不该出现）落回 `number2`，不在这里断言「不可能」。均分才是 `1.4583` 那一种，仍走 `number2`。
+ */
+const pointsLabel = (value: number): string =>
+  Number.isInteger(value)
+    ? String(value)
+    : Number.isInteger(value * 2)
+      ? value.toFixed(1)
+      : number2(value);
+
+/**
+ * `evaluate` 回显的**头条**：本次总分、名次积分平均与「第几次」。
+ *
+ * ── 为什么头条必须是这一句 ──
+ *
+ * 真档里模型把 `平均领土分 0.00` 读成垫底（R25/R37：连着整文件重写，中间零测量），因为回显里
+ * 没有任何一个「这次打了多少分」。名次积分是这张网格的**成绩**，领土分只是一格里的分解；所以
+ * 头条给前者。
+ *
+ * 「第 N/M 次」也在这里：额度只在用完那一刻才可见时，模型会在还剩一次的时候不再用（R48）。
+ * 次数因此必须随每一次回显走，而不是只在拒绝里出现。
+ */
+export const renderScoreHeadline = (
+  readings: readonly TrialObservationLine[],
+  plan: TrialPlan,
+  call: number,
+  callLimit: number,
+): string => {
+  const headline = scoreHeadlineOf(readings, plan);
+  const turn = `第 ${String(call)}/${String(callLimit)} 次`;
+  // 一场都不可用时只报「未知」，不把缺失写成 0 分（与 `coverageLine` 同一口径）。
+  if (headline.knownMatches === 0) {
+    return `本次总分未知（没有终局可用的场次，未将缺失解释为零），${turn}`;
+  }
+  // 分母是**计划场数**（与档案同源）；缺场时把「终局可用几场」单独说一句，不靠缩分母表达。
+  const coverage =
+    headline.knownMatches === headline.countedMatches
+      ? `按 ${String(headline.countedMatches)} 场计`
+      : `按 ${String(headline.countedMatches)} 场计；终局可用 ${String(headline.knownMatches)} 场`;
+  return (
+    `本次总分 ${pointsLabel(headline.totalPoints)}` +
+    `（名次积分平均 ${number2(headline.averagePoints)}，${coverage}，${turn}）`
+  );
+};
+
+/**
+ * `evaluate` 的 stdout 末行：指向完整观测文件的**直接导航**（分几节、怎么取第几节）。
+ *
+ * ── 为什么是一行导航而不是把三节都吵到 stdout ──
+ *
+ * 声明承诺「逐场一行与最差三场的展开」，而 stdout 只能压在一千字符量级（每一轮都要重发）。
+ * 逐场 32 行 + 最差三场全展开是两万多字符（见文件头注的实测），而模型真正需要的是「有地方可读、
+ * 且知道怎么读那一段」。所以声明与 stdout 靠这一行**同形**：承诺的每一项都有一个明确的到达
+ * 方式，而不是凭空没写。
+ *
+ * 节名与节号**只从 `FEEDBACK_SECTIONS` 取**：那一份就是三个标题行的真源，`sed` 的锚点与
+ * 导航里列的三节同源，所以改标题不会让这条导航指向一个取不到的节名。
+ */
+export const renderObservationsNav = (observationsPath: string): string =>
+  `完整观测:${observationsPath}（` +
+  `${sectionHead(FEEDBACK_SECTIONS.diff)} / ${sectionHead(FEEDBACK_SECTIONS.matches)} / ` +
+  `${sectionHead(FEEDBACK_SECTIONS.worst)} / 末段是口径尾注；` +
+  `前三节各有一行节标题，取某一节用 ` +
+  `\`sed -n '/^${FEEDBACK_SECTIONS.matches.mark}/,/^${FEEDBACK_SECTIONS.worst.mark}/p' ${observationsPath}\`，` +
+  "把两个节号换成想取的那一段；尾注是文件最后一段，tail 就够）。";
+
+/**
+ * `evaluate` 的 **stdout** 那一块：覆盖声明 + 对差表（「观测外置，而不是压缩」）。
  *
  * 常驻观测要压在 1k token 以内，靠的不是压缩（增量渲染拿确定性换体量、回溯时逼模型重跑），
  * 而是**外置**：逐场一行与最差三场的全文落在 `/workspace/.observations/<n>.md`，模型按需读。
  * 与全文共用同几个渲染函数（覆盖声明、对差表），所以两块不会是两份会漂的规则。
+ *
+ * 头条（`renderScoreHeadline`）与那一行导航不在这里：它们由 `host/evaluate-service.ts` 拼在
+ * 首行与末行，因为它们带上「第几次评测」这个**会话级**事实——本模块只认识读数与计划。
  *
  * `previous` 是上一次评测同一张网格的读数（第一次评测没有上一次 → 对差表写「无上一次评测」）。
  */

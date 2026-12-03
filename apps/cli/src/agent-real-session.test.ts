@@ -182,7 +182,13 @@ it("真 bwrap 的一场会话:写出可装载的 v3 档案", { timeout: 180_000 
   expect(meta.steps?.[1]?.exitCode).toBe(0);
   expect(meta.steps?.[1]?.stderr).toBe("");
   expect(meta.steps?.[1]?.stdout).toContain("/contract/api.md");
-  expect(meta.steps?.[1]?.stdout.trim().split("\n")).toHaveLength(2);
+  // 命令自己的两行 `wc -l` 必须原样在前;其后可以跟着预算读数那一行(每一小步都由 loop 缀上,
+  // 它不是命令的输出,所以这里只钉「命令那两行还在最前」,不钉总行数。
+  const batchLines = meta.steps?.[1]?.stdout.trim().split("\n") ?? [];
+  expect(batchLines.slice(0, 2)).toEqual([
+    expect.stringMatching(/^\d+ \/contract\/api\.md$/u),
+    expect.stringMatching(/^\d+ \/contract\/rules\.md$/u),
+  ]);
   expect(meta.steps?.[2]?.stdout).toContain("类型检查通过");
   // 结果侧证据:check 那一步带着契约侧的规则标签(通过时是空集合)。
   expect(meta.steps?.[2]?.result).toBeUndefined();

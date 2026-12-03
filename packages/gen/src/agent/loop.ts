@@ -56,6 +56,78 @@ import type { ActionParse } from "./action.js";
 /** 连续几次动作解析失败即停:一次是模型手滑,三次是它没读懂协议。 */
 export const ACTION_PARSE_FAILURE_LIMIT = 3;
 
+/**
+ * 预算读数里那句处方的**两个触发档**的分界:剩余量 / 总量。
+ *
+ * ── 为什么是**比例**,而不是一个固定数 ──
+ *
+ * 上一版的起点是 `REMAINING_STEPS_HINT_FROM = 12`,也就是 `AGENT_MAX_STEPS`(120)的 10%:它把
+ * 「什么时候该提醒」抄成了一个步数常量。于是「还剩 N 步」绑在 120 步上,而真档里**没有一场会话
+ * 走到 108 步**——真正终结会话的是 30 分钟墙钟(快模型一百多步就走完 30 分钟,慢模型十几步
+ * 就吃满)。那条阈值从来够不着,读数也就从来没出现在回显里。
+ *
+ * 所以判据换成比例:`maxSteps` 与 `totalWallClockMs` 都是注入值,比例与它们同源。改上限不需要
+ * 动这里,这里也不需要知道 120 或 30 分钟是哪两个数——它因此不进 identity 清单(这不是判据,
+ * 是一句处方的分档)。
+ */
+export const BUDGET_PRESSURE_RATIO = { numerator: 1, denominator: 5 } as const;
+
+/**
+ * 剩余预算的读数(`[剩余墙钟 … · 步数余 … 步 | …]`)。
+ *
+ * ── 墙钟是主、步数是次 ──
+ *
+ * 真档里模型全程看不见的是墙钟(`AGENT_TOTAL_WALL_CLOCK_MS`,30 分钟):它在第 32 轮之后
+ * 一直改脚本、一次 evaluate 都不再发,直到会话被一个它从没见过的把门人关掉。所以读数先报
+ * **剩余墙钟**(带「分 / 秒」单位,它不可能被读成步数),步数作为次要信息跟在后面——两者都在
+ * 一行里,不靠「临近才出现」。
+ *
+ * ── 为什么每一步都缀 ──
+ *
+ * 旧口径只在剩余 ≤ 12 步时缀,理由是「这句话每步都要占一行上下文」。那条理由被真档证伪:
+ * 攒额度那 32 轮里,模型手上没有任何一个「还剩多少」的读数,而这正是它把额度当储蓄的原因。
+ * 一行 40 来字的读数换掉一次跑满 30 分钟的会话,账是划算的。唯一的例外是收工那一步(会话在
+ * 那一步结束,没有下一步可安排,见调用点)。
+ *
+ * 自己不带前导换行:`observationOf` 按正文是否为空决定要不要那一行分隔。
+ */
+const budgetHint = (reading: {
+  readonly remainingWallClockMs: number;
+  readonly remainingSteps: number;
+  readonly pressured: boolean;
+}): string =>
+  `[剩余墙钟 ${wallClockLabel(reading.remainingWallClockMs)} · ` +
+  `步数余 ${String(Math.max(0, reading.remainingSteps))} 步 | ` +
+  `${budgetAdvice(reading.pressured)}]`;
+
+/**
+ * 剩余墙钟的写法:`12 分 05 秒`。秒数补零是为了让两行读数在同一个位置对齐(读侧扫一眼就够)。
+ *
+ * 向下取整到秒而不是四舍五入:读数宁可早一秒也不许晚一秒——晚的那一秒正好是「以为还有时间」
+ * 的那一秒。
+ */
+const wallClockLabel = (remainingMs: number): string => {
+  const totalSeconds = Math.max(0, Math.floor(remainingMs / 1_000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes)} 分 ${String(seconds).padStart(2, "0")} 秒`;
+};
+
+/**
+ * 读数后面那句**带约束的祈使**处方:说清「哪一种改动之后该做哪一件事」,不只给中性陈述。
+ *
+ * ── 为什么是祈使,而且带约束 ──
+ *
+ * 「建议 evaluate 或 finish」是一句中性陈述:它把「要不要用、什么时候用」留给模型,而真档里
+ * 模型给出的答案是「攒着」。处方的形状因此要有**触发条件**:哪件事做完之后,下一步必须做什么。
+ *
+ * 两档由 `BUDGET_PRESSURE_RATIO` 定,不写死步数也不写死分钟。
+ */
+const budgetAdvice = (pressured: boolean): string =>
+  pressured
+    ? "现在就把手上这版送去 evaluate,再决定要不要继续改——预算不会等你"
+    : "小改完先 check;这版明显强于上一版就立刻 evaluate,额度攒着不会变多";
+
 /** 一次会话的入参。所有缝都注入,所以整条 loop 可以在无网络、无沙箱的机器上被钉住。 */
 export type AgentLoopRequest = {
   readonly model: ModelClient;
@@ -63,7 +135,7 @@ export type AgentLoopRequest = {
   /**
    * 本会话的工具声明(`AGENT_TOOLS`)。
    *
-   * 由接线方注入而不是本模块 import 常量:loop 不认识「模型看得见的世界」里有哪五个工具,
+   * 由接线方注入而不是本模块 import 常量:loop 不认识「模型看得见的世界」里有哪七个工具,
    * 它只负责把声明原样送到端口上(`SendOptions.tools`)。这样同一份 loop 也能被只声明一个
    * 工具的测试钉住。缺席 = 不带 `tools` 发请求(请求体与工具调用之前逐字节相同)。
    */
@@ -131,9 +203,19 @@ export type AgentSubmission = {
   readonly tscVersion: string;
 };
 
-/** 没有动作的那一步:命令一条都没跑,但步数与过程记录照记。 */
-const noActionObservation = (message: string): StepObservation => ({
-  stdout: "",
+/**
+ * 没有动作的那一步:命令一条都没跑,但步数与过程记录照记。
+ *
+ * ── 被拒的那一步**也**要看得见预算 ──
+ *
+ * 它曾经不缀预算读数,理由是「纠正消息已经说了这一步计入步数」。那条理由不成立:
+ * 用户故事 15 说的是**每一步**都看得见预算,而被拒那一步恰恰是最需要看见它的那一处——
+ * 模型正在烧预算却没产出任何东西,而这正是 R48 的形状(最后 13 轮一直在动作、一次 evaluate
+ * 都没再发)。所以读数与 `observationOf` 那条路同一口径地缀在 `stdout` 上(纠正消息在
+ * `stderr`,两路不混),截断那一路同样带。
+ */
+const noActionObservation = (message: string, hint: string): StepObservation => ({
+  stdout: hint,
   stderr: message,
   exitCode: ACTION_REJECT_EXIT_CODE,
 });
@@ -157,6 +239,10 @@ const actionOf = (parsed: Extract<ActionParse, { kind: "ok" }>): ArchiveStepActi
     case "bash":
       // `parseAction` 只在 `bash` 这一档产出 `command`,别处不会走到这里。
       return { kind: "bash", command: parsed.command ?? "" };
+    case "write":
+      return { kind: "write" };
+    case "edit":
+      return { kind: "edit" };
     case "check":
       return { kind: "check" };
     case "probe":
@@ -173,12 +259,28 @@ const actionOf = (parsed: Extract<ActionParse, { kind: "ok" }>): ArchiveStepActi
  *
  * 截断在**这里**发生(生成侧):`stdout` / `stderr` 一旦截过,落盘的就是模型看到的那份字节,
  * 观测消息也用它渲染——同一个字节串走两条路,不一致在构造上不可能。
+ *
+ * ── 顺序:先截断、再缀后缀 ──
+ *
+ * 后缀只有一行(预算读数,不到 90 个字符),而截断的上限是 16 KiB 的 stdout 预算。先截断再
+ * 缀,后缀永远落在完整的位置上;反过来(先缀再截)在输出恰好顶到上限时会把后缀连同尾部一起
+ * 吃掉——那正好是「模型已经快用完预算、它最需要看到还剩多少」的那一步。所以后缀在截断**之后**
+ * 拼,且**只缀在 stdout** 上(`stderr` 是错误流,往里塞一句提示会与「两路输出逐字节落盘」的
+ * 读法打架)。
+ *
+ * 被拒 / 截断的那一步走 `noActionObservation`(退出码 64),它**同样**带后缀(理由见那里的
+ * 头注:最需要看见预算的那一步正是白烧一步的那一步)。判据落在**调用点**:两条路各自把同一个
+ * `budgetHint(budgetReadingAt(step))` 交进去,于是「每一步」在构造上成立,而不是靠两处各写
+ * 一遍「后缀怎么拼」。
  */
-const observationOf = (executed: AgentExecResult): StepObservation => ({
-  stdout: truncateObservation("stdout", executed.stdout),
-  stderr: truncateObservation("stderr", executed.stderr),
-  exitCode: executed.exitCode,
-});
+const observationOf = (executed: AgentExecResult, hint: string): StepObservation => {
+  const stdout = truncateObservation("stdout", executed.stdout);
+  const stderr = truncateObservation("stderr", executed.stderr);
+  if (hint === "") return { stdout, stderr, exitCode: executed.exitCode };
+  // 正文非空时另起一行(否则提示会粘在最后一行输出后面);正文为空时它就是那一行内容。
+  const tail = stdout === "" ? hint : `\n${hint}`;
+  return { stdout: `${stdout}${tail}`, stderr, exitCode: executed.exitCode };
+};
 
 /**
  * 跑一场会话。
@@ -191,7 +293,10 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
   const maxSteps = request.maxSteps ?? AGENT_MAX_STEPS;
   const totalWallClockMs = request.totalWallClockMs ?? AGENT_TOTAL_WALL_CLOCK_MS;
   const params = request.params ?? {};
-  const seed: HistorySeed = { system: request.system, firstUser: request.firstUser };
+  const seed: HistorySeed = {
+    system: request.system,
+    firstUser: request.firstUser,
+  };
 
   const startedAt = now();
   const steps: AgentStep[] = [];
@@ -212,6 +317,32 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
     turns,
     submissions,
   });
+
+  /**
+   * 此刻的预算读数:剩余墙钟(active 口径)+ 剩余步数 + 是否已经进了压力档。
+   *
+   * 两个口径都从**注入的**输入算,不在这里重算「退避算不算」:
+   * - 剩余墙钟 = `totalWallClockMs - activeElapsedMs()`(接线方给的就是那只扣过退避的表,
+   *   与 ① 的到点判据、`pipeline.ts` 的 abort 共用一把尺);
+   * - 剩余步数 = `maxSteps - step`(步号是循环变量,不另记一份)。
+   *
+   * 压力档取两者里**更紧**的那一半:比例是同一个(`BUDGET_PRESSURE_RATIO`),拿它的分子分母
+   * 乘以各自的总额就得到两条线——不写死「还剩 12 步」也不写死「还剩 6 分钟」。
+   */
+  const budgetReadingAt = (
+    step: number,
+  ): { remainingWallClockMs: number; remainingSteps: number; pressured: boolean } => {
+    const remainingWallClockMs = Math.max(
+      0,
+      totalWallClockMs - (request.activeElapsedMs?.() ?? now() - startedAt),
+    );
+    const remainingSteps = maxSteps - step;
+    const { numerator, denominator } = BUDGET_PRESSURE_RATIO;
+    const pressured =
+      remainingSteps * denominator <= maxSteps * numerator ||
+      remainingWallClockMs * denominator <= totalWallClockMs * numerator;
+    return { remainingWallClockMs, remainingSteps, pressured };
+  };
 
   for (let step = 1; step <= maxSteps; step += 1) {
     // ① 总墙钟:两项硬约束之一。口径是 **active**:退避等待不算。
@@ -285,7 +416,10 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
 
     // ④ 解析 / 执行。第二次仍被截断时转格式反馈,不再退避。
     let action: ArchiveStepAction = { kind: "none" };
-    let observation = noActionObservation(TRUNCATED_RESPONSE_FEEDBACK);
+    // 这一步的预算读数:被拒 / 截断 / 执行过三条路共用同一个数(见 `observationOf` 头注)。
+    // 在**执行之前**取:它要说的是「你用完这一步之后还剩多少」,而执行本身可能花掉几十秒。
+    const stepHint = budgetHint(budgetReadingAt(step));
+    let observation = noActionObservation(TRUNCATED_RESPONSE_FEEDBACK, stepHint);
     let result: AgentExecResult["result"];
     // 收工判据是「这一步调用了 `finish` 工具」:它是工具名,不是命令字节里某一行长什么样。
     let done = false;
@@ -293,14 +427,14 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
       const parsed = parseAction(response.toolCalls ?? []);
       if (parsed.kind === "reject") {
         parseFailures += 1;
-        observation = noActionObservation(parsed.correction);
+        observation = noActionObservation(parsed.correction, stepHint);
         // 被哪一种拒绝档拒了,是**档案里的一格**(`steps[i].action.rejectReason`),不只是纠正消息
         // 正文里的一段散文:纠正消息写给模型,读档的人看的是这一格(两类读者不会去读对方的通道)。
         // 两处都写不是双存——一个是给模型的处方,一个是给读档的诊断标签,它们回答的不是同一件事。
         action = { kind: "none", rejectReason: parsed.reason };
       } else {
         parseFailures = 0;
-        // 执行器拿到的是一次**工具调用**:`bash` 由它交给沙箱,其余四个交给宿主的 dispatch。
+        // 执行器拿到的是一次**工具调用**:`bash` 由它交给沙箱,其余六个交给宿主的 dispatch。
         // loop 不判断哪一个是谁的事——它只把解析出来的那一次调用原样递下去。
         const executed = await request.executor({
           step,
@@ -311,7 +445,9 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
         // 被拒的那一次(会话到点、参数误用)不算收工,与旧世界拒绝不置位同理。
         done = executed.done === true;
         action = actionOf(parsed);
-        observation = observationOf(executed);
+        // 预算读数只有 loop 知道:后缀在这里进观测(顺序与判据见 `observationOf` 头注)。
+        // 收工那一步不缀:会话在这一步结束,再提醒「还剩多少」是错的话。
+        observation = observationOf(executed, done ? "" : stepHint);
         result = executed.result;
         // 宿主服务说「这一次真评出了成绩」时,把提交身份记下来(loop 只搬运)。
         if (executed.submission !== undefined) {

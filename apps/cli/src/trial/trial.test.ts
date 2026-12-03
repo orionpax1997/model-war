@@ -25,6 +25,7 @@ import {
 
 import {
   candidateSeatOfPlan,
+  probeQuotaOf,
   probeReportOf,
   renderScoreSourceObservation,
   renderTrialFeedback,
@@ -248,10 +249,11 @@ it("判据 1（地基）：只用约 60% 预算 → 「充裕」档，三条轨�
   // 三档的开头都是同一个 `head`（形状那句话也在里面），充裕档不再另写一遍。
   expect(text).toContain("前 8 场");
   expect(text).toContain("最坏读数");
-  // 三条轨的最坏读数都在，且带占用比例。
-  expect(text).toContain("事件 30000/50000（60%）");
-  expect(text).toContain("API 480/800（60%）");
-  expect(text).toContain("内存 0.3/0.5 MB（57%）");
+  // 三条轨的最坏读数都在，且带「占上限的 X%」与**判定档**。
+  // 判定档不是只在 ≥80% 才出现的那句提醒：每一条读数都写自己「未越线 / 贴边」。
+  expect(text).toContain("事件 30000/50000（上限的 60%，未越线）");
+  expect(text).toContain("API 480/800（上限的 60%，未越线）");
+  expect(text).toContain("内存 0.3/0.5 MB（上限的 57%，未越线）");
   // 读数非零（这一条是整张票的地基：二值时代这里什么数都没有）。
   expect(text).not.toContain("事件 0/");
   expect(text).not.toContain("API 0/");
@@ -393,7 +395,7 @@ it("贴边档：任一条轨 ≥ 80% 即切档，且带「已经贴边」与那�
   expect(report.verdict.passed).toBe(true);
   expect(report.nearLimit).toBe(true);
   expect(report.text).toContain("已经贴边");
-  expect(report.text).toContain("48000/50000（96%）");
+  expect(report.text).toContain("48000/50000（上限的 96%，贴边）");
   // 贴边档报出这一轮的覆盖形状（1 组组合 × 4 座位 × 2 地图 = 前 8 场，由计划派生）。
   expect(report.text).toContain("1 组组合 × 4 座位 × 2 地图");
   // 充裕档的那句"最坏读数全表"不出现（贴边档只点贴边的那几条）。
@@ -402,6 +404,109 @@ it("贴边档：任一条轨 ≥ 80% 即切档，且带「已经贴边」与那�
   expect(report.text).toContain("这不等于整张 32 场通过");
   // 催复测那句也在这档（充裕档见上一条用例）。
   expect(report.text).toContain("重新 probe");
+});
+
+it("R31：50% 的读数必须显式写「未越线」——它有余量，不是一个要优化的指标", () => {
+  // 真档现象：模型读到 `事件 25000/50000（50%）`，把它当成「有问题、要降」的目标，连着几轮
+  // 去优化一条还有一半余量的轨。处方是给每条读数一个**显式判定档**：没有「未越线」三个字，
+  // 一个百分比在文案里长得就像一个待修的指标。
+  const report = probeReportOf({
+    plan,
+    matchCount: PROBE_MATCH_LIMIT,
+    trips: [],
+    peakUsage: { eventCount: 25000, apiCalls: 400, memoryBytes: 200000 },
+    limits: PROBE_LIMITS,
+  });
+  expect(report.verdict.passed).toBe(true);
+  expect(report.nearLimit).toBe(false);
+  expect(report.text).toContain("事件 25000/50000（上限的 50%，未越线）");
+  // 而且整句里不许出现「贴边」：50% 不该被读成贴边。
+  expect(report.text).not.toContain("贴边");
+  // 另两条同档的轨也各自带标记（不是只给「最坏那条」标记）。
+  expect(report.text).toContain("API 400/800（上限的 50%，未越线）");
+});
+
+it("判定档的边界：79% 是「未越线」，80% 是「贴边」（阈值只有一个，`PROBE_NEAR_LIMIT_RATIO`）", () => {
+  const below = probeReportOf({
+    plan,
+    matchCount: PROBE_MATCH_LIMIT,
+    trips: [],
+    peakUsage: { eventCount: 39500, apiCalls: 10 },
+    limits: PROBE_LIMITS,
+  });
+  expect(below.text).toContain("上限的 79%，未越线");
+  expect(below.nearLimit).toBe(false);
+
+  const at = probeReportOf({
+    plan,
+    matchCount: PROBE_MATCH_LIMIT,
+    trips: [],
+    peakUsage: { eventCount: 40000, apiCalls: 10 },
+    limits: PROBE_LIMITS,
+  });
+  // 40000 / 50000 = 80%：判定档与 `nearLimit` 在同一个边界上切（文案不许与判据分家）。
+  expect(at.text).toContain("上限的 80%，贴边");
+  expect(at.nearLimit).toBe(true);
+});
+
+it("配额解析：两个 flag 都在且是正整数才提次数，缺一侧或非法就退回旧档", () => {
+  // 计数器在 gen 的 dispatcher（会话级状态），入口是一次子进程、看不到本会话的历史。
+  // 解析因此是纯判定，边界在这里钉：缺一侧不能硬编一个 1/5（那是假话）。
+  expect(probeQuotaOf("2", "5")).toEqual({ call: 2, limit: 5 });
+  expect(probeQuotaOf(undefined, "5")).toBeUndefined();
+  expect(probeQuotaOf("2", undefined)).toBeUndefined();
+  // 非正整数与「第几次超过上限」都不提次数：说出「第 7/5 次」比不说更糟。
+  expect(probeQuotaOf("0", "5")).toBeUndefined();
+  expect(probeQuotaOf("-1", "5")).toBeUndefined();
+  expect(probeQuotaOf("1.5", "5")).toBeUndefined();
+  expect(probeQuotaOf("abc", "5")).toBeUndefined();
+  expect(probeQuotaOf("7", "5")).toBeUndefined();
+});
+
+it("配额：给了「第 N/5 次」就写进 head，不给就照旧（入口自己数不出来）", () => {
+  const withQuota = probeReportOf({
+    plan,
+    matchCount: PROBE_MATCH_LIMIT,
+    trips: [],
+    peakUsage: { eventCount: 25000, apiCalls: 400 },
+    limits: PROBE_LIMITS,
+    quota: { call: 2, limit: PROBE_CALL_LIMIT },
+  });
+  expect(withQuota.text).toContain("（第 2/5 次探针）");
+  const without = probeReportOf({
+    plan,
+    matchCount: PROBE_MATCH_LIMIT,
+    trips: [],
+    peakUsage: { eventCount: 25000, apiCalls: 400 },
+    limits: PROBE_LIMITS,
+  });
+  expect(without.text).not.toContain("次探针");
+});
+
+it("探针成功那一路也带临期那句：只剩最后一次时 head 里直说「现在不用就作废」", () => {
+  // 探针成功那一段文案跑在**子进程**里（`--probe-call` / `--probe-limit` 由 gen 的 dispatcher
+  // 带下来），所以它与 gen 侧两个服务的拒绝档必须读同一句话——两处各写一份会漂，而漂的形状是
+  // 「被拒那档说最后一次机会、成功那档不说」，也就是模型最可能看见的那一版没有临期提示。
+  const report = probeReportOf({
+    plan,
+    matchCount: PROBE_MATCH_LIMIT,
+    trips: [],
+    peakUsage: { eventCount: 25000, apiCalls: 400 },
+    limits: PROBE_LIMITS,
+    quota: { call: 4, limit: PROBE_CALL_LIMIT },
+  });
+  expect(report.text.split("。")[0]).toContain("最后一次机会");
+  expect(report.text).toContain("现在不用就作废");
+  // 这一发就是最后一次：换一句「用完就作废」。
+  const final = probeReportOf({
+    plan,
+    matchCount: PROBE_MATCH_LIMIT,
+    trips: [],
+    peakUsage: { eventCount: 25000, apiCalls: 400 },
+    limits: PROBE_LIMITS,
+    quota: { call: 5, limit: PROBE_CALL_LIMIT },
+  });
+  expect(final.text).toContain("再调会被直接拒");
 });
 
 it("没采到读数时不假装全 0：缺席就写「没采到」，不写 0/50000", () => {

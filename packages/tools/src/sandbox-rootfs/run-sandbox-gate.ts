@@ -215,13 +215,20 @@ const networkOutcome = async (workspaceDir: string): Promise<Outcome> => {
  * ── 它取代了旧版的「薄壳通道」那条判据 ──
  *
  * 旧版在沙箱里 `echo` 一次薄壳,断言宿主收到恰好一行 JSON——那条判据测的是 fd 3 本身,而 fd 3
- * 已整套删除(票 03)。换来的这条测的是**删除后的主张**:`check` / `evaluate` / `finish` 在沙箱里
- * 连名字都没有,`/bin` 的内容物与清单逐个相等。
+ * 已整套删除。换来的这条测的是**删除后的主张**:六个宿主工具(`write` / `edit` /
+ * `check` / `probe` / `evaluate` / `finish`)在沙箱里连名字都没有,`/bin` 的内容物与清单逐个相等。
  *
  * 它为什么不是空转:模型在沙箱里能敲的东西就是 `ls /bin` 的这份清单。少一个(清单说有、盘上没有)
- * 与多一个(盘上有、清单没有)都会让「模型看见的世界 == 入库的那棵树」不再成立;而那三个名字
+ * 与多一个(盘上有、清单没有)都会让「模型看见的世界 == 入库的那棵树」不再成立;而那些名字
  * 一旦重新出现在 `bin/` 里,「宿主是唯一执行者」立刻退回旧世界的脆弱版本——一条 `#!/bin/sh`
  * 的脚本能做的事,和一条命令能做的一样多。
+ *
+ * ── 为什么那条断言只有一份,不另给 `write` / `edit` 添一条 ──
+ *
+ * 「它们不在 `bin/` 里」由两件事同时覆盖:上面那条逐个 `command -v` 的探针(它证明敲不到),与
+ * `/bin` 与入库清单**逐个相等**(它证明清单里没有它们)。再加一条「`ls /bin` 里没有 `write`」
+ * 只是同一事实的第二个家。新工具接进来时唯一要动的是那两处的名字列表——那是这一条判据的输入,
+ * 不是它的副本。
  */
 const noHostPathOutcome = async (workspaceDir: string): Promise<Outcome> => {
   const failures: string[] = [];
@@ -232,7 +239,7 @@ const noHostPathOutcome = async (workspaceDir: string): Promise<Outcome> => {
     wallClockMs: 30_000,
     command: [
       // `command -v` 只看 PATH 与可执行位:它与模型敲下去之后的解析是同一条判据。
-      "for t in check evaluate finish probe; do",
+      "for t in write edit check probe evaluate finish; do",
       `  if command -v "$t" >/dev/null 2>&1; then printf 'present:%s\\n' "$t"; fi`,
       "done",
       // 分隔行用 `%s` 而不是把它写进格式串:`printf '---\\n'` 会把 `--` 当成选项前缀。
@@ -285,7 +292,8 @@ const noHostPathOutcome = async (workspaceDir: string): Promise<Outcome> => {
   return failures.length === 0
     ? {
         line:
-          `✓ 沙箱里没有宿主工具:\`check\` / \`evaluate\` / \`finish\` / \`probe\` 在 PATH 上都敲不到,` +
+          "✓ 沙箱里没有宿主工具:" +
+          "`write` / `edit` / `check` / `probe` / `evaluate` / `finish` 在 PATH 上都敲不到," +
           `\`/bin\` 的 ${String(expected.length)} 个名字与入库清单逐个相等`,
         failures,
       }

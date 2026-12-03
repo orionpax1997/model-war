@@ -265,3 +265,56 @@ export const absentToolFindings = (template: string): readonly PromptCommandFind
   }
   return findings;
 };
+
+/**
+ * 第三类判据:**复合命令的退出码只说一件事,首条消息要把那件事说清**。
+ *
+ * ── 它守的是什么 ──
+ *
+ * 一步就是一次 `bash -c "$1"`(`sandbox/argv.ts`),`SandboxStepResult` 只有一个 `exitCode`
+ * (`sandbox/execute.ts`)。于是 `sed -i … && grep -n 新 /workspace/script.ts` 在 `grep` 没命中时
+ * 回 `1`——与前半个重写失败长得一模一样。真档 s60 因此多花了两步去确认自己的重写到底成没成,
+ * 而它**已经是**成了的。
+ *
+ * 分段的退出码拿不到(那要改沙箱执行器,不在本轮范围),所以判据落在**模型能读到的那段文本**上:
+ * 首条消息要说清两件事——退出码取自最后一条命令,以及尾链 `grep` 退 `1` 不代表前面的重写失败。
+ * 少说哪一句,模型都会把 `exit 1` 读成「整串失败」。
+ *
+ * ── 为什么两件分两句判,而不是一句正则 ──
+ *
+ * 「取自最后一条」是 `&&` 与 `;` 两种连接词共同的事实(前者在失败处停,后者不管前面照跑),
+ * 而「尾链 grep」是它具体的那个坑。两件事各自可以单独被删掉,所以各报一条——
+ * 合成一句会让偏一半的散文也绿。
+ */
+export const compositeExitFindings = (template: string): readonly PromptCommandFinding[] => {
+  const findings: PromptCommandFinding[] = [];
+  const lines = template.split("\n");
+
+  // ① 「退出码取自最后一条」:同一行里既有「退出码」又有「最后」。
+  const lastSegmentSaid = lines.some((line) => line.includes("退出码") && line.includes("最后"));
+  if (!lastSegmentSaid) {
+    findings.push({
+      where: AGENT_TEMPLATE_PATH,
+      detail:
+        "首条消息没有说清「一步只回一个退出码,而且它取自**最后一条**命令」。一步是一次 " +
+        "`bash -c`,所以 `a && b` 的退出码是 `b` 的(`a` 失败就不跑 `b`)、`a; b` 的是 `b` 的。" +
+        "不说清,模型会把一个非零退出码读成「整串都失败」,再拿两步去确认它已经做成的事(s60)。",
+    });
+  }
+
+  // ② 「尾链 grep 退 1 不代表前面的重写失败」:那句否定必须写出来。
+  const grepNotFailureSaid = lines.some(
+    (line) => line.includes("grep") && /不代表|不等于|并不说明/u.test(line),
+  );
+  if (!grepNotFailureSaid) {
+    findings.push({
+      where: AGENT_TEMPLATE_PATH,
+      detail:
+        "首条消息没有说清「链尾 `grep` 退 1 不代表前面的重写失败」。那是真档里最贵的一个误读" +
+        "(s60 多花两步确认):`grep` 没命中就是 1,而它恰好排在改写后面,于是退出码看起来像改写挂了。" +
+        "要么把这句话写出来,要么给出 `|| echo …` 那类自己会说话的写法。",
+    });
+  }
+
+  return findings;
+};

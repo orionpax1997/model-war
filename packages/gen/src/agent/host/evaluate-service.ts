@@ -21,12 +21,19 @@
  * `${observationsFile}.candidate.js`、`observationsFile` 必须以 `-round-<step>.jsonl` 结尾),
  * 所以这里一行名字都不许自造。`COPYFILE_EXCL`:已有同名证据即整次拒绝,不覆盖、不静默复用。
  *
- * ── 观测出口:stdout 只给聚合对差表与一行路径(「外置,而不是压缩」) ──
+ * ── 观测出口:stdout = 头条 + 对差表 + 一行导航(「外置,而不是压缩」) ──
  *
- * 常驻上下文只放**聚合对差表**(座位 × 地图的八格)与一行指向完整观测的路径;逐场一行与最差
- * 三场的展开落 `/workspace/.observations/<n>.md`,模型按需读。派生视图**不进档案**:它由落盘的
- * 观测数据与渲染规则确定性生成,搬进档案等于给同一事实第二个家。进档案的是**原料**(观测 JSONL)
- * 与候选身份——报告侧要从那里复算。
+ * 常驻上下文只放三样:首行的**头条**(本次总分、名次积分平均与「第 N/3 次」)、聚合对差表
+ * (座位 × 地图的八格)、以及一行指向完整观测的导航。逐场一行与最差三场的展开落
+ * `/workspace/.observations/<n>.md`,模型按需读——那一行导航把三个编号节与**不编号的末段尾注**
+ * 怎么取写出来(`renderObservationsNav`,与那边逐字同源),于是「声明承诺三样、stdout 只给一样」
+ * 那类不一致不再有藏身处。
+ *
+ * 头条不是装饰:真档里模型把 `平均领土分 0.00` 读成垫底(那一格里没有「这次打了多少分」),
+ * 又在还剩一次额度时不再 evaluate。两个症状的处方都落在同一行字上。
+ *
+ * 派生视图**不进档案**:它由落盘的观测数据与渲染规则确定性生成,搬进档案等于给同一事实第二个
+ * 家。进档案的是**原料**(观测 JSONL)与候选身份——报告侧要从那里复算。
  *
  * ── 几处拒绝都不白花一次信息机会 ──
  *
@@ -59,7 +66,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { TRIAL_GRID_SUMMARY_SUFFIX, type ToolOutcome, type TrialPlan } from "@model-war/schema";
+import {
+  TRIAL_GRID_SUMMARY_SUFFIX,
+  quotaLastChanceNote,
+  type ToolOutcome,
+  type TrialPlan,
+} from "@model-war/schema";
 
 import { SCRIPT_SOURCE_NAME, sha256Hex } from "../../archive.js";
 import { compileScript, type CompileResult } from "../../compile.js";
@@ -68,6 +80,8 @@ import {
   candidateObservationsFilePrefixOf,
   missingTrialGridMatches,
   readTrialObservations,
+  renderObservationsNav,
+  renderScoreHeadline,
   renderScoreSourceFeedback,
   renderScoreSourceSummary,
 } from "../../observations.js";
@@ -190,13 +204,23 @@ export type EvaluateSubmission = {
 };
 
 /** 一次 `evaluate` 的结论:协议响应 + 提交身份。`submission` 缺席 = 这一次没有产出候选。 */
-export type EvaluateOutcome = ToolOutcome & { readonly submission?: EvaluateSubmission };
+export type EvaluateOutcome = ToolOutcome & {
+  readonly submission?: EvaluateSubmission;
+};
 
 /** 一次 `evaluate` 的入参。 */
 export type EvaluateRequest = {
   readonly workspaceDir: string;
   /** 第几次评测(1 起,由 dispatcher 的计数器给)。 */
   readonly call: number;
+  /**
+   * 本会话的 `evaluate` 上限(M/3 里的那个 M),由 dispatcher 交进来。
+   *
+   * **必填而不是读常量**:dispatcher 允许 `evaluateLimit` 覆盖,而它是**执行**那个上限的那一处
+   * (`evaluateCalls >= limit`)。服务若自己读 `EVALUATE_CALL_LIMIT` 拼「第 N/M 次」,注入成
+   * 别的数时回显会印 3 而实际是别的数——模型读到的额度和它真的有的额度成了两个数。
+   */
+  readonly limit: number;
   /**
    * 步号(1 起):候选证据族的序号就是它。
    *
@@ -231,6 +255,48 @@ export type EvaluateServiceDeps = {
   readonly compile?: CompileFn;
   /** 失败观测里给多少条 tsc 诊断;缺省与 `check` 同档。 */
   readonly diagnosticLimit?: number;
+};
+
+/**
+ * 一次评测的「第几次」这一句。
+ *
+ * 上限由 **dispatcher 交进来**(`EvaluateRequest.limit`,缺省是 `@model-war/schema` 的
+ * `EVALUATE_CALL_LIMIT`)——它就是执行那个上限的那一处,服务只负责把它印出来。这里**不写第二
+ * 份字面量**:手写一个 `3` 会在常量改成四次时让模型读到旧额度,也会在 dispatcher 被注入别的
+ * 上限时印出一个跟实际不符的数。
+ */
+const turnLabel = (call: number, limit: number): string => `第 ${String(call)}/${String(limit)} 次`;
+
+/**
+ * 一次评测的每一档回显都带这一句（成功 / 拦下 / 缺场 / 编译不过 / 没有脚本 / 同一步重复评）。
+ *
+ * 一次**尝试**就是一次调用（dispatcher 的计数在调用之前），所以「第几次」跟着每一次尝试走，
+ * 而不只跟着成功的那一次：R48 那个症状是「还剩一次额度却不再用」，它看的是**每一次**回显。
+ *
+ * ── 为什么只剩一次时要改口 ──
+ *
+ * 「第 2/3 次」是一个**读数**，它把「还剩几次」留给模型自己减，而真档里模型的减法是「攒着」：
+ * 最后 32 轮零 `evaluate`，8 次 `write` 白烧 73,869 token（占总量 50.9%）。所以只剩一次时
+ * 这一格改成**祈使**——「现在不用就作废」说清的是后果，不是额度（这句话的真源在
+ * `@model-war/schema` 的 `quota-note.ts`：探针成功档跑在 `apps/cli` 的子进程里，也读它）。
+ */
+const turnNote = (call: number, limit: number): string => {
+  const lastChance = quotaLastChanceNote(call, limit);
+  return lastChance === ""
+    ? `（这是${turnLabel(call, limit)}）`
+    : `（这是${turnLabel(call, limit)}：${lastChance}）`;
+};
+
+/**
+ * 临期那句在**成功 / 拦下**两档的落点:接在头条（或拦下那行）后面,不再包一层括号。
+ *
+ * 这两档的头条由 `renderScoreHeadline` 拼（`第 N/3 次`在那里）,所以临期那句不能只挂在
+ * `turnNote` 上——那是拒绝档的载体。真档里模型会因为「额度还剩一点」停止调用,而它读到的是
+ * **成功**那一版回显：只在失败里说「最后一次机会」,等于把最后一句话留给它已经决定不调的时刻。
+ */
+const lastChanceTail = (call: number, limit: number): string => {
+  const lastChance = quotaLastChanceNote(call, limit);
+  return lastChance === "" ? "" : `；${lastChance}`;
 };
 
 /** 只取第一行:stdout 的判定行只要一句,明细归观测文件。 */
@@ -275,7 +341,9 @@ export const createEvaluateService = (deps: EvaluateServiceDeps): EvaluateServic
       return {
         exitCode: 1,
         stdout: "",
-        stderr: `evaluate:${WORKSPACE_SCRIPT_PATH} 不存在:先把脚本写到那里再提交。\n`,
+        stderr:
+          `evaluate:${WORKSPACE_SCRIPT_PATH} 不存在:先把脚本写到那里再提交` +
+          `${turnNote(request.call, request.limit)}。\n`,
       };
     }
 
@@ -293,9 +361,11 @@ export const createEvaluateService = (deps: EvaluateServiceDeps): EvaluateServic
         return {
           exitCode: 1,
           stdout: "",
-          stderr: ["evaluate:提交的脚本编译不过,这一次不评(先用 check 修掉):", ...entries].join(
-            "\n",
-          ),
+          stderr: [
+            // 这一次也算一次调用（编译不过同样是「模型交了一份」），所以次数照带。
+            `evaluate:提交的脚本编译不过,这一次不评(先用 check 修掉)${turnNote(request.call, request.limit)}:`,
+            ...entries,
+          ].join("\n"),
         };
       }
 
@@ -313,7 +383,7 @@ export const createEvaluateService = (deps: EvaluateServiceDeps): EvaluateServic
           stdout: "",
           stderr:
             `evaluate:这一步(第 ${String(step)} 步)已经评过一次了,一次只评一次;` +
-            "要再评就换一步写文件后再叫 evaluate。\n",
+            `要再评就换一步写文件后再叫 evaluate${turnNote(request.call, request.limit)}。\n`,
         };
       }
 
@@ -360,7 +430,9 @@ export const createEvaluateService = (deps: EvaluateServiceDeps): EvaluateServic
         OBSERVATIONS_DIR_NAME,
         `${String(request.call)}.md`,
       );
-      mkdirSync(join(request.workspaceDir, OBSERVATIONS_DIR_NAME), { recursive: true });
+      mkdirSync(join(request.workspaceDir, OBSERVATIONS_DIR_NAME), {
+        recursive: true,
+      });
 
       /** 上一次评测的读数是对差表的对照物;第一次评测没有它。 */
       const earlier = previous;
@@ -388,20 +460,28 @@ export const createEvaluateService = (deps: EvaluateServiceDeps): EvaluateServic
           exitCode: 1,
           stdout: "",
           stderr:
-            `evaluate:试跑观测不完整,这一次不产出候选(少跑几场凑不了分):${detail}。\n` +
-            `完整观测:${observationsPath}\n`,
+            // 这一次同样要带「第 N/3 次」:一次尝试就是一次调用(dispatcher 的计数在调用之前),
+            // 额度只剩最后一次时模型必须看得见,而不是等到被拒那一刻才知道(R48)。
+            `evaluate:试跑观测不完整,这一次不产出候选(少跑几场凑不了分):${detail}` +
+            `${turnNote(request.call, request.limit)}。\n` +
+            `${renderObservationsNav(observationsPath)}\n`,
         };
       }
 
       // ── 预算触限:同样不产出候选(跑不了 ≠ 分低) ──
+      //
+      // 拦下那一档的首行保留「拦下 · 原因」(那是模型的下一步处方),头条与次数挪到第二行:
+      // 一次尝试就是一次调用,所以这一条回显里同样必须有「第 N/3 次」。
       if (!result.passed) {
         const reason = firstLine(result.stdout);
         return {
           exitCode: 1,
           stdout:
             `evaluate:拦下${reason === "" ? "" : ` · ${reason}`}\n` +
+            `${renderScoreHeadline(readings, plan, request.call, request.limit)}` +
+            `${lastChanceTail(request.call, request.limit)}\n` +
             `${renderScoreSourceSummary(readings, plan, earlier)}\n` +
-            `完整观测:${observationsPath}\n`,
+            `${renderObservationsNav(observationsPath)}\n`,
           stderr: "",
         };
       }
@@ -409,9 +489,14 @@ export const createEvaluateService = (deps: EvaluateServiceDeps): EvaluateServic
       return {
         exitCode: 0,
         stdout:
-          `evaluate:通过(${String(readings.length)}/${String(plan.matches.length)} 场)\n` +
+          // 首行是**可读的头条**:本次总分 + 名次积分平均 + 分母 + 第几次。旧文案是
+          // `通过(32/32 场)`——那个「通过」与成绩混淆(R25 那次把 `平均领土分 0.00` 读成垫底,
+          // 就是因为回显里没有任何一个分数),而「第几次」从来不在回显里(剩一次额度不用就是 R48)。
+          `evaluate:${renderScoreHeadline(readings, plan, request.call, request.limit)}；` +
+          `预算未触限（${String(readings.length)}/${String(plan.matches.length)} 场）` +
+          `${lastChanceTail(request.call, request.limit)}\n` +
           `${renderScoreSourceSummary(readings, plan, earlier)}\n` +
-          `完整观测:${observationsPath}\n`,
+          `${renderObservationsNav(observationsPath)}\n`,
         stderr: "",
         submission: {
           workspacePath: WORKSPACE_SCRIPT_PATH,

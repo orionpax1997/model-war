@@ -26,7 +26,10 @@ import { afterAll, expect, it } from "vitest";
 import {
   observationsPathOf,
   readTrialObservations,
+  renderObservationsNav,
+  renderScoreHeadline,
   renderScoreSourceFeedback,
+  scoreHeadlineOf,
 } from "./observations.js";
 import { terminalSummaryFixture } from "./terminal-summary.fixture.js";
 import { fixtureScripts, gridPlanFixture } from "./trial-plan.fixture.js";
@@ -747,4 +750,86 @@ it("历史归档的观测（入库副本）重建三层反馈：事实可读、�
   expect(detailLines(feedback)).toHaveLength(3);
   expect(feedback).toContain("终局事实：seed=101，已执行 tick=600，结束原因=timeout");
   expect(feedback).not.toMatch(/请检查|建议|应该|坐标|策略诊断/);
+});
+
+// ── 头条：Σ 名次积分 / 均分 / 「第 N 次」 ───────────────────────────────────────
+//
+// 这一块的判据是**口径**而不是算术细节：Σ 只累加终局可用的场次（缺失不补零），而均分的
+// **分母恒为计划场数**——它与档案里的 `TrialGridScore.averagePoints` 必须是同一个数，
+// 否则模型读到的「我的分数」和最终成绩不是一件事。一场都不可用时只报「未知」，不写成 0 分。
+
+it("头条：Σ 只累加终局可用场次，均分的分母是计划场数（与档案同源）", () => {
+  const gridPlan = gridPlanFixture();
+  // 网格按场轮转候选座位，所以 93 分居首的那一方不总是候选：整张 32 场下来均分 1.50。
+  const full = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
+  const whole = scoreHeadlineOf(full, gridPlan);
+  expect(whole.knownMatches).toBe(32);
+  expect(whole.countedMatches).toBe(gridPlan.matches.length);
+  expect(whole.totalPoints).toBe(48);
+  expect(whole.averagePoints).toBe(1.5);
+  // 数学自洽：均分 = 总分 / 分母。
+  expect(whole.averagePoints * whole.countedMatches).toBe(whole.totalPoints);
+
+  // 缺 4 场：分母**不变**（仍是 32 —— 那就是档案里的那个数），「终局可用几场」单独记一格。
+  const partial = scoreHeadlineOf(full.slice(0, 28), gridPlan);
+  expect(partial.knownMatches).toBe(28);
+  expect(partial.countedMatches).toBe(gridPlan.matches.length);
+  expect(partial.countedMatches * partial.averagePoints).toBe(partial.totalPoints);
+  // 分母恒等于计划场数：缩分母这件事在这里就写不出来（缺场时均分因此**变低**，不是变好看）。
+  expect(partial.averagePoints).toBeLessThan(whole.averagePoints);
+});
+
+it("头条文案带「第 N/3 次」与计划场数；缺场时把「终局可用几场」单独说清", () => {
+  const gridPlan = gridPlanFixture();
+  const full = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
+  expect(renderScoreHeadline(full, gridPlan, 2, 3)).toBe(
+    "本次总分 48（名次积分平均 1.50，按 32 场计，第 2/3 次）",
+  );
+  // 缺 4 场：分母仍是 32，缺的那几场在同一个括号里单独说——两个事实都要在。
+  const partial = renderScoreHeadline(full.slice(0, 28), gridPlan, 2, 3);
+  expect(partial).toContain("按 32 场计");
+  expect(partial).toContain("终局可用 28 场");
+  // 终局全缺：不补零、不给一个"0 分"的假成绩。
+  const noTerminal = full.map(withoutTerminal);
+  expect(renderScoreHeadline(noTerminal, gridPlan, 1, 3)).toContain("本次总分未知");
+  expect(renderScoreHeadline(noTerminal, gridPlan, 1, 3)).toContain("第 1/3 次");
+});
+
+it("总分的写法:整数原样、半数一位(`47.5` 不是 `47.50`),均分才是两位", () => {
+  // 总分是「Σ 每场名次积分」,场数与单场分值都固定,所以它只可能是整数或 x.5——两位小数在这一
+  // 格里没有信息量。头注一直这么写,而实现曾经是 `toFixed(2)`,于是 47.5 印成 47.50。
+  const gridPlan = gridPlanFixture();
+  const full = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
+  // 32 场四方并列第一 → 每场 (3+2+1+0)/4 = 1.5 分,总分 48(整数)。
+  expect(renderScoreHeadline(full, gridPlan, 1, 3)).toContain("本次总分 48（");
+  // 四方全并列的那一场:每方 1.5 分(区间均分),所以那一场的 Σ 就是 1.5 —— 半数,
+  // 印 `1.5` 而不是 `1.50`。
+  const first = gridPlan.matches[0]!;
+  const tied: TrialObservationLine[] = [
+    {
+      matchIndex: first.matchIndex,
+      delivered: 0,
+      captures: 0,
+      noScoreSource: true,
+      terminalSummary: terminalSummaryFixture(first.seed, "timeout", first.seats),
+    },
+  ];
+  expect(scoreHeadlineOf(tied, gridPlan).totalPoints).toBe(1.5);
+  const half = renderScoreHeadline(tied, gridPlan, 1, 3);
+  expect(half).toContain("本次总分 1.5（");
+  expect(half).not.toContain("1.50（");
+  // 均分仍走两位小数:它才是 `1.4583` 那一种,不是半数能表达的(1.5 / 32 = 0.047 → 0.05)。
+  expect(half).toContain("名次积分平均 0.05");
+});
+
+it("导航行说清落在哪个文件、分哪几节、怎么取某一节", () => {
+  const nav = renderObservationsNav("/workspace/.observations/2.md");
+  expect(nav).toContain("完整观测:/workspace/.observations/2.md");
+  for (const section of ["一、对差表", "二、逐场一行", "三、最差三场", "尾注"]) {
+    expect(nav).toContain(section);
+  }
+  // 尾注没有节标题（它是文件最后一段），导航说清这一点，不假装它是第四节。
+  expect(nav).toContain("末段是口径尾注");
+  expect(nav).toContain("tail");
+  expect(nav).toContain("sed -n");
 });
