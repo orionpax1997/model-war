@@ -118,14 +118,10 @@ const configOf = (overrides: Partial<ModelConfig> = {}): ModelConfig => ({
  *
  * `executor` 是假执行器(`pipeline` 正常会用真 bwrap,测试换掉它):这样「动作 → 观测」这一段
  * 可以在毫秒级钉住,而 `check` / `evaluate` 仍然走真的宿主服务(它们只读工作区与规则集)。
- */
-/**
- * 一句请求。
  *
- * 时钟取**固定值**,于是档案的 `generatedAt` 可断言、`atMs` 是确定的。但「固定」不是「停在
- * 过去」:它必须是一个**当下**的时刻,否则宿主 dispatcher 的会话墙钟(`deadlineAtMs` =
- * 起点 + 1800s)在第一次工具调用时就已经到点,而那种失败会以「evaluate 被拒」的面目出现,
- * 与被测的行为毫无关系。
+ * 时钟取**固定值**,于是档案的 `generatedAt` 可断言、`atMs` 是确定的。固定值在这里是安全的:
+ * 会话墙钟是**剩余量**口径(`BudgetClock` 从额度起算,退避期间停表),不靠「现在」与「起点」
+ * 的差——固定钟下剩余量永远等于总额度,不会把工具拒掉。
  */
 const FIXED_NOW = new Date();
 
@@ -541,6 +537,63 @@ it("总墙钟耗尽:已跑完的步留着,不判失败(终止与落档正交)", 
   // 墙钟用完与步数用完同一格:会话预算耗尽。
   expect(outcome.failure.classification).toBe("budget");
 });
+
+it("退避之后墙钟只有一把尺:loop 的读数与宿主「到点即拒」读同一个剩余量", async () => {
+  // 会话额度 60 s,而第一步那一次 429 退避吃掉了 **120 s 绝对时间**。退避不进 active 墙钟
+  // (`BudgetClock` 在退避期间停表),所以两件事必须同时成立:
+  // 1. loop 的回显说「还剩将近 60 s」;
+  // 2. 宿主工具面的到点判据读**同一个**剩余量,于是这一步的 `write` 照常执行。
+  //
+  // 曾经宿主持一个绝对 deadline(起点 + 额度),于是同一刻会给出互相矛盾的两个结论:
+  // 回显说「还剩 1 分」,而工具已经被「会话墙钟已到点」拒掉。模型只看得见回显,那种矛盾
+  // 它没有任何办法看出来——那正是「回显撒谎」里最坏的一类。
+  const root = mkRoot();
+  const workspaceDir = join(root, "ws");
+  mkdirSync(workspaceDir, { recursive: true });
+  const start = FIXED_NOW.getTime();
+  let clock = start;
+  const model = stubClient([
+    fail(new TransportError("被限流", { retryable: true, status: 429 })),
+    toolCall("write", JSON.stringify({ content: SCRIPT })),
+    toolOf("finish"),
+  ]);
+  const outcome = await withHostBash(
+    () => stepOk(),
+    () =>
+      generateOneModel(
+        requestWith(root, {
+          createClient: () => model,
+          workspaceDir,
+          maxSteps: 3,
+          totalWallClockMs: 60_000,
+          now: () => new Date(clock),
+          // 退避「等」了两分钟:绝对时间跨过额度,而预算那只表在停着。
+          sleep: async () => {
+            clock += 120_000;
+          },
+        }),
+        configOf(),
+      ),
+  );
+
+  expect(outcome.kind).toBe("failed");
+  if (outcome.kind !== "failed") return;
+  const [write, finish] = outcome.agent.steps;
+  expect(outcome.agent.steps).toHaveLength(2);
+  // ① 宿主没有把它当成「会话到点」拒掉:文件真的落下来了,而拒绝文案一个字都没有。
+  expect(write?.exitCode).toBe(0);
+  expect(write?.stderr ?? "").not.toContain("会话墙钟");
+  expect(readFileSync(join(workspaceDir, "script.ts"), "utf8")).toBe(SCRIPT);
+  // ② 回显的读数与那条判据同源:退避的那两分钟一格没进账。
+  const reading = /剩余墙钟 (\d+) 分 (\d{2}) 秒/u.exec(write?.stdout ?? "");
+  expect(reading).not.toBeNull();
+  const remainingSeconds = Number(reading?.[1]) * 60 + Number(reading?.[2]);
+  expect(remainingSeconds).toBeGreaterThanOrEqual(58);
+  expect(remainingSeconds).toBeLessThanOrEqual(60);
+  // ③ 而它确实是**退避之后**的读数:绝对时间已经跨过额度(否则 ② 只是「一开始就没走表」)。
+  expect(clock - start).toBeGreaterThan(60_000);
+  expect(finish?.exitCode).toBe(0);
+}, 30_000);
 
 it("总墙钟在调用**进行中**就能收口:慢调用被 abort,终止原因 wall-clock", async () => {
   // :预算是一项硬约束,而「等到步与步之间才发现」等于让一次调用随便超支

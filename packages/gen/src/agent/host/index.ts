@@ -5,8 +5,8 @@
  *
  * ```ts
  * const tools = createSessionTools({
- *   workspaceDir,                                     // bind 成 /workspace 的那个宿主目录
- *   deadlineAtMs: sessionStartedAt + sessionBudgetMs, // 会话墙钟的绝对到点时刻
+ *   workspaceDir,                                    // bind 成 /workspace 的那个宿主目录
+ *   remainingWallClockMs: () => budget.remainingMs(), // 会话墙钟的剩余量(退避期间停表)
  *   check: createCheckService({ root }),
  *   evaluate: createEvaluateService({ root, model, runId, plan: () => plan, trial }),
  *   probe: createProbeService({ root, model, plan: () => plan, probe: runTrialProbeScript }),

@@ -37,6 +37,9 @@
  * deadline。会话墙钟在这里:到点即拒,连执行都不开始——一个已经没时间跑 tsc 的会话,让 tsc
  * 跑起来再被杀掉,只会把「预算耗尽」写成一次莫名其妙的工具失败。
  *
+ * 这只表的**表盘不在本模块**:它读调用方递进来的剩余量(`remainingWallClockMs`),与 loop
+ * 那句「剩余墙钟 N 分」是同一个数。自算一个绝对 deadline 的话,两个读数会在退避之后分岔。
+ *
  * ── 为什么是工厂函数而不是模块级状态 ──
  * `evaluate` 的「三次」是**会话级**的。写成模块级全局,第二个会话会继承第一个会话的计数,而且
  * 并发跑两场会话时计数互相吃。所以每次会话 `createSessionTools(...)` 一次,状态封在闭包里。
@@ -188,8 +191,20 @@ const hasNoArguments = (argumentsJson: string): boolean => {
 export type SessionToolsOptions = {
   /** 这一步 bind 成 `/workspace` 的宿主目录:服务读的就是它里面的 `script.ts`。 */
   readonly workspaceDir: string;
-  /** 会话墙钟的**绝对**到点时刻(epoch ms)。宿主的唯一 deadline 判据。 */
-  readonly deadlineAtMs: number;
+  /**
+   * 会话墙钟**还剩多少毫秒**:宿主到点判据的唯一输入。
+   *
+   * ── 为什么是剩余量,不是绝对 deadline ──
+   *
+   * 会话墙钟是**active 口径**:退避等待期间停表(那是重试层的口径——退避是测量条件的抗噪
+   * 设置,不是模型的耗时)。一个绝对到点时刻表达不了停表,于是同一个会话里会有两把尺:loop
+   * 的回显说「还剩 5 分」(它读停过表的剩余量),而这里按绝对时刻判「已到点」把工具拒掉。
+   * 模型只看得见回显,那种矛盾它没有任何办法看出来——这正是「回显撒谎」里最坏的一类。
+   *
+   * 所以本模块**不自己算时钟**:调用方把它的那只表的剩余量递进来,两处读的是同一个数
+   * (`pipeline.ts` 传的是 `budget.remainingMs()`,与 loop 的 `activeElapsedMs` 同源)。
+   */
+  readonly remainingWallClockMs: () => number;
   readonly check: CheckService;
   readonly evaluate: EvaluateService;
   /**
@@ -210,8 +225,6 @@ export type SessionToolsOptions = {
   readonly evaluateLimit?: number;
   /** `probe` 的会话上限;缺省 `PROBE_CALL_LIMIT`(5)。与 `evaluate` 的额度互不侵占。 */
   readonly probeLimit?: number;
-  /** 时钟注入缝(单测用)。缺省 `Date.now`。 */
-  readonly now?: () => number;
 };
 
 /**
@@ -237,7 +250,7 @@ export type SessionTools = {
   readonly finishRequested: () => boolean;
   /** 会话墙钟是否已到点。 */
   readonly expired: () => boolean;
-  /** 距到点还剩多少毫秒(已过期时为 0)。 */
+  /** 会话墙钟还剩多少毫秒(已到点时为 0)。与 `expired()` 读同一个数。 */
   readonly remainingMs: () => number;
 };
 
@@ -252,21 +265,22 @@ const refusal = (exitCode: number, stderr: string): ToolOutcome => ({
 /**
  * 造一个会话的工具面。
  *
- * `deadlineAtMs` 由调用方算(会话起点 + 总墙钟预算);本模块只比对,不定义那个预算的取值——
- * 它是会话级预算的键,真源不在这一票。
+ * 会话墙钟的**读数与到点判据是同一个函数**(`options.remainingWallClockMs`):本模块不拥有那只
+ * 表,也不定义那个预算的取值——它只回答「现在该拒了吗」。
  */
 export const createSessionTools = (options: SessionToolsOptions): SessionTools => {
   const limit = options.evaluateLimit ?? EVALUATE_CALL_LIMIT;
   const probeLimit = options.probeLimit ?? PROBE_CALL_LIMIT;
   // 写通路的缺省实现:它们只读 `workspaceDir`,所以“不传就用真的”在这里不是直觉而是事实。
   const file = options.file ?? { write: writeScript, edit: editScript };
-  const now = options.now ?? Date.now;
   let evaluateCalls = 0;
   let probeCalls = 0;
   let finish = false;
 
-  const expired = (): boolean => now() >= options.deadlineAtMs;
-  const remainingMs = (): number => Math.max(0, options.deadlineAtMs - now());
+  // 两个读数读的是**同一个数**:`expired()` 就是「剩余为 0」。它们说两个口径的话会造出
+  // 「回显说还有 5 分、工具已经被拒」那一类模型看不见的矛盾(见 `remainingWallClockMs` 的头注)。
+  const remainingMs = (): number => Math.max(0, options.remainingWallClockMs());
+  const expired = (): boolean => remainingMs() <= 0;
 
   const dispatch = async (step: number, call: ToolCall): Promise<ToolOutcome> => {
     // 白名单 = 声明减 `bash`(`find` 而不是 `includes`,因为它同时完成类型窄化)。

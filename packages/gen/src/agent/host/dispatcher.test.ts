@@ -115,13 +115,19 @@ const callOf = (name: string, argumentsJson = "{}"): ToolCall => ({
  */
 const ask = (tools: SessionTools, call: ToolCall, step = 1) => tools.dispatch(step, call);
 
+/**
+ * 一个会话工具面。
+ *
+ * `remainingWallClockMs` 是**会话墙钟的剩余量**——宿主的到点判据与 loop 的读数读的就是它。
+ * 大多数用例给一段恒定的宽裕值;要判边界的用例注入一个可变闭包,于是「还剩 100 ms」与
+ * 「已经到点」是同一个会话的两个时刻,而不是两场会话。
+ */
 const session = (
   options: {
     readonly check?: CheckService;
     readonly evaluate?: EvaluateService;
     readonly probe?: ProbeService;
-    readonly deadlineAtMs?: number;
-    readonly now?: () => number;
+    readonly remainingWallClockMs?: () => number;
     readonly evaluateLimit?: number;
     readonly probeLimit?: number;
     /** 写通路的落点在它下面:要给真文件时就传一个真目录。 */
@@ -133,11 +139,10 @@ const session = (
   const probe = recorder();
   const tools = createSessionTools({
     workspaceDir: options.workspaceDir ?? "/tmp/ws",
-    deadlineAtMs: options.deadlineAtMs ?? 1_000_000,
+    remainingWallClockMs: options.remainingWallClockMs ?? (() => 1_000_000),
     check: options.check ?? okCheck(check),
     evaluate: options.evaluate ?? okEvaluate(evaluate),
     probe: options.probe ?? okProbe(probe),
-    now: options.now ?? (() => 0),
     ...(options.evaluateLimit === undefined ? {} : { evaluateLimit: options.evaluateLimit }),
     ...(options.probeLimit === undefined ? {} : { probeLimit: options.probeLimit }),
   });
@@ -278,10 +283,9 @@ describe("白名单", () => {
     // 那一步其实什么都没做。
     const bare = createSessionTools({
       workspaceDir: "/tmp/ws",
-      deadlineAtMs: 1_000_000,
+      remainingWallClockMs: () => 1_000_000,
       check: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
       evaluate: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
-      now: () => 0,
     });
     const outcome = await ask(bare, callOf("probe"));
     expect(outcome.exitCode).toBe(REFUSAL_EXIT_CODE);
@@ -361,10 +365,7 @@ describe("evaluate 的会话级配额", () => {
 
 describe("会话墙钟", () => {
   it("到点即拒:六个工具都零执行,`evaluate` 的计数也不消耗,`finish` 也不置位", async () => {
-    const { tools, check, evaluate, probe } = session({
-      deadlineAtMs: 1_000,
-      now: () => 1_000,
-    });
+    const { tools, check, evaluate, probe } = session({ remainingWallClockMs: () => 0 });
     expect(tools.expired()).toBe(true);
     expect(tools.remainingMs()).toBe(0);
     // 六个宿主工具一个都不例外:`write` / `edit` 也在这里,尽管它们只动宿主的工作区文件——
@@ -385,11 +386,12 @@ describe("会话墙钟", () => {
   });
 
   it("到点之前照跑;跨过那一刻之后当场转拒", async () => {
-    let clock = 900;
-    const { tools, check } = session({ deadlineAtMs: 1_000, now: () => clock });
+    let remaining = 100;
+    const { tools, check } = session({ remainingWallClockMs: () => remaining });
     expect(tools.remainingMs()).toBe(100);
+    expect(tools.expired()).toBe(false);
     expect((await ask(tools, callOf("check"))).exitCode).toBe(0);
-    clock = 1_001;
+    remaining = 0;
     const refused = await ask(tools, callOf("check"));
     expect(refused.exitCode).toBe(REFUSAL_EXIT_CODE);
     expect(refused.isError).toBe(true);
@@ -806,7 +808,7 @@ describe("write / edit:写通路归宿主,落点在 workspaceDir/script.ts", () 
     // 会话墙钟判在**名字与参数面之后、任何服务之前**:一个已经没时间继续的会话不该还在写盘。
     // 这一条与 `check` / `evaluate` 那一组同源,只是落点从「服务零调用」换成「文件不存在」。
     const workspaceDir = workspaceOf("write-expired");
-    const { tools } = session({ workspaceDir, deadlineAtMs: 1_000, now: () => 1_000 });
+    const { tools } = session({ workspaceDir, remainingWallClockMs: () => 0 });
     const outcome = await ask(tools, writeCall("const a = 1;\n"));
     expect(outcome.exitCode).toBe(REFUSAL_EXIT_CODE);
     expect(outcome.isError).toBe(true);
