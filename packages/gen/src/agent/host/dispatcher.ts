@@ -9,6 +9,14 @@
  *
  * 三条任一不成立,就回一份 `isError: true` 的结果且**真执行函数一次都不调**。
  *
+ * ── 计数在调用之前,但「编译不过」这一档会退回来 ──
+ *
+ * 两个计数都在 `await` 服务**之前** +1:一次**尝试**就是一次调用,否则「让服务失败」就成了一条
+ * 刷额度的路。但「服务跑过了没」与「它会成不会成」是两件事:探针的**编译不过**那一档连子进程
+ * 都没起,它是模型下一轮能用 `check` 改掉的**产物**失败。所以服务可以回一句
+ * `consumesQuota: false`,计数当场退回;抛错的服务没有这个机会(它会直接上到本文件的 catch),
+ * 于是「让服务抛错换免费额度」这条路照旧是死的。
+ *
  * ── 模型没有那条路径,而不是「敲不到别的路径」 ──
  *
  * 旧世界靠「沙箱里只有薄壳 + 薄壳只能打宿主」保住这条前提:模型能用 `sh` 语法绕过 PATH,能往
@@ -103,7 +111,8 @@ export const TOOL_USAGE = {
   probe:
     `用法:probe(不接受参数)——把当前 /workspace/script.ts 跑完整计划的前 ${String(PROBE_MATCH_LIMIT)} 场,` +
     "回每一条预算轨的最坏占用读数,每条带「占上限的 X%」与判定档(未越线 / 贴边)," +
-    `带「第 N/${String(PROBE_CALL_LIMIT)} 次」,计一步、占用一次探针额度。`,
+    `带「第 N/${String(PROBE_CALL_LIMIT)} 次」,计一步、占用一次探针额度` +
+    "(编译不过那一次除外:那一发不扣)。",
   evaluate:
     "用法:evaluate(不接受参数)——把当前 /workspace/script.ts 送去跑一次完整评测," +
     "回本次总分与名次积分平均的头条、聚合对差表,以及一行指向完整观测里逐场一行与最差三场的导航," +
@@ -321,16 +330,25 @@ export const createSessionTools = (options: SessionToolsOptions): SessionTools =
         if (probeCalls >= probeLimit) {
           return refusal(REFUSAL_EXIT_CODE, PROBE_QUOTA_EXHAUSTED_MESSAGE);
         }
-        // 计数发生在调用之前,理由与 `evaluate` 逐字相同(见下一格):一次**尝试**就是一次调用,
-        // 否则「让服务失败」就成了一条刷额度的路。
+        // 计数先 +1,理由与 `evaluate` 逐字相同(见下一格):一次**尝试**就是一次调用,否则
+        // 「让服务失败」就成了一条刷额度的路。退回来的那一条就在下面(只有 `consumesQuota: false`)。
         probeCalls += 1;
         // 第几次与上限交给服务:成功回显要带「第 N/5 次」,否则模型只有在被拒的那一刻才知道
         // 自己还剩几次(额度用完之前它全程看不见)。
-        return await probe({
+        const outcome = await probe({
           workspaceDir: options.workspaceDir,
           call: probeCalls,
           limit: probeLimit,
         });
+        // ── 唯一的退额度出口:服务说「这一发没真的探」──
+        //
+        // 编译不过那一档在服务内部返回(`probe-service.ts`),它连子进程都没起,而它是模型下一轮
+        // 用 `check` 就能改掉的**产物**失败。先扣后退与「不扣」在回显上等价,但在判据上不等价:
+        // 「让服务抛错」仍然花掉一次额度(那条反例在下面的用例里),而「编译不过」不花。
+        // 两者的分界线是**服务有没有真的跑过一次探针**,判据的载体是 `consumesQuota: false`——
+        // 它不是一枚开关,是服务在唯一一个说得清的档上写的一次单向声明(缺席 = 算)。
+        if (outcome.consumesQuota === false) probeCalls -= 1;
+        return outcome;
       }
       case "evaluate": {
         if (evaluateCalls >= limit) {

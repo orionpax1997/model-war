@@ -61,6 +61,14 @@ export const PROBE_NEAR_LIMIT_RATIO = 0.8 as const;
  * 与 `EVALUATE_CALL_LIMIT` 同一条纪律:**计数发生在调用之前**(一次尝试就是一次调用),
  * 否则"让服务失败"就成了一条刷额度的路。判据在 `packages/gen/src/agent/host/dispatcher.ts`。
  *
+ * ── 一个例外:编译不过这档退额度 ──
+ *
+ * 「调用之前计数」防的是「让服务抛错换免费额度」。**编译不过**不是那一类:它不抛错,
+ * 是服务自己回了「这份脚本编不出产物,探针根本没跑」——模型下一轮用 `check` 就能把它改掉。
+ * 所以那一档由服务在回执上写 `consumesQuota: false`,dispatcher 把计数退回去。
+ * 档位的划分与理由写在 `probe-service.ts` 的文件头注;这里只点明它与本常量上面那条
+ * 「计数在调用之前」不矛盾:分界线是**服务有没有真的跑过一次探针**,不是“服务成没成”。
+ *
  * 它与 `evaluate` 的额度**互不侵占**:探针不产出候选、不写观测、不占那三次里的任何一次。
  */
 export const PROBE_CALL_LIMIT = 5 as const;

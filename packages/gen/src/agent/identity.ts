@@ -129,7 +129,11 @@ export type HarnessManifest = {
   readonly sandboxArgv: readonly string[];
   readonly network: "unshared" | "present";
   /**
-   * 配额。三格都是**计数发生在调用之前**的同一个判据(超限即拒、真执行函数零调用)。
+   * 配额。三格的计数判据是**调用之前**那一同一个(超限即拒、真执行函数零调用)。
+   *
+   * 一个已知的例外:`probe` 的**编译不过**那一档不占额度(服务回 `consumesQuota: false`,
+   * dispatcher 把计数退回去)。它不进清单里单独一格:`probe` 的额度仍然是本格那个数,
+   * 「哪一档不花它」属于回显语义(与描述同档),不是额度取值。
    *
    * `probe` 与 `evaluate` 互不侵占:探针不产出候选、不占那三次里的任何一次。
    */
