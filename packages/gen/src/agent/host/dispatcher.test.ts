@@ -515,6 +515,10 @@ describe("probe 的会话级配额", () => {
   });
 
   it("服务抛错的那一次也算用掉了探针额度", async () => {
+    // ⚠️ 这条反例是**判据本身**,不是实现细节:计数发生在 `await probe(...)` 之前,
+    // 所以「让服务抛错」换不来一次免费额度。它与下面「编译不过不扣额度」共享同一道分界:
+    // 退额度只给**服务自己说出「这一发没真的探」**的那一档(`consumesQuota: false`),
+    // 而抛错的服务根本没机会说——它会直接上到 dispatcher 的 catch。
     const failing: ProbeService = async () => {
       throw new Error("网格起不来");
     };
@@ -524,6 +528,77 @@ describe("probe 的会话级配额", () => {
     expect(outcome.isError).toBe(true);
     expect(outcome.stderr).toContain("网格起不来");
     expect(tools.probeCalls()).toBe(1);
+  });
+
+  /**
+   * s17:一次**编译不过**的 probe 之后,额度读数仍是「第 1/5 次」。
+   *
+   * ── 这一条与上一条的分界是什么 ──
+   *
+   * 上一条是**基础设施异常**(服务抛错):它必须继续花掉额度,否则「让服务失败」就是一条
+   * 刷额度的路(`dispatcher.ts` 那格注释的理由)。这一条是**模型能自己修的产物失败**:
+   * 服务连子进程都没起就回了「编译不过」,额度不应该被它烧掉。
+   *
+   * ── 判据为什么落在「额度读数」而不是内部计数器 ──
+   *
+   * 模型能看见的只有两个数:`probeCalls()` 这个读数(它下一轮真探时收到的「第 N/5 次」)与
+   * 回执里的那句话。所以断言这两处:编译不过之后下一发真探仍然是 1,而不是 2。
+   */
+  it("一次编译不过的 probe 不扣额度:下一发真探仍是第 1/5 次(s17)", async () => {
+    const rec = recorder();
+    const ok = okProbe(rec);
+    // 第一发编译不过(服务自己声明「这一发没真的探」),之后的照旧。
+    let first = true;
+    const probe: ProbeService = async (request) => {
+      if (!first) return await ok(request);
+      first = false;
+      rec.calls += 1;
+      rec.requests.push({ workspaceDir: request.workspaceDir, call: request.call });
+      return {
+        exitCode: 1,
+        stdout: "",
+        stderr: "probe:提交的脚本编译不过,这一次不探;这一发不算。\n",
+        consumesQuota: false,
+      };
+    };
+    const { tools } = session({ probe });
+
+    expect((await ask(tools, callOf("probe"))).exitCode).toBe(1);
+    // 额度读数没动:编译不过那一次不算一次探针。
+    expect(tools.probeCalls()).toBe(0);
+
+    // 下一发真探拿到的是 1/5,不是 2/5——这就是模型读到的那一格。
+    expect((await ask(tools, callOf("probe"))).exitCode).toBe(0);
+    expect(rec.requests.map((request) => request.call)).toEqual([1, 1]);
+    expect(tools.probeCalls()).toBe(1);
+  });
+
+  it("编译不过不扣额度不会成为刷额度的路:连 6 发都编译不过之后额度的仍未消耗", async () => {
+    // 反方向:退额度只退**那一次真的没探的那一发**。编译不过本身确实什么也没跑(0.5s 的 tsc),
+    // 所以连着六发都是它时额度一格没动是**对的**——它不是一条能吃时间的路(探针 21.6 s 发生在
+    // 后面那一半,而那一半没跑),下面的断言同时钉住「服务确实被叫了 6 次」:不是「被拒 5 次之后
+    // 第 6 次没执行」那种假绿。
+    const rec = recorder();
+    const compileFails: ProbeService = async (request) => {
+      rec.calls += 1;
+      rec.requests.push({ workspaceDir: request.workspaceDir, call: request.call });
+      return {
+        exitCode: 1,
+        stdout: "",
+        stderr: "probe:提交的脚本编译不过,这一次不探。\n",
+        consumesQuota: false,
+      };
+    };
+    const { tools } = session({ probe: compileFails });
+    for (let index = 0; index < PROBE_CALL_LIMIT + 1; index += 1) {
+      // 每一次都被受理、都真的叫了服务(回 exitCode 1 而不是额度用完的 isError 拒绝)。
+      const outcome = await ask(tools, callOf("probe"));
+      expect(outcome.isError).toBeUndefined();
+    }
+    // 服务被叫了 6 次,而每一次拿到的都是同一个「第 1/5 次」。
+    expect(rec.calls).toBe(PROBE_CALL_LIMIT + 1);
+    expect(new Set(rec.requests.map((request) => request.call))).toEqual(new Set([1]));
+    expect(tools.probeCalls()).toBe(0);
   });
 });
 

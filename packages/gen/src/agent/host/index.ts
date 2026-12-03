@@ -60,6 +60,7 @@ export {
 } from "./check-service.js";
 export {
   createProbeService,
+  type ProbeOutcome,
   type ProbeRequest,
   type ProbeService,
   type ProbeServiceDeps,

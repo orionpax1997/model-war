@@ -137,7 +137,7 @@ it("没有 `/workspace/script.ts` → 不编译、不跑,回一句可读的拒�
   expect(calls).toHaveLength(0);
 });
 
-it("编译不过 → 不跑,回最前面的几条 tsc 诊断(先用 check 修掉)", async () => {
+it("编译不过 → 不跑,回最前面的几条 tsc 诊断(先用 check 修掉),而且这一发不算额度", async () => {
   const calls: Array<{ artifactPath: string; matchLimit: number }> = [];
   const service = createProbeService(
     depsOf({ probe: recordingProbe(calls)(), compile: compileFail }),
@@ -147,6 +147,41 @@ it("编译不过 → 不跑,回最前面的几条 tsc 诊断(先用 check 修掉
   expect(outcome.stderr).toContain("编译不过");
   expect(outcome.stderr).toContain("error TS1005");
   expect(calls).toHaveLength(0);
+  // s17:编译不过白烧 1/5 额度。判据落在**外部可观察**的两处:
+  // ① 回执自己说「这一发不算额度」——模型读到的就是这句话,而不是自己去减 N/M;
+  // ② 服务交出 `consumesQuota: false`,dispatcher 据此把计数退回去(`dispatcher.test.ts`
+  //    里那条「一次编译不过的 probe 之后额度读数仍是第 1/5 次」是同一个判据的另一半)。
+  expect(outcome.stderr).toContain("这一发不算");
+  expect(outcome.stderr).toContain("额度仍是 0/5 次已用");
+  expect(outcome.consumesQuota).toBe(false);
+});
+
+it("算额度的那几档不写 `consumesQuota`:读数档 / 没有脚本 / 越线都照旧占一次", async () => {
+  // 反方向:「退额度」只给编译不过这一个档。它的载体是**缺席**(算)而不是 `true`——服务只
+  // 说得出「为什么这一发没真的探」时才声明,其余一律交给 dispatcher 的默认。
+  const noChargeable = [
+    await createProbeService(depsOf())({ workspaceDir: workspace(SOURCE), call: 1, limit: 5 }),
+    await createProbeService(depsOf())({ workspaceDir: workspace(), call: 1, limit: 5 }),
+    await createProbeService(
+      depsOf({ probe: () => ({ passed: false, stdout: "probe：已经越线。\n" }) }),
+    )({ workspaceDir: workspace(SOURCE), call: 1, limit: 5 }),
+  ];
+  for (const outcome of noChargeable) {
+    expect(outcome.consumesQuota, "只有编译不过那一档才退额度").toBeUndefined();
+  }
+});
+
+it("编译不过那一档的临期那句按「退过之后」的数算:不能把还剩两次说成只剩一次", async () => {
+  // 这一发不花额度,所以「还剩几次」是 `limit - (call - 1)`。若拿退之前的 `call` 去问
+  // `quotaLastChanceNote`,在边界上会多说一格——模型于是以为自己只剩最后一次,而它其实还有两次。
+  // 取 call = 5, limit = 5:退过之后已用 4/5,读数应该是「额度只剩最后一次机会」。
+  const service = createProbeService(depsOf({ compile: compileFail }));
+  const boundary = await service({ workspaceDir: workspace("x\n"), call: 5, limit: 5 });
+  expect(boundary.stderr).toContain("额度仍是 4/5 次已用");
+  // 拿 5/5 去问会得到「这是最后一次机会,用完就作废(再调会被直接拒)」——那句话在这一档里是假话:
+  // 这一发没花额度,下一发真探的才是最后一次。
+  expect(boundary.stderr).not.toContain("用完就作废");
+  expect(boundary.stderr).toContain("额度只剩最后一次机会");
 });
 
 it("越线(退出 1)不是 isError:它是一次跑完的工具调用,读数好坏在 stdout 里", async () => {
