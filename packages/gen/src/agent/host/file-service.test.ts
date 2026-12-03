@@ -690,6 +690,87 @@ describe("edit:异形参数归一", () => {
   });
 });
 
+describe("edit:纯删段(`newText` 是空串)", () => {
+  /** 497 行的样子:一段完整的多行块夹在别的内容之间,删掉它只该少那几行。 */
+  const source = [
+    "function loop(): void {",
+    "  const keepBefore = 1;",
+    "  // 这一段整块不要了",
+    "  const dead1 = 2;",
+    "  const dead2 = 3;",
+    "  // 上面那一段整块不要了",
+    "  const keepAfter = 4;",
+    "}",
+    "",
+  ].join("\n");
+
+  it("一块空 newText 删掉那一段,文件其余字节一个不动", async () => {
+    const dir = workspace(source);
+    const outcome = await editScript({
+      workspaceDir: dir,
+      edits: [
+        {
+          oldText:
+            "  // 这一段整块不要了\n  const dead1 = 2;\n  const dead2 = 3;\n  // 上面那一段整块不要了\n",
+          newText: "",
+        },
+      ],
+    });
+
+    const expected = [
+      "function loop(): void {",
+      "  const keepBefore = 1;",
+      "  const keepAfter = 4;",
+      "}",
+      "",
+    ].join("\n");
+    expect(outcome.isError).toBeUndefined();
+    expect(outcome.exitCode).toBe(0);
+    expect(readScript(dir)).toBe(expected);
+    // 「其余字节一个不动」不是巧合:替换区间落在原文上,没被覆盖的字节原样留着。
+    expect(readScript(dir)).toContain("  const keepBefore = 1;\n");
+    expect(readScript(dir)).toContain("  const keepAfter = 4;\n");
+    expect(outcome.stdout).toBe(editedEcho(1, expected));
+  });
+
+  it("删段与改行可以同一次调用:两块里一块空 newText、一块非空", async () => {
+    const dir = workspace(source);
+    const outcome = await editScript({
+      workspaceDir: dir,
+      edits: [
+        { oldText: "  const dead1 = 2;\n  const dead2 = 3;\n", newText: "" },
+        { oldText: "  const keepAfter = 4;", newText: "  const keepAfter = 5;" },
+      ],
+    });
+
+    expect(outcome.exitCode).toBe(0);
+    expect(readScript(dir)).toBe(
+      [
+        "function loop(): void {",
+        "  const keepBefore = 1;",
+        "  // 这一段整块不要了",
+        "  // 上面那一段整块不要了",
+        "  const keepAfter = 5;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("`oldText` 仍是空串时照旧拒:空 oldText 无从定位(与 newText 可以为空不是同一件事)", async () => {
+    const dir = workspace(source);
+    const before = readFileSync(scriptPath(dir));
+    const outcome = await editScript({
+      workspaceDir: dir,
+      edits: [{ oldText: "", newText: "x" }],
+    });
+
+    expect(outcome.isError).toBe(true);
+    expect(outcome.stderr).toContain("oldText 是空串");
+    expect(readFileSync(scriptPath(dir)).equals(before)).toBe(true);
+  });
+});
+
 describe("edit:归一失败是可读的失败,不是抛", () => {
   it("`edits` 是数字", async () => {
     const dir = workspace("const a = 1;\n");

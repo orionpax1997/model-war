@@ -110,7 +110,8 @@ try {
     }
     const tools = host.createSessionTools({
       workspaceDir: request.workspaceDir,
-      deadlineAtMs: Date.now() + 600000,
+      // 门禁只需要「会话还没到点」这一个事实:给一段宽裕的剩余量,不假装自己有一只表。
+      remainingWallClockMs: () => 600000,
       check: host.createCheckService({ root: repoRoot }),
       evaluate: host.createEvaluateService({
         root: repoRoot,

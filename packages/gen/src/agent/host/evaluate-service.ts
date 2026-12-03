@@ -25,8 +25,9 @@
  *
  * 常驻上下文只放三样:首行的**头条**(本次总分、名次积分平均与「第 N/3 次」)、聚合对差表
  * (座位 × 地图的八格)、以及一行指向完整观测的导航。逐场一行与最差三场的展开落
- * `/workspace/.observations/<n>.md`,模型按需读——那一行导航把四节怎么取写出来,于是「声明承诺
- * 三样、stdout 只给一样」那类不一致不再有藏身处。
+ * `/workspace/.observations/<n>.md`,模型按需读——那一行导航把三个编号节与**不编号的末段尾注**
+ * 怎么取写出来(`renderObservationsNav`,与那边逐字同源),于是「声明承诺三样、stdout 只给一样」
+ * 那类不一致不再有藏身处。
  *
  * 头条不是装饰:真档里模型把 `平均领土分 0.00` 读成垫底(那一格里没有「这次打了多少分」),
  * 又在还剩一次额度时不再 evaluate。两个症状的处方都落在同一行字上。
@@ -476,7 +477,7 @@ export const createEvaluateService = (deps: EvaluateServiceDeps): EvaluateServic
         return {
           exitCode: 1,
           stdout:
-            `evaluate: 拦下${reason === "" ? "" : ` · ${reason}`}\n` +
+            `evaluate:拦下${reason === "" ? "" : ` · ${reason}`}\n` +
             `${renderScoreHeadline(readings, plan, request.call, request.limit)}` +
             `${lastChanceTail(request.call, request.limit)}\n` +
             `${renderScoreSourceSummary(readings, plan, earlier)}\n` +
@@ -491,7 +492,7 @@ export const createEvaluateService = (deps: EvaluateServiceDeps): EvaluateServic
           // 首行是**可读的头条**:本次总分 + 名次积分平均 + 分母 + 第几次。旧文案是
           // `通过(32/32 场)`——那个「通过」与成绩混淆(R25 那次把 `平均领土分 0.00` 读成垫底,
           // 就是因为回显里没有任何一个分数),而「第几次」从来不在回显里(剩一次额度不用就是 R48)。
-          `evaluate: ${renderScoreHeadline(readings, plan, request.call, request.limit)}；` +
+          `evaluate:${renderScoreHeadline(readings, plan, request.call, request.limit)}；` +
           `预算未触限（${String(readings.length)}/${String(plan.matches.length)} 场）` +
           `${lastChanceTail(request.call, request.limit)}\n` +
           `${renderScoreSourceSummary(readings, plan, earlier)}\n` +

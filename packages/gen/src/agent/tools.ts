@@ -162,6 +162,7 @@ export const AGENT_TOOLS = [
       "在当前的 /workspace/script.ts 上做**多块替换**:同一份快照上先匹配全部块,任一块对不上则整个调用" +
       "零改写(不会留下半改的文件,你可以从同一份快照重试)。每块给 {oldText, newText}。改 script.ts 的" +
       "行就用它,不要用 bash 里的 sed -i:sed -i 不命中时静默成功、命中多处只改第一处,两种你都看不出来。" +
+      "删掉一整段就拿那几行当 oldText、newText 给空串:那一段整个被移除,文件里其余字节一个不动。" +
       "匹配先逐字,对不上再按行尾空白放宽一次(每行末尾的空格/制表、块两端多带或少带的空行不计较;" +
       "缩进一个不让,所以缩进要写对);每一级都要求恰好命中一处,命中多处不取第一处。" +
       "失败点名第几块与原因(block i: not found / matched 2x, ambiguous / overlaps),下一行再给定位提示" +
@@ -185,7 +186,10 @@ export const AGENT_TOOLS = [
                 description:
                   "要被换掉的原文,必须在文件里恰好命中一处;行尾空白与块两端的空行可以有不一致,缩进不行。",
               },
-              newText: { type: "string", description: "替换上去的新文本。" },
+              newText: {
+                type: "string",
+                description: "替换上去的新文本。给空串就是删掉这一段(那一块区间整个被移除)。",
+              },
             },
             required: ["oldText", "newText"],
             additionalProperties: false,
@@ -217,7 +221,7 @@ export const AGENT_TOOLS = [
       `${String(PROBE_CALL_LIMIT)} 次」;而不是只回过或不过。` +
       `**这不等于整张 ${String(TRIAL_MATCHES_PER_CANDIDATE)} 场网格通过**:` +
       `另 ${String(TRIAL_MATCHES_PER_CANDIDATE - PROBE_MATCH_LIMIT)} 场仍可能越线,evaluate 会照旧拦下。` +
-      "不收参数,计一步,不占 evaluate 的三次额度。",
+      "不收参数,计一步,不占 evaluate 的额度。",
     parameters: NO_PARAMETERS,
   },
   {
@@ -225,8 +229,9 @@ export const AGENT_TOOLS = [
     description:
       "把当前 /workspace/script.ts 送去跑一次完整评测(32 场)。回的第一行是**头条**:本次总分与名次积分平均," +
       `带「第 N/${String(EVALUATE_CALL_LIMIT)} 次」;然后是聚合对差表;最后一行指向 /workspace/.observations/<n>.md,` +
-      "逐场一行、最差三场与尾注都在那份文件的第二、三、四节(拿 sed -n 按节取)。" +
-      "不收参数,计一步,而且每个会话总共只有三次——这是你唯一能看见自己排第几的机会。",
+      "逐场一行在第二节、最差三场在第三节、口径尾注是最后那段(拿 sed -n 按节取,tail 取尾注)。" +
+      `不收参数,计一步,而且每个会话总共只有${String(EVALUATE_CALL_LIMIT)}次——` +
+      "这是你唯一能看见自己排第几的机会。",
     parameters: NO_PARAMETERS,
   },
   {
@@ -271,8 +276,9 @@ export const HOST_SERVICE_TOOLS: readonly ToolName[] = TOOL_NAMES.filter((name) 
  * 这个工具收不收 `arguments`。
  *
  * 三个收:`bash` 收 `{command}`、`write` 收 `{content}`、`edit` 收 `{edits: [{oldText, newText}]}`
- * (形状判据在 `action.ts` 的 `argumentsOf`)。另外四个(`check` / `probe` / `evaluate` / `finish`)
- * 做什么由「当前的 `/workspace/script.ts`」唯一决定,命令行没有可填的东西。带错了参数的那一次是
+ * (或顶层摊开的 `{oldText, newText}`;形状判据在 `action.ts` 的 `argumentsOf`)。另外四个
+ * (`check` / `probe` / `evaluate` / `finish`)做什么由「当前的 `/workspace/script.ts`」唯一决定,
+ * 命令行没有可填的东西。带错了参数的那一次是
  * 一条**被拒的请求**:不执行、不耗配额(判据在 action 层,与 `host/dispatcher.ts` 的参数面同源)。
  */
 export const acceptsArgumentsOf = (name: ToolName): boolean =>

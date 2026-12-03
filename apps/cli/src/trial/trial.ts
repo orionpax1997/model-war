@@ -434,7 +434,8 @@ export const probeReportOf = (options: {
       nearLimit: false,
     };
   }
-  const near = tracks.filter((track) => track.value >= track.limit * PROBE_NEAR_LIMIT_RATIO);
+  // 贴边档就是 `bandOf` 判成「贴边」的那些轨:比较式只写一处,不在这里再抄一遍。
+  const near = tracks.filter((track) => bandOf(track) === "贴边");
   if (near.length > 0) {
     const readings = near.map((track) => describeTrack(track, "label")).join("、");
     return {

@@ -215,7 +215,7 @@ const networkOutcome = async (workspaceDir: string): Promise<Outcome> => {
  * ── 它取代了旧版的「薄壳通道」那条判据 ──
  *
  * 旧版在沙箱里 `echo` 一次薄壳,断言宿主收到恰好一行 JSON——那条判据测的是 fd 3 本身,而 fd 3
- * 已整套删除(票 03)。换来的这条测的是**删除后的主张**:六个宿主工具(`write` / `edit` /
+ * 已整套删除。换来的这条测的是**删除后的主张**:六个宿主工具(`write` / `edit` /
  * `check` / `probe` / `evaluate` / `finish`)在沙箱里连名字都没有,`/bin` 的内容物与清单逐个相等。
  *
  * 它为什么不是空转:模型在沙箱里能敲的东西就是 `ls /bin` 的这份清单。少一个(清单说有、盘上没有)
