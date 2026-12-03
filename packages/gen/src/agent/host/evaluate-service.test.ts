@@ -191,7 +191,7 @@ describe("观测外置:stdout = 头条 + 对差表 + 一行导航", () => {
     // 夹具的终局事实是「四方并列第一」→ 每场 1.5 分 × 32 场 = 48，均分 1.50。
     // 「第 1/3 次」也在这一行：旧文案里没有任何次数信息，模型剩一次额度时不知道（R48）。
     expect(stdout.split("\n")[0]).toBe(
-      "evaluate: 本次总分 48（名次积分平均 1.50，按 32 场计，第 1/3 次）；预算未触限（32/32 场）",
+      "evaluate:本次总分 48（名次积分平均 1.50，按 32 场计，第 1/3 次）；预算未触限（32/32 场）",
     );
     // 「通过」这个与成绩混淆的判定词不再出现（spec 要求换成「预算未触限」）。
     expect(stdout).not.toContain("通过");
@@ -274,6 +274,53 @@ describe("观测外置:stdout = 头条 + 对差表 + 一行导航", () => {
     expect(
       readFileSync(join(dir, ".observations", "2.md"), "utf8").match(/Δ平均名次积分/g),
     ).toHaveLength(8);
+  });
+});
+
+describe("五档回显的前缀是同一个词:`evaluate:`(不带空格)", () => {
+  /**
+   * 五档:成功、拦下、缺场、编译不过、同一步重复提交。
+   *
+   * 一档带空格、四档不带时,模型扫一眼读到的「同一件事」有两种写法;更要紧的是它按前缀
+   * 切行(`grep '^evaluate:'` / `sed -n '/^evaluate:/p'`)时会漏掉一半档。这不是排版洁癖——
+   * 回显是模型唯一的读通道,前缀的写法就是它的列分隔符。
+   */
+  it("成功 / 拦下 / 缺场 / 编译不过 / 重复提交都用 `evaluate:` 起头", async () => {
+    const prefixOf = (text: string): string =>
+      text.split("\n")[0]?.slice(0, "evaluate:".length) ?? "";
+    const success = await createEvaluateService(depsOf())({
+      workspaceDir: workspace(SOURCE),
+      call: 1,
+      limit: 3,
+      step: 1,
+    });
+    const blocked = await createEvaluateService(
+      depsOf({
+        trial: completeGridTrial({ passed: false, stdout: "试跑未通过：第 3 场。\n" }),
+      }),
+    )({ workspaceDir: workspace(SOURCE), call: 1, limit: 3, step: 1 });
+    const incomplete = await createEvaluateService(
+      depsOf({ trial: completeGridTrial({ matches: 28 }) }),
+    )({ workspaceDir: workspace(SOURCE), call: 1, limit: 3, step: 1 });
+    const compileFailed = await createEvaluateService(depsOf({ compile: compileFail }))({
+      workspaceDir: workspace("x\n"),
+      call: 1,
+      limit: 3,
+      step: 1,
+    });
+    // 同一跑、同一步评两次:第二次是那条「已经评过一次了」的拒绝。
+    const root = installRoot();
+    const dir = workspace(SOURCE);
+    const repeatService = createEvaluateService(depsOf({ root }));
+    await repeatService({ workspaceDir: dir, call: 1, limit: 3, step: 2 });
+    const repeated = await repeatService({ workspaceDir: dir, call: 2, limit: 3, step: 2 });
+
+    for (const outcome of [success, blocked, incomplete, compileFailed, repeated]) {
+      const text = outcome.stdout !== "" ? outcome.stdout : outcome.stderr;
+      expect(prefixOf(text), text.split("\n")[0]).toBe("evaluate:");
+      // 反面:带空格那种写法一个都不许出现。
+      expect(text).not.toContain("evaluate: ");
+    }
   });
 });
 
@@ -375,14 +422,14 @@ describe("拒绝语义:不白花一次信息机会", () => {
     const outcome = await service({ workspaceDir: dir, call: 1, limit: 3, step: 1 });
     expect(outcome.exitCode).toBe(1);
     expect(outcome.submission).toBeUndefined();
-    expect(outcome.stdout).toContain("evaluate: 拦下 · 试跑未通过");
+    expect(outcome.stdout).toContain("evaluate:拦下 · 试跑未通过");
     // 拦下那一档同样带头条与次数:一次尝试就是一次调用,额度在那里也在走。
     expect(outcome.stdout).toContain("第 1/3 次");
     // 本服务自己的判定词里不出现「通过」：拦下那一行引的是试跑入口的原话（「试跑未通过：…」），
     // 那句话与 probe 的越线档逐字同源，不算我们的判定词；我们要拆掉的是 `evaluate:通过(N/N 场)`
     // 那种「跑完了 = 通过」的混淆。
     expect(outcome.stdout).not.toContain("evaluate:通过");
-    expect(outcome.stdout.trimStart().startsWith("evaluate: 拦下")).toBe(true);
+    expect(outcome.stdout.trimStart().startsWith("evaluate:拦下")).toBe(true);
     // 拦下的那一次同样给聚合对差表:模型要看见「拦下时这张网格长什么样」。
     expect(outcome.stdout).toContain("一、对差表");
   });

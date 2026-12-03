@@ -80,7 +80,7 @@ const okEvaluate =
       // 桩只搬一段形状真实的 stdout：真文案归 `evaluate-service.test.ts` 与
       // `evaluate-declaration.test.ts`（这里钉的是分派判据，不是文案）。
       stdout:
-        "evaluate: 本次总分 48（名次积分平均 1.50，按 32 场计，第 1/3 次）；预算未触限（32/32 场）\n",
+        "evaluate:本次总分 48（名次积分平均 1.50，按 32 场计，第 1/3 次）；预算未触限（32/32 场）\n",
       stderr: "",
     };
   };
@@ -752,7 +752,7 @@ describe("write / edit:写通路归宿主,落点在 workspaceDir/script.ts", () 
   });
 
   it("`edit` 的块有多余键时在执行侧就被点名(与声明面同一口径)", async () => {
-    // 票 02 曾写过「多余键不影响落盘」,而工具声明里那块写的是 `additionalProperties: false`:
+    // 曾经这里写过「多余键不影响落盘」,而工具声明里那块写的是 `additionalProperties: false`:
     // 同一个事实两个家。以声明面为准——多余键回一句可读的失败,不静默按两个键落盘。
     const workspaceDir = workspaceOf("edit-extra-key");
     const { tools } = session({ workspaceDir });

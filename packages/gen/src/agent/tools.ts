@@ -229,7 +229,7 @@ export const AGENT_TOOLS = [
     description:
       "把当前 /workspace/script.ts 送去跑一次完整评测(32 场)。回的第一行是**头条**:本次总分与名次积分平均," +
       `带「第 N/${String(EVALUATE_CALL_LIMIT)} 次」;然后是聚合对差表;最后一行指向 /workspace/.observations/<n>.md,` +
-      "逐场一行、最差三场与尾注都在那份文件的第二、三、四节(拿 sed -n 按节取)。" +
+      "逐场一行在第二节、最差三场在第三节、口径尾注是最后那段(拿 sed -n 按节取,tail 取尾注)。" +
       `不收参数,计一步,而且每个会话总共只有${String(EVALUATE_CALL_LIMIT)}次——` +
       "这是你唯一能看见自己排第几的机会。",
     parameters: NO_PARAMETERS,

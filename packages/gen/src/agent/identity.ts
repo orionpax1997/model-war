@@ -385,9 +385,14 @@ export const digestOf = (manifest: HarnessManifest): string =>
  * 那句也手写「不占三次额度」;两处都改成派生(`EVALUATE_CALL_LIMIT`)。模型的**额度一个字没变**,
  * 变的是那句话的惰性:上限抬到四次时,声明会自己跟上。
  *
+ * ⚠️ 这一版是**观测导航那一版**:`evaluate` 的声明与首条消息原先说「逐场一行、最差三场与尾注
+ * 都在第二、三、四节」,而渲染出来的观测只有三个**编号**节,尾注是不编号的末段——模型照着
+ * 「第四节」去 `sed -n` 取不到任何东西。声明改成与 `renderObservationsNav` 逐字同义(第二节 /
+ * 第三节 / 最后那段尾注)。描述是模型读到的那层字节,所以这一处措辞变了就断代。
+ *
  * 票 07 的五场真会话必须附上**这一个数**:工具面或提示词任何一处再动,它们就全部作废。
  */
-export const HARNESS_DIGEST = "cdd0641588ac19801fa0583a60181c531875aa0b05881d165a03e6c2477cc5d6";
+export const HARNESS_DIGEST = "1ef35811185c97350e579ee4699bf391e8c257b05b200670a6511f46377dfe61";
 
 /** 现算的身份:`harnessVersion` + `harnessDigest`,落进档案的就是这两个。 */
 export const harnessIdentity = (): { version: string; digest: string } => ({

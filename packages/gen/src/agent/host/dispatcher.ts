@@ -311,7 +311,7 @@ export const createSessionTools = (options: SessionToolsOptions): SessionTools =
         // 摊开把**模型的键**放到了宿主键后面:模型给 `{"edits": […], "workspaceDir": "/x"}`
         // 时,后者覆盖宿主的工作区路径,于是「入参里没有路径这一格」这条防护在执行侧被自己
         // 绕过(`write` 那条只取 `content`,一直是对的)。所以三格逐字点名:`edits` 与摊在顶层
-        // 的 `oldText` / `newText`——票 02 的异形归一仍然在服务里做,只是它拿到的**只有这三格**,
+        // 的 `oldText` / `newText`——异形归一仍然在服务里做,只是它拿到的**只有这三格**,
         // 再也拿不到路径。三格都可以缺席(undefined),服务侧的 `normalizeEdits` 会回一条可读的失败。
         return await file.edit({
           workspaceDir: options.workspaceDir,
