@@ -1465,13 +1465,16 @@ it("旗梯:整份写入远超单步观测上限也不被拒,回显仍是短句(�
   expect(step?.exitCode).toBe(0);
   expect(step?.toolCall).toEqual({ name: "write", argumentsJson: args });
   expect(readFileSync(join(workspaceDir, "script.ts"), "utf8")).toBe(content);
-  // ② 回显是**读数**：只有那一句，字节数远小于上限，因此这一步**没有**触发截断告示。
+  // ② 回显是**读数**：两行（读数 + 版本指纹），字节数远小于上限，因此这一步**没有**触发截断告示。
   const stdout = step?.stdout ?? "";
-  expect(stdout).toBe(
+  expect(stdout.split("\n")).toHaveLength(3);
+  expect(stdout.split("\n")[0]).toBe(
     `Successfully wrote /workspace/script.ts (${String(content.length)} chars, ${String(
       content.split("\n").length,
-    )} lines).\n`,
+    )} lines).`,
   );
+  // 首版（工作区里还没有 `script.ts`）：第二行明说无上一版可 diff，而不是谎报 0 差异。
+  expect(stdout).toContain("无上一版可 diff");
   expect(Buffer.byteLength(stdout, "utf8")).toBeLessThan(OBSERVATION_LIMITS.stdout.limitBytes);
   expect(stdout).not.toContain("观测被截断");
   // ③ 拿真的截断函数再判一次：这一串字节「本身就在上限之内」，所以落盘的 == 截断后的。

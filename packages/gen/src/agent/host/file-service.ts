@@ -46,13 +46,33 @@
  * 归一成 `{oldText,newText}[]` 再走匹配——**不在归一之前就拒**,因为形状怪不等于改法不成立。
  * 归一失败回一句可读的话(哪一项、缺哪一格):那是模型照着就能改的东西,不是宿主崩溃。
  *
- * ── 回显为什么这么短,以及为什么不回 diff ──
+ * ── 回显为什么是「量化指纹 + 差异量」,而不是 diff ──
  *
- * 回显的全部作用是让模型**不必再查一次**就敢发下一轮:`write` 回
- * `Successfully wrote … (N chars, M lines).`,`edit` 再多一个块数。就这么长。
- * 不回 diff 是有意的:pi 的 diff 是给**人**看的那一层(高亮、折叠、跳转),而这里唯一的读者
- * 是模型,它刚亲手写下 `oldText`/`newText`,diff 只是把同一份信息再讲一遍——而这份信息会
- * **永久留在后续每一轮历史里**(`history.ts` 逐字回传),正是本服务要压掉的那笔成本。
+ * 回显的全部作用是让模型**不必再查一次**就敢发下一轮。`write` 回两句:第一句是读数
+ * (`Successfully wrote … (N chars, M lines).`),第二句是**版本指纹**与**相对上一版的差异量**
+ * ——这一版的行数与 sha 短码、上一版的行数与 sha 短码、两次之间变了多少行(`+A/-R`),以及它
+ * 落在「局部改动 / 部分重写 / 整份重写」哪一档。`edit` 仍只多一个块数(它的入参本身就是改动
+ * 清单,见下)。
+ *
+ * 为什么 `write` 需要这一句而 `edit` 不需要:`edit` 的入参本身就是「改了哪几处」的清单,它
+ * 落完盘之后模型缺的只是「块数与新读数」;而 `write` 的入参是整份新内容,模型**唯一读不到**的
+ * 事实正是「这一版与上一版差在哪」——它手里没有上一版(上一版可能已经隔了好几轮、或者根本不在
+ * 上下文里)。实测里这笔缺失的代价很具体(48 步会话):同一个误诊下背靠背 `write` 两次、两次都
+ * 不知道自己究竟改了什么,随后十次回头用 `bash` 去把自己刚写下的东西找出来。
+ *
+ * 为什么是**量化**而不是 diff:这两句的大小与文件长度无关(行数是十进制数、sha 取 8 个十六进
+ * 制字符),一份 700 行的脚本落进来仍然是一行读数。真正的 diff 不是 O(1) 的:它与「改了多少」
+ * 成正比,而 `history.ts` 把每一步的观测**逐字**带进后续每一轮,于是那笔成本是**永久**的——一次
+ * 300 行的 diff 会在之后每一次请求里重付一遍。模型刚亲手写下新内容,它缺的从来不是「哪几行变
+ * 了」的原文(原文就在它上一条 assistant 消息里),而是「变了多少、值不值得再 check 一次」这个
+ * 判决依据;那恰好是一个数。pi 的 diff 则是给**人**看的那一层(高亮、折叠、跳转),两个读者的
+ * 带宽不同,不该共用一种形状。
+ *
+ * 「sha 相同」单独说一句,不回「变了 0 行」:两者在字节层面是同一件事,但前者让模型知道**这次
+ * `write` 一个字节都没改**(历史上这种白写不少),而不是「改了一点点但没数出来」。
+ *
+ * 首版(此前没有 `script.ts`)回「无上一版可 diff」:那是首轮冷启动的最正常一态,既不是错误也
+ * 不该谎报「0 差异」——谎报会让模型以为文件里已经有内容。
  *
  * ── 三条明确的「不做」 ──
  *
@@ -73,7 +93,7 @@ import { dirname, join } from "node:path";
 
 import type { ToolOutcome } from "@model-war/schema";
 
-import { SCRIPT_SOURCE_NAME } from "../../archive.js";
+import { SCRIPT_SOURCE_NAME, sha256Hex } from "../../archive.js";
 import { isRecord } from "../../record.js";
 import { WORKSPACE_SCRIPT_PATH } from "./check-service.js";
 
@@ -107,8 +127,9 @@ const targetOf = (request: FileServiceRequest): string =>
 /**
  * 回显里的 `(N chars, M lines)` 那一对数,两个口径都在这里定死。
  *
- * 落盘之后**不回头再读一次**去算这两个数:同一次调用里没有别人能改这份文件,重读只会多一次
- * 可以失败的系统调用,而它失败时该报什么并没有说法。
+ * 这两个数从**模型给的那一串**算,不从落盘后的文件重读一遍算:同一次调用里没有别人能改这份
+ * 文件,重读只会多一次可以失败的系统调用,而它失败时该报什么并没有说法。(`write` 确实会读一次
+ * 文件,但那一次读的是**写之前**的旧版,用来算差异量,与这两个数无关。)
  *
  * - `chars` = `content.length`,即 UTF-16 码元数,也就是 JS 字符串长度,**不是字节数**。模型
  *   数的是自己写下的字符;换成字节会让一份中文注释很多的脚本报出「比看见的多两倍」的数。
@@ -120,6 +141,99 @@ const measure = (content: string): { readonly chars: number; readonly lines: num
   chars: content.length,
   lines: content.split("\n").length,
 });
+
+/** 指纹里 sha 的短码长度(十六进制字符数)。8 字符已经远大于一次会话里可能出现的版本数,而它
+ * 与行数一起只占十几个字节:这是「O(1)」这个说法的具体形状。 */
+const SHA_SHORT_LENGTH = 8;
+
+/**
+ * 一版的指纹:`4 chars, 3 lines, sha 1a2b3c4d`。读数与 sha 同一个口径(`measure` 的 `chars` /
+ * `lines`),sha 是对**落盘的那串 UTF-8 字节**取一次 sha256 后取前 8 位——与档案里
+ * `sourceSha256`(`archive.ts` 的 `sha256Hex`)同一函数,所以模型看到的短码是长码的前缀,不是
+ * 另一种哈希。
+ */
+const fingerprint = (content: string): string => {
+  const { chars, lines } = measure(content);
+  return `${String(chars)} chars, ${String(lines)} lines, sha ${sha256Hex(content).slice(0, SHA_SHORT_LENGTH)}`;
+};
+
+/**
+ * 两份内容之间「变了多少行」:`+A/-R` 里那两个数。
+ *
+ * 口径是**行级最长公共子序列**:`新增 = 新版行数 − 公共行数`、`删除 = 旧版行数 − 公共行数`。
+ * 选它是因为它只给数、不给内容。行序不变而一行改一个字,它报 `+1/-1`(而不是「整份都变了」),
+ * 于是报告里那个分档(`局部改动 / 部分重写 / 整份重写`)对得上模型的直觉。
+ *
+ * 滚动一维表而不是二维:同一条式子,内存从 `O(n·m)` 降成 `O(m)`。行数是脚本尺度(典型几十到
+ * 千余行),这一步没有进入 pipe 输入量级——它省下的是**历史**的字节,不是 CPU 的字节。
+ *
+ * 「改一行」报 `+1/-1` 而不是 `+0/-0`:`added` 是「新版里有、旧版里没」的行数,不是行数差。
+ */
+const lineDiff = (
+  previous: string,
+  next: string,
+): { readonly added: number; readonly removed: number } => {
+  const before = previous.split("\n");
+  const after = next.split("\n");
+  const row = new Int32Array(after.length + 1);
+  for (let i = 1; i <= before.length; i += 1) {
+    let diagonal = 0;
+    for (let j = 1; j <= after.length; j += 1) {
+      const carried = row[j] ?? 0;
+      const up = row[j - 1] ?? 0;
+      row[j] = before[i - 1] === after[j - 1] ? diagonal + 1 : Math.max(carried, up);
+      diagonal = carried;
+    }
+  }
+  const common = row[after.length] ?? 0;
+  return { added: after.length - common, removed: before.length - common };
+};
+
+/**
+ * 差异量的大类。三档的词是给模型看的判决依据,阈值在这里定死(改它就是换 harness 的回显口径)。
+ *
+ * 判据是「**受影响的那一侧被换掉了多少**」——取两个比例的最大值:
+ * `removed / 旧版行数` 与 `added / 新版行数`。为什么要两侧都算而不只看一个:只看旧侧时
+ * 「42 行整份重写成 2 行」会被算成小幅(新侧只 2 行);只看新侧时「删得只剩一行」同理。取最大
+ * 值就是取「哪一侧被换得更彻底」,于是那一对真的报**整份重写**。
+ *
+ * 不看绝对行数而看比例:在 60 行的脚本里改 40 行是重写,在 600 行的脚本里改 40 行只是改了一
+ * 小块。`<= 1/4` 算局部改动,`<= 3/4` 算部分重写,再往上就是整份重写。
+ */
+const FULL_REWRITE_RATIO = 3 / 4;
+const LOCAL_EDIT_RATIO = 1 / 4;
+
+const differenceBand = (previous: string, next: string, added: number, removed: number): string => {
+  const ratio = Math.max(
+    removed / Math.max(1, previous.split("\n").length),
+    added / Math.max(1, next.split("\n").length),
+  );
+  if (ratio <= LOCAL_EDIT_RATIO) return "局部改动";
+  if (ratio <= FULL_REWRITE_RATIO) return "部分重写";
+  return "整份重写";
+};
+
+/**
+ * `write` 回显的第二句:**新版本的指纹 + 相对上一版的差异量**,或(首版)「无上一版」。
+ *
+ * 三条输出对应三种状态,不重叠也不遗漏:
+ * 1. `无上一版可 diff(这是首版)` —— 写前读不到旧文件(首轮冷启动),这是最正常的一态;
+ * 2. `与上一版逐字相同` —— 旧内容与新内容完全相等,回显就说这次一个字节都没改;
+ * 3. `上一版 (… sha …) → 这次 +A/-R 行(…),<分档>` —— 两个指纹 + 一个数 + 一个大类。
+ *
+ * 为什么第 2 条不回 `+0/-0 行`:它技术上正确但读起来像「改了一点点」;模型需要知道的是**白写了**。
+ */
+const versionReport = (previous: string | undefined, content: string): string => {
+  const current = fingerprint(content);
+  if (previous === undefined) return `version: ${current}(无上一版可 diff,这是首版)。`;
+  if (previous === content)
+    return `version: ${current}(与上一版逐字相同:这次 write 没改任何字节)。`;
+  const { added, removed } = lineDiff(previous, content);
+  return (
+    `version: ${current};上一版 (${fingerprint(previous)}) → ` +
+    `这次 +${String(added)}/-${String(removed)} 行(${differenceBand(previous, content, added, removed)})。`
+  );
+};
 
 /** 一条失败结果:`isError: true` + 退出码 1,文案进 `stderr`(与 dispatcher 的拒绝同形)。 */
 const failure = (stderr: string): ToolOutcome => ({
@@ -306,16 +420,32 @@ const blocksFailure = (findings: readonly string[]): ToolOutcome => {
  *
  * 自动建父目录(与 pi 的 `write` 同形):工作区在首轮可能还不存在子目录,而「先把目录造出来
  * 再写」是两句命令的事故面,不该由模型承担。
+ *
+ * 写之前读一次旧文件(这是本服务唯一一次回头读):它是「上一版」的全部来源,读不到就是首版。
+ * 读失败一律归为「还没有上一版」而不细分成错误码:工作区里这个文件的两种初始态(文件不存在、
+ * 父目录不存在)对模型的含义完全相同——都是「我是第一个写的」,而把 ENOENT / ENOTDIR 当两种
+ * 事报会把一个平常的首轮变成一句让人发慌的错误。
  */
 export const writeScript: WriteService = async (request) => {
   const target = targetOf(request);
+  let previous: string | undefined;
+  try {
+    previous = readFileSync(target, "utf8");
+  } catch {
+    previous = undefined;
+  }
+
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, request.content, "utf8");
 
   const { chars, lines } = measure(request.content);
   return {
     exitCode: 0,
-    stdout: `Successfully wrote ${WORKSPACE_SCRIPT_PATH} (${String(chars)} chars, ${String(lines)} lines).\n`,
+    stdout:
+      [
+        `Successfully wrote ${WORKSPACE_SCRIPT_PATH} (${String(chars)} chars, ${String(lines)} lines).`,
+        versionReport(previous, request.content),
+      ].join("\n") + "\n",
     stderr: "",
   };
 };

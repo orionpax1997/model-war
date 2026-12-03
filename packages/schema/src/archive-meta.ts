@@ -277,7 +277,8 @@ export type ArchiveStepAction =
    *
    * **v4 后续新增（不升版本）**。独立成档而不记成 `bash` 或 `none`：那是让档案说谎——新世界里
    * 没有一次 `bash -c` 跑过 `write`，而它确实写了一份文件。内容本身不进这一格：逐字字节的家
-   * 是 `steps[i].toolCall.argumentsJson`，落盘事实在 `steps[i].stdout`（`(N chars, M lines)`）。
+   * 是 `steps[i].toolCall.argumentsJson`，落盘事实在 `steps[i].stdout`（第一行 `(N chars, M lines)`，
+   * 第二行是版本指纹与相对上一版的差异量）。
    * v3 档**拒读**这一档（那时世界里没有这个工具）。
    */
   | { readonly kind: "write" }

@@ -354,13 +354,18 @@ export const digestOf = (manifest: HarnessManifest): string =>
  * 参数」,而 `tools.ts` 与上一段都写着「描述是协议的一部分:它进 digest」——那句话当时是假的:
  * 改一段模型每天读到的处方,digest 一个字节都不动。判据以那句头注为准,补上这一格。
  *
+ * ⚠️ 这一版是**write 回显可测量那一版**:`write` 的声明多了一句它成功后回什么——两行(读数 + 版本
+ * 指纹与相对上一版的差异量)。模型面对的世界多了一件事:写完当场就知道「这一版是什么、比上一版变
+ * 了多少」,而不是回头用 `bash` 去把自己刚写下的文件找回来。回显是模型读到的那一层字节(与描述
+ * 同档),所以同一个称号下的成绩跨越这个点不可直接比较。
+ *
  * `HARNESS_VERSION` **不动**:`tool-call/1.0` 说的是**协议形状**(一步一次原生工具调用),
  * 而工具面增删不改协议形状——仍然是「一步一个调用、恰好一次」。代号是给人看的叙事,它只该在
  * 协议换代时换。
  *
  * 票 07 的五场真会话必须附上**这一个数**:工具面或提示词任何一处再动,它们就全部作废。
  */
-export const HARNESS_DIGEST = "d995385fe07f292c776bf1a54886bec7f6e2cdc75104945594a57da8a90ab7bc";
+export const HARNESS_DIGEST = "7e154f4bcf9ef334525e9996bad4ddb508d9d1df5a38ae9068fd75aed075325d";
 
 /** 现算的身份:`harnessVersion` + `harnessDigest`,落进档案的就是这两个。 */
 export const harnessIdentity = (): { version: string; digest: string } => ({
