@@ -160,9 +160,14 @@ export const AGENT_TOOLS = [
     name: "edit",
     description:
       "在当前的 /workspace/script.ts 上做**多块替换**:同一份快照上先匹配全部块,任一块对不上则整个调用" +
-      "零改写(不会留下半改的文件,你可以从同一份快照重试)。每块给 {oldText, newText};失败会点名第几" +
-      "块与原因(block i: not found / matched 2x, ambiguous / overlaps),下一轮据此改那一块。" +
-      "**交叉或嵌套的块会报 overlaps;区间相接的相连块是允许的,不用合并。**成功回显带改了几块与新的 (N chars, M lines)。" +
+      "零改写(不会留下半改的文件,你可以从同一份快照重试)。每块给 {oldText, newText}。改 script.ts 的" +
+      "行就用它,不要用 bash 里的 sed -i:sed -i 不命中时静默成功、命中多处只改第一处,两种你都看不出来。" +
+      "匹配先逐字,对不上再按行尾空白放宽一次(每行末尾的空格/制表、块两端多带或少带的空行不计较;" +
+      "缩进一个不让,所以缩进要写对);每一级都要求恰好命中一处,命中多处不取第一处。" +
+      "失败点名第几块与原因(block i: not found / matched 2x, ambiguous / overlaps),下一行再给定位提示" +
+      "(第几行对不上、那行长什么样;缩进对不上时说两边各几个空格;歧义时各在哪几行),下一轮据此改那一块。" +
+      "**交叉或嵌套的块会报 overlaps;区间相接的相连块是允许的,不用合并。**成功回显带改了几块与新的 (N chars, M lines);" +
+      "靠行尾放宽命中的块另起一行点名是哪几块。" +
       "不收路径参数,计一步。",
     parameters: {
       type: "object",
@@ -170,11 +175,16 @@ export const AGENT_TOOLS = [
         edits: {
           type: "array",
           minItems: 1,
-          description: "要替换的块,按数组顺序在同一份快照上逐块匹配;每块都必须唯一命中。",
+          description:
+            "要替换的块,按数组顺序在同一份快照上逐块匹配;每块都必须恰好命中一处(逐字,或按行尾空白归一之后)。",
           items: {
             type: "object",
             properties: {
-              oldText: { type: "string", description: "要被换掉的原文,必须在文件里唯一匹配。" },
+              oldText: {
+                type: "string",
+                description:
+                  "要被换掉的原文,必须在文件里恰好命中一处;行尾空白与块两端的空行可以有不一致,缩进不行。",
+              },
               newText: { type: "string", description: "替换上去的新文本。" },
             },
             required: ["oldText", "newText"],
