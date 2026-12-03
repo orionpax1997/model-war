@@ -221,7 +221,7 @@ export const AGENT_TOOLS = [
       `${String(PROBE_CALL_LIMIT)} 次」;而不是只回过或不过。` +
       `**这不等于整张 ${String(TRIAL_MATCHES_PER_CANDIDATE)} 场网格通过**:` +
       `另 ${String(TRIAL_MATCHES_PER_CANDIDATE - PROBE_MATCH_LIMIT)} 场仍可能越线,evaluate 会照旧拦下。` +
-      "不收参数,计一步,不占 evaluate 的三次额度。",
+      "不收参数,计一步,不占 evaluate 的额度。",
     parameters: NO_PARAMETERS,
   },
   {
@@ -230,7 +230,8 @@ export const AGENT_TOOLS = [
       "把当前 /workspace/script.ts 送去跑一次完整评测(32 场)。回的第一行是**头条**:本次总分与名次积分平均," +
       `带「第 N/${String(EVALUATE_CALL_LIMIT)} 次」;然后是聚合对差表;最后一行指向 /workspace/.observations/<n>.md,` +
       "逐场一行、最差三场与尾注都在那份文件的第二、三、四节(拿 sed -n 按节取)。" +
-      "不收参数,计一步,而且每个会话总共只有三次——这是你唯一能看见自己排第几的机会。",
+      `不收参数,计一步,而且每个会话总共只有${String(EVALUATE_CALL_LIMIT)}次——` +
+      "这是你唯一能看见自己排第几的机会。",
     parameters: NO_PARAMETERS,
   },
   {

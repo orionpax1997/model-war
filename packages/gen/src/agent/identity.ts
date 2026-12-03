@@ -381,9 +381,13 @@ export const digestOf = (manifest: HarnessManifest): string =>
  * 而工具面增删不改协议形状——仍然是「一步一个调用、恰好一次」。代号是给人看的叙事,它只该在
  * 协议换代时换。
  *
+ * ⚠️ 这一版是**额度不再手抄那一版**:`evaluate` 的声明原本手写「总共只有三次」,`probe` 的
+ * 那句也手写「不占三次额度」;两处都改成派生(`EVALUATE_CALL_LIMIT`)。模型的**额度一个字没变**,
+ * 变的是那句话的惰性:上限抬到四次时,声明会自己跟上。
+ *
  * 票 07 的五场真会话必须附上**这一个数**:工具面或提示词任何一处再动,它们就全部作废。
  */
-export const HARNESS_DIGEST = "0dfe997eaa80dbe3b8648772b85bf8598c441e58445b324dcf78ae9ce61e0f2a";
+export const HARNESS_DIGEST = "cdd0641588ac19801fa0583a60181c531875aa0b05881d165a03e6c2477cc5d6";
 
 /** 现算的身份:`harnessVersion` + `harnessDigest`,落进档案的就是这两个。 */
 export const harnessIdentity = (): { version: string; digest: string } => ({
