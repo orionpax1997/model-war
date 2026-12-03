@@ -139,8 +139,11 @@ export const AGENT_TOOLS = [
     description:
       "把当前工作区的 /workspace/script.ts **整份覆盖**成本次给的 content。不传路径:工作区里只有这一个" +
       "固定文件,路径由宿主注入。旧内容一个字都不留——只想改几行请用 edit,那是唯一保留其余字节的写法。" +
-      "成功回显的形状是 Successfully wrote … (N chars, M lines).,写完立刻知道落盘后是什么形状,不必再" +
-      "回头 wc。不收路径参数,计一步。",
+      "成功回显两行:第一行是 Successfully wrote … (N chars, M lines).,第二行是这一版的版本指纹与相对上一版的" +
+      "差异量——version: <N chars, M lines, sha 短码>;上一版 (<…>) → 这次 +A/-R 行(局部改动 / 部分重写 /" +
+      "整份重写)。首版回 version: …(无上一版可 diff,这是首版),与上一版逐字相同时明说没改任何字节。" +
+      "这些就是「我这次到底改了什么」的全部读数,不必回头 wc 或 grep 把自己刚写的文件再找一遍。" +
+      "不收路径参数,计一步。",
     parameters: {
       type: "object",
       properties: {

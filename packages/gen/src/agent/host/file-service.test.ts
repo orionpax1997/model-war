@@ -7,7 +7,8 @@
  * 2. **同一份快照、全命中或零写入**——多块互不影响,任一块对不上则文件字节一个不变;
  * 3. **失败点名第几块 + 为何**(`not found` / `matched Kx, ambiguous` / `overlaps`),并且一条
  *    调用里报全部出问题的块;
- * 4. **回显是读数不是转储**——`N chars, M lines` 与落盘字节用同一条式子算,块数照实报。
+ * 4. **回显是读数不是转储**——`N chars, M lines` 与落盘字节用同一条式子算,块数照实报;`write`
+ *    再多一行「版本指纹 + 相对上一版的差异量」(行变动数与大类),它的大小与文件长度无关。
  *
  * 断言的只有外部可观察:文件字节、回显文本、`isError` / `exitCode`。不碰内部函数名与实现路径。
  */
@@ -19,6 +20,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { editScript, writeScript } from "./file-service.js";
+import { sha256Hex } from "../../archive.js";
 
 const workspaces: string[] = [];
 
@@ -43,10 +45,50 @@ const measureOf = (content: string): { readonly chars: number; readonly lines: n
   lines: content.split("\n").length,
 });
 
-const wroteEcho = (content: string): string => {
+/** 一版的指纹:与 `file-service.ts` 头注同一个形状(读数 + sha 前 8 位)。 */
+const fingerprintOf = (content: string): string => {
   const { chars, lines } = measureOf(content);
-  return `Successfully wrote /workspace/script.ts (${String(chars)} chars, ${String(lines)} lines).\n`;
+  return `${String(chars)} chars, ${String(lines)} lines, sha ${sha256Hex(content).slice(0, 8)}`;
 };
+
+/**
+ * `write` 的回显形状:第一行读数(与 `edit` 同源),第二行 `version:` 三态之一。
+ *
+ * 测试自己拼一份同形期望值不构成自证:两处的原材料(字数、行数、sha)都来自公开工具
+ * `sha256Hex`,差值由测试自己数出来。
+ */
+const wroteEcho = (content: string, versionLine: string): string => {
+  const { chars, lines } = measureOf(content);
+  return (
+    `Successfully wrote /workspace/script.ts (${String(chars)} chars, ${String(lines)} lines).\n` +
+    `${versionLine}\n`
+  );
+};
+
+/** 首版(此前没有 `script.ts`)。 */
+const firstWriteEcho = (content: string): string =>
+  wroteEcho(content, `version: ${fingerprintOf(content)}(无上一版可 diff,这是首版)。`);
+
+/** 与上一版逐字相同。 */
+const unchangedWriteEcho = (content: string): string =>
+  wroteEcho(
+    content,
+    `version: ${fingerprintOf(content)}(与上一版逐字相同:这次 write 没改任何字节)。`,
+  );
+
+/** 带差异量的那一态:`+A/-R 行(<大类>)`。 */
+const diffedWriteEcho = (
+  content: string,
+  previous: string,
+  added: number,
+  removed: number,
+  band: string,
+): string =>
+  wroteEcho(
+    content,
+    `version: ${fingerprintOf(content)};上一版 (${fingerprintOf(previous)}) → ` +
+      `这次 +${String(added)}/-${String(removed)} 行(${band})。`,
+  );
 
 const editedEcho = (blocks: number, content: string): string => {
   const { chars, lines } = measureOf(content);
@@ -64,7 +106,13 @@ describe("write:整份覆盖", () => {
     expect(outcome.isError).toBeUndefined();
     expect(outcome.exitCode).toBe(0);
     expect(outcome.stderr).toBe("");
-    expect(outcome.stdout).toBe(wroteEcho(content));
+    expect(outcome.stdout.split("\n")[0]).toBe(
+      `Successfully wrote /workspace/script.ts (${String(content.length)} chars, ${String(
+        measureOf(content).lines,
+      )} lines).`,
+    );
+    expect(outcome.stdout).toBe(firstWriteEcho(content));
+    expect(outcome.stdout).toContain("无上一版可 diff");
     expect(readScript(dir)).toBe(content);
 
     const bytes = readFileSync(scriptPath(dir));
@@ -94,6 +142,94 @@ describe("write:整份覆盖", () => {
     expect(outcome.exitCode).toBe(0);
     expect(existsSync(scriptPath(dir))).toBe(true);
     expect(readScript(dir)).toBe(content);
+  });
+});
+
+/**
+ * 一份 40 行的夹具脚本。用带编号的独立行而不是一段散文:差异量要能被测试自己数出来
+ * (`const v20 = 20;` 改成别的 → 恰好 +1/-1 行),而不是依赖于对某段真实的估摸。
+ */
+const FIXTURE_SCRIPT =
+  [
+    "// 夹具脚本",
+    ...Array.from({ length: 40 }, (_, index) => `const v${String(index)} = ${String(index)};`),
+  ].join("\n") + "\n";
+
+describe("write:回显带版本指纹与相对上一版的差异量", () => {
+  it("背靠背写两次:第二回显带上一版指纹与 +1/-1 行,而且与第一回显不同", async () => {
+    // 回归的是历史上那几对白烧的背靠背 `write`(s23/24、s41/42、s47/48):第二次写完,
+    // 模型**不知道自己这次改了什么**,于是回头用 bash 去把自己刚写下的东西找回来。
+    // 这条钉的就是那个缺失的读数:第二回显里同时有**两版指纹**与它们之间的差异量,而第一回显
+    // 只有「无上一版」。
+    const dir = workspace();
+    const first = await writeScript({ workspaceDir: dir, content: FIXTURE_SCRIPT });
+    expect(first.stdout).toBe(firstWriteEcho(FIXTURE_SCRIPT));
+    expect(first.stdout).toContain("无上一版可 diff");
+
+    const changed = FIXTURE_SCRIPT.replace("const v20 = 20;", "const v20 = 999;");
+    const second = await writeScript({ workspaceDir: dir, content: changed });
+
+    // 两行:第一行是读数(与 `edit` 同源),第二行是版本行。
+    expect(second.stdout).toBe(diffedWriteEcho(changed, FIXTURE_SCRIPT, 1, 1, "局部改动"));
+    expect(readScript(dir)).toBe(changed);
+
+    // 版本行与第一次不一样(否则「这次改了什么」还是不可读)。
+    const versionLineOf = (stdout: string): string => stdout.split("\n")[1] ?? "";
+    expect(versionLineOf(second.stdout)).not.toBe(versionLineOf(first.stdout));
+    // 第二回显里两个 sha 短码互不相同:上一版与这一版是两个指纹,不是一个指纹重复两遍。
+    const shas = [...versionLineOf(second.stdout).matchAll(/sha ([0-9a-f]{8})/gu)].map((m) => m[1]);
+    expect(shas).toHaveLength(2);
+    expect(shas[0]).not.toBe(shas[1]);
+    // 第一行仍然只报读数:sha 在第二行,不混进「读成文件大小」那一句。
+    expect(second.stdout.split("\n")[0]).not.toContain("sha");
+  });
+
+  it("内容一个字节没改的第二次 write:明说没改,不报 0 差异的伪读数", async () => {
+    const dir = workspace(FIXTURE_SCRIPT);
+    const outcome = await writeScript({ workspaceDir: dir, content: FIXTURE_SCRIPT });
+
+    expect(outcome.stdout).toBe(unchangedWriteEcho(FIXTURE_SCRIPT));
+    expect(outcome.stdout).toContain("没改任何字节");
+    // 反证:它不当成「局部改动 +0/-0」——那句话读起来像「改了一点点」,而事实是白写了一次。
+    expect(outcome.stdout).not.toContain("+0/-0");
+  });
+
+  it("三档大类看「被换掉了多少」:改几行是局部改动,整份变短是整份重写", async () => {
+    // 上一条的反面在这里:同一份 42 行的旧版,改成只剩两行时是**整份重写**——
+    // 「新行数小所以差异量小」那种算法会把它报成局部改动,于是模型会以为改了一小块。
+    const wholeRewriteDir = workspace(FIXTURE_SCRIPT);
+    const tiny = "export const tick = () => 1;\n";
+    const whole = await writeScript({ workspaceDir: wholeRewriteDir, content: tiny });
+    expect(whole.stdout).toBe(diffedWriteEcho(tiny, FIXTURE_SCRIPT, 1, 41, "整份重写"));
+
+    // 中间那一档:42 行里换掉 15 行 → 部分重写。
+    const partialDir = workspace(FIXTURE_SCRIPT);
+    const partial = FIXTURE_SCRIPT.replaceAll(
+      new RegExp(`const v(1[0-9]|2[0-4]) = \\1;`, "gu"),
+      "// 换掉了一行",
+    );
+    const partialOutcome = await writeScript({ workspaceDir: partialDir, content: partial });
+    expect(partialOutcome.stdout).toBe(
+      diffedWriteEcho(partial, FIXTURE_SCRIPT, 15, 15, "部分重写"),
+    );
+  });
+
+  it("回显的大小与文件长度无关:700 行的脚本也只回两行", async () => {
+    // 「为什么回量化而不回 diff」的可测一面:无论文件多长,回显就是那两行。
+    const big =
+      [
+        "// 大脚本",
+        ...Array.from({ length: 700 }, (_, i) => `const w${String(i)} = ${String(i)};`),
+      ].join("\n") + "\n";
+    const dir = workspace(big);
+    const outcome = await writeScript({
+      workspaceDir: dir,
+      content: big.replace("w699 = 699", "w699 = 1"),
+    });
+
+    expect(outcome.stdout.split("\n")).toHaveLength(3);
+    expect(outcome.stdout.length).toBeLessThan(300);
+    expect(big.length).toBeGreaterThan(10_000);
   });
 });
 
