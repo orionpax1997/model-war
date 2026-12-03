@@ -41,7 +41,12 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { PROBE_MATCH_LIMIT, type ToolOutcome, type TrialPlan } from "@model-war/schema";
+import {
+  PROBE_MATCH_LIMIT,
+  quotaLastChanceNote,
+  type ToolOutcome,
+  type TrialPlan,
+} from "@model-war/schema";
 
 import { SCRIPT_SOURCE_NAME } from "../../archive.js";
 import { compileScript, type CompileResult } from "../../compile.js";
@@ -104,7 +109,13 @@ export const createProbeService = (deps: ProbeServiceDeps): ProbeService => {
     // 两次拒绝也带「第 N/M 次」:一次**尝试**就是一次调用(dispatcher 的计数在调用之前),
     // 而 R48 那个症状是「还剩一次额度却不再用」——它看的是**每一次**回显,不只是成功的那次。
     // 与 `evaluate` 的每一档同口径(那里四个拒绝档都带)。
-    const turnNote = `（这是第 ${String(request.call)}/${String(request.limit)} 次探针）`;
+    //
+    // 只剩最后一次时改口成祈使(「现在不用就作废」):这句话的真源在 `@model-war/schema` 的
+    // `quota-note.ts`——成功那一档的同一句跑在 `apps/cli` 的子进程里,两处读同一份。
+    const lastChance = quotaLastChanceNote(request.call, request.limit);
+    const turnNote =
+      `（这是第 ${String(request.call)}/${String(request.limit)} 次探针` +
+      `${lastChance === "" ? "" : `：${lastChance}`}）`;
     let source: string;
     try {
       source = readFileSync(join(request.workspaceDir, SCRIPT_SOURCE_NAME), "utf8");

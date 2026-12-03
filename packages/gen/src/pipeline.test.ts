@@ -403,7 +403,8 @@ it("截断重试并入同一步:第二次成功就照常执行,attempts 记 2,�
   expect(outcome.kind).toBe("failed");
   if (outcome.kind !== "failed") return;
   expect(outcome.agent.steps).toHaveLength(1);
-  expect(outcome.agent.steps[0]?.stdout).toBe("README.md\n");
+  // 回显 = 真跑出来的输出 + 末尾那行预算读数（每一步都有，见 `loop.ts` 的 `budgetHint`）。
+  expect(outcome.agent.steps[0]?.stdout).toMatch(/^README\.md\n\n\[剩余墙钟 \d+ 分 \d{2} 秒 · /u);
   const log = JSON.parse(outcome.failure.generationLog[0]!) as {
     attempts: number;
     round: number;
@@ -1444,9 +1445,10 @@ it("旗梯:整份写入远超单步观测上限也不被拒,回显仍是短句(�
   expect(Buffer.byteLength(content, "utf8")).toBeGreaterThan(OBSERVATION_LIMITS.stdout.limitBytes);
   const args = `{ "content" : ${JSON.stringify(content)} }`;
   const model = stubClient([toolCall("write", args), toolOf("finish")]);
-  // `maxSteps` 故意给宽（20）：这一条要证明的是「大文件写入不被拒 + 回显是短句」，而不是
-  // 「剩余步数提示不存在」。压在 2 步会让「还剩 1 步」那句后缀落进 `stdout`，于是 ② 的等式
-  // 断言变成在测那句提示。桩只有两步（`write` → `finish`），剩下的步数到不了。
+  // `maxSteps` 故意给宽（20）：这一条要证明的是「大文件写入不被拒 + 回显是短句」，而
+  // **不是**「步数余得对不对」。压在 2 步会让处方落进压力档（`步数余 1 步` → 「现在就把手上
+  // 这版送去 evaluate」），于是 ② 的断言变成在测那句处方。桩只有两步（`write` → `finish`），
+  // 剩下的步数到不了——但读数本身**每一步都在**，所以 ② 只断言首行的形状，把末尾那行当事实。
   const outcome = await withHostBash(
     () => stepOk(),
     () =>
@@ -1465,16 +1467,19 @@ it("旗梯:整份写入远超单步观测上限也不被拒,回显仍是短句(�
   expect(step?.exitCode).toBe(0);
   expect(step?.toolCall).toEqual({ name: "write", argumentsJson: args });
   expect(readFileSync(join(workspaceDir, "script.ts"), "utf8")).toBe(content);
-  // ② 回显是**读数**：两行（读数 + 版本指纹），字节数远小于上限，因此这一步**没有**触发截断告示。
+  // ② 回显是**读数**：读数 + 版本指纹 + 预算读数，字节数远小于上限，因此这一步**没有**触发截断告示。
   const stdout = step?.stdout ?? "";
-  expect(stdout.split("\n")).toHaveLength(3);
-  expect(stdout.split("\n")[0]).toBe(
+  // 回显首行是 `write` 的读数,第二行是版本指纹(首版:明说无上一版可 diff,而不是谎报 0 差异),
+  // 末行是**预算读数**(每一步都有,见 `loop.ts` 的 `budgetHint`);文件形状与内容的那两条断言
+  // 在下面与上面,它们才是这一条用例要钉的东西。
+  const lines = stdout.split("\n");
+  expect(lines[0]).toBe(
     `Successfully wrote /workspace/script.ts (${String(content.length)} chars, ${String(
       content.split("\n").length,
     )} lines).`,
   );
-  // 首版（工作区里还没有 `script.ts`）：第二行明说无上一版可 diff，而不是谎报 0 差异。
-  expect(stdout).toContain("无上一版可 diff");
+  expect(lines[1]).toContain("无上一版可 diff");
+  expect(lines.at(-1)).toMatch(/^\[剩余墙钟 \d+ 分 \d{2} 秒 · 步数余 \d+ 步 \| /u);
   expect(Buffer.byteLength(stdout, "utf8")).toBeLessThan(OBSERVATION_LIMITS.stdout.limitBytes);
   expect(stdout).not.toContain("观测被截断");
   // ③ 拿真的截断函数再判一次：这一串字节「本身就在上限之内」，所以落盘的 == 截断后的。
