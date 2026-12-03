@@ -106,17 +106,30 @@ type ArgumentsVerdict =
   | { readonly kind: "ok"; readonly command?: string }
   | { readonly kind: "bad" };
 
-/** 「非空字符串」:声明里的 `content` / `oldText` / `newText` 都只写 `type: "string"`,空串在这里判坏。 */
+/**
+ * 「非空字符串」:`content` 与 `oldText` 空串在这里判坏——它们必须携带内容。
+ *
+ * `newText` **不在这条判据里**,理由见 `isEditBlock`。
+ */
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0;
 
-/** 一块替换的形状:恰好 `oldText` / `newText` 两个键,两个都是非空字符串(`additionalProperties: false`)。 */
+/**
+ * 一块替换的形状:恰好 `oldText` / `newText` 两个键(`additionalProperties: false`)。
+ *
+ * ── 为什么 `oldText` 非空而 `newText` 可以是空串 ──
+ *
+ * `oldText` 是**定位**:空串在文件里匹配每一处,无从定位,宿主侧还有一条专门的点名档。
+ * `newText` 是**替换上去的内容**,空串是一个完整的意思——「把这一段删掉」。声明里那一格写的是
+ * `type: "string"`,没有 `minLength`;判据比声明严就是「声明撒谎」:模型照着声明给空串,而它在
+ * 这一层被判成 `malformed-arguments`,连执行都到不了。纯删段(把十几行整段删掉)正是最常见的
+ * 行级改之一,所以这里放行,由宿主把那一块区间换成空字节。
+ */
 const isEditBlock = (value: unknown): boolean => {
   if (!isRecord(value)) return false;
   const keys = Object.keys(value);
-  return (
-    keys.length === 2 && isNonEmptyString(value["oldText"]) && isNonEmptyString(value["newText"])
-  );
+  const newText = value["newText"];
+  return keys.length === 2 && isNonEmptyString(value["oldText"]) && typeof newText === "string";
 };
 
 /**
@@ -126,8 +139,8 @@ const isEditBlock = (value: unknown): boolean => {
  * - `bash` 收 `{command}`,且 `command` 是**长度 > 0** 的字符串,不许多余键(声明里
  *   `additionalProperties: false`);
  * - `write` 收 `{content}`,且 `content` 是**长度 > 0** 的字符串,不许多余键;
- * - `edit` 收 `{edits}`,不许多余键;`edits` 的**每一项**恰好有 `oldText` / `newText` 两个键且两个
- *   都是非空字符串;
+ * - `edit` 收 `{edits}` 或**顶层摊开的** `{oldText, newText}`,不许多余键;`edits` 的**每一项**
+ *   恰好有 `oldText` / `newText` 两个键,`oldText` 非空、`newText` 可以是空串(空串 = 删掉那一段);
  * - 其余四个**不收参数**:对象必须为空。空串(`""` / 空白)按「没有参数」读——不少渠道对不收
  *   参数的工具给的就是空串,而把它判成坏 JSON 会把一条合法调用拒掉;
  * - 形状不符与 JSON 坏掉归**同一档**:对模型来说处方相同(照着声明重写一次),而分成两档只会
@@ -146,9 +159,13 @@ const isEditBlock = (value: unknown): boolean => {
  *
  * 而异形参数的**归一**(顶层 `oldText`/`newText`、`edits` 是 JSON 字符串、或是单个对象)不在本层,
  * 在宿主的 file-service 里做(它拿到原始 `argumentsJson` 后先归一、再走一次同一份形状判据)。
- * 所以这里认的是**归一等价的规范形状** `{edits: [...]}`,不重复实现归一的规则;只是为了让「只差
- * 一层归一」的调用不在这一层被拒,`edits` 只要是对象或字符串也放行——执行体自己会把它归一成
- * 数组再判。反过来说:`null` / 数字 / 布尔 / 空数组 / 块形状不符都判 `bad`,它们没有归一的路。
+ * 所以这里认的是**归一等价的两种顶层形状**:`{edits: [...]}` 与少包一层的 `{oldText, newText}`,
+ * 不重复实现归一的规则;只是为了让「只差一层归一」的调用不在这一层被拒,`edits` 只要是对象或
+ * 字符串也放行——执行体自己会把它归一成数组再判。反过来说:`null` / 数字 / 布尔 / 空数组 /
+ * 块形状不符都判 `bad`,它们没有归一的路。
+ *
+ * 顶层那种写法**必须恰好两个键**:「多余键」的拒绝与 `additionalProperties: false` 是同一句
+ * 话,放行归一等价不等于放行未知的键(模型写错键名时,静默当成没写比拒绝更糟)。
  */
 const argumentsOf = (tool: ToolName, argumentsJson: string): ArgumentsVerdict => {
   const trimmed = argumentsJson.trim();
@@ -183,6 +200,9 @@ const argumentsOf = (tool: ToolName, argumentsJson: string): ArgumentsVerdict =>
         ? { kind: "ok" }
         : { kind: "bad" };
     case "edit": {
+      // 顶层摊开的 `{oldText, newText}`:与 `{edits: […]} ` 并列的第二种顶层写法(异形参数),
+      // 归一在宿主侧。两键才收——第三键就是多余键,`additionalProperties: false` 的语义不丢。
+      if (isEditBlock(parsed)) return { kind: "ok" };
       if (keys.length !== 1) return { kind: "bad" };
       const edits = parsed["edits"];
       // 数组:逐项判规范块形状(空数组也是坏的:一次不改的调用没有意义)。
@@ -259,7 +279,8 @@ const REJECT_EXAMPLES: readonly RejectExample[] = [
     rejectedAt:
       "参数坏了:被拒的是 `arguments` 那串字节——它不是合法 JSON,或者形状不符合该工具的声明。" +
       '`bash` 只收 `{"command": "<一条命令串>"}`,`write` 只收 `{"content": "<整份文件内容>"}`,' +
-      '`edit` 只收 `{"edits": [{"oldText": "…", "newText": "…"}, …]}`,`check` / `probe` / ' +
+      '`edit` 收 `{"edits": [{"oldText": "…", "newText": "…"}, …]}`(或顶层摊开的 ' +
+      '`{"oldText": "…", "newText": "…"}`,两者都会走一次同样的判据),`check` / `probe` / ' +
       "`evaluate` / `finish` 不收参数(`{}` 或空)。",
     sample: `bash {"command": }`,
   },

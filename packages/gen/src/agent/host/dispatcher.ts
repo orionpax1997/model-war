@@ -122,7 +122,8 @@ export const TOOL_USAGE = {
     '只收 {"content": "<整份新内容>"},不传路径,计一步。',
   edit:
     "用法:edit——在当前的 /workspace/script.ts 上做多块替换。" +
-    '只收 {"edits": [{"oldText": "…", "newText": "…"}, …]},不传路径,计一步;' +
+    '收 {"edits": [{"oldText": "…", "newText": "…"}, …]}(顶层摊开的 ' +
+    '{"oldText": "…", "newText": "…"} 也认,那是同一块少包一层),不传路径,计一步;' +
     "同一份快照上全部块命中才落盘,任一块对不上则零改写。",
   finish:
     "用法:finish(不接受参数)——收工。调用它之后不会有下一轮:会话在这一步结束," +

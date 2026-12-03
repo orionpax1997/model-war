@@ -82,6 +82,50 @@ it("edit:规范形状 `{edits: [{oldText, newText}, …]}` 过,异形形状也�
   });
 });
 
+it("edit:顶层摊开的 `{oldText, newText}` 是合法形状,放行到宿主归一(不在这一层拒)", () => {
+  // 少包一层是渠道上真的会出现的一种写法(pi 的 `prepareEditArguments` 就归一它)。在这一层
+  // 判 `bad` 的后果是**这一步没有动作**:模型拿一条通用纠正、计一步,而它写的改法其实完全成立。
+  expect(
+    parseAction([call("edit", { oldText: "const a = 1;", newText: "const a = 2;" })]),
+  ).toMatchObject({ kind: "ok", tool: "edit" });
+  // 但**多余键**仍然拒:`additionalProperties: false` 的语义不因为放行异形而归零。
+  // 摊开与 `edits` 并存也是多余键(声明里顶层只有 `edits` 一格):服务侧那条「两块都认」是
+  // 执行侧契约更宽,不是这一层的判据。
+  expect(
+    rejectOf(
+      parseAction([
+        call("edit", { edits: [{ oldText: "a", newText: "b" }], oldText: "c", newText: "d" }),
+      ]),
+      "malformed-arguments",
+    ).correction,
+  ).toContain("`edit` 时给的 arguments");
+  expect(
+    rejectOf(
+      parseAction([call("edit", { oldText: "a", newText: "b", path: "/etc/passwd" })]),
+      "malformed-arguments",
+    ).correction,
+  ).toContain("`edit` 时给的 arguments");
+});
+
+it("edit:纯删段(`newText` 是空串)是合法形状——声明里那一格没有 `minLength`", () => {
+  // 判据比声明严就是「声明撒谎」:模型照着 `{type: "string"}` 给空串,而这一层把它判成
+  // `malformed-arguments`,连宿主都到不了。删掉一整段是最常见的行级改之一。
+  expect(
+    parseAction([call("edit", { edits: [{ oldText: "a\nb\n", newText: "" }] })]),
+  ).toMatchObject({ kind: "ok", tool: "edit" });
+  expect(parseAction([call("edit", { oldText: "a", newText: "" })])).toMatchObject({
+    kind: "ok",
+    tool: "edit",
+  });
+  // `oldText` 仍然必须非空:空串在文件里匹配每一处,无从定位。
+  expect(
+    rejectOf(
+      parseAction([call("edit", { edits: [{ oldText: "", newText: "x" }] })]),
+      "malformed-arguments",
+    ).correction,
+  ).toContain("`edit` 时给的 arguments");
+});
+
 // ── 拒绝路径 ────────────────────────────────────────────────────────────────
 
 it("零次调用:只说了话,纠正消息说清「一次都没有」", () => {

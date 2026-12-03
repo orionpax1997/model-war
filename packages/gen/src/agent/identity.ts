@@ -370,13 +370,20 @@ export const digestOf = (manifest: HarnessManifest): string =>
  * 相同,模型第一下容易对不上,对不上一次就退回肌肉记忆。**承诺面变了就是世界变了**:同一个称号下,
  * 一手「对不上就失败」和一手机「行尾不一致也能对上」的成绩不可直接比较。
  *
+ * ⚠️ 这一版是**`edit` 的参数面与声明对齐那一版**:`edit` 的声明多了两句模型照得着的话——
+ * 纯删段(`newText` 给空串就是那一段整个被移除),以及 `newText` 那一格的用法说明。判据侧同时
+ * 对齐了两件事:`newText` 允许空串(声明里没有 `minLength`,判据不能比声明严),顶层摊开的
+ * `{oldText, newText}` 放行到宿主归一(不再是「没跑上匹配就先拒」)。模型面对的世界变了:
+ * 「一句话删掉一段」从「判据拒掉」变成「一条正常落盘的调用」,同一个称号下的成绩跨越这个点
+ * 不可直接比较。
+ *
  * `HARNESS_VERSION` **不动**:`tool-call/1.0` 说的是**协议形状**(一步一次原生工具调用),
  * 而工具面增删不改协议形状——仍然是「一步一个调用、恰好一次」。代号是给人看的叙事,它只该在
  * 协议换代时换。
  *
  * 票 07 的五场真会话必须附上**这一个数**:工具面或提示词任何一处再动,它们就全部作废。
  */
-export const HARNESS_DIGEST = "c33b249d75d16b6e1c19bf2b41598dae2a82020cc147faf7b98f3317be709285";
+export const HARNESS_DIGEST = "0dfe997eaa80dbe3b8648772b85bf8598c441e58445b324dcf78ae9ce61e0f2a";
 
 /** 现算的身份:`harnessVersion` + `harnessDigest`,落进档案的就是这两个。 */
 export const harnessIdentity = (): { version: string; digest: string } => ({

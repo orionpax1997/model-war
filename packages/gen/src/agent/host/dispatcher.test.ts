@@ -661,6 +661,38 @@ describe("write / edit:写通路归宿主,落点在 workspaceDir/script.ts", () 
     expect(outcome.stdout).toContain("1 blocks");
   });
 
+  it("顶层摊开的 `{oldText, newText}` 经分派能落盘(少包一层不是「没有动作」)", async () => {
+    // 这一条是**外部可观察**的那一半:渠道把改法摊在顶层(`{oldText, newText}`,没有 `edits`),
+    // 而两个判据(动作层的形状、宿主侧的参数面)都不能在这一层把它判成「没有动作」——
+    // 归一只在服务里做,执行侧把这三格原样递下去,文件就该真的变。
+    const workspaceDir = workspaceOf("edit-flat");
+    const { tools } = session({ workspaceDir });
+    await ask(tools, writeCall("const a = 1;\nconst b = 2;\n"));
+    const outcome = await ask(tools, {
+      name: "edit",
+      argumentsJson: JSON.stringify({ oldText: "const b = 2;", newText: "const b = 42;" }),
+    });
+    expect(outcome.exitCode).toBe(0);
+    expect(outcome.isError).toBeUndefined();
+    expect(readFileSync(scriptOf(workspaceDir), "utf8")).toBe("const a = 1;\nconst b = 42;\n");
+    expect(outcome.stdout).toContain("1 blocks");
+  });
+
+  it("`newText` 是空串时那一段被删掉,文件其余字节一个不动", async () => {
+    // 纯删段(把一整段删掉)在这里必须是**一条正常落盘**的调用:声明里 `newText` 没有
+    // `minLength`,所以判据不许比声明严。
+    const workspaceDir = workspaceOf("edit-delete-block");
+    const { tools } = session({ workspaceDir });
+    const source = "keep\n// 整段不要了\nconst dead = 1;\nkeep2\n";
+    await ask(tools, writeCall(source));
+    const outcome = await ask(
+      tools,
+      editCall({ oldText: "// 整段不要了\nconst dead = 1;\n", newText: "" }),
+    );
+    expect(outcome.exitCode).toBe(0);
+    expect(readFileSync(scriptOf(workspaceDir), "utf8")).toBe("keep\nkeep2\n");
+  });
+
   it("`edit` 的**块级**失败经分派出来是一条 isError,并且点名第几块", async () => {
     // 这一条钉的是分工:块级失败不是 `malformed-arguments`(那不是「这一步被拒」,是「这次改写
     // 没成」),所以它必须作为一条**工具结果**回到模型手里,带着它唯一能用的信息——第几块。
