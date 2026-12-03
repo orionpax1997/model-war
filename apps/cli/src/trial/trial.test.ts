@@ -483,6 +483,32 @@ it("配额：给了「第 N/5 次」就写进 head，不给就照旧（入口自
   expect(without.text).not.toContain("次探针");
 });
 
+it("探针成功那一路也带临期那句：只剩最后一次时 head 里直说「现在不用就作废」", () => {
+  // 探针成功那一段文案跑在**子进程**里（`--probe-call` / `--probe-limit` 由 gen 的 dispatcher
+  // 带下来），所以它与 gen 侧两个服务的拒绝档必须读同一句话——两处各写一份会漂，而漂的形状是
+  // 「被拒那档说最后一次机会、成功那档不说」，也就是模型最可能看见的那一版没有临期提示。
+  const report = probeReportOf({
+    plan,
+    matchCount: PROBE_MATCH_LIMIT,
+    trips: [],
+    peakUsage: { eventCount: 25000, apiCalls: 400 },
+    limits: PROBE_LIMITS,
+    quota: { call: 4, limit: PROBE_CALL_LIMIT },
+  });
+  expect(report.text.split("。")[0]).toContain("最后一次机会");
+  expect(report.text).toContain("现在不用就作废");
+  // 这一发就是最后一次：换一句「用完就作废」。
+  const final = probeReportOf({
+    plan,
+    matchCount: PROBE_MATCH_LIMIT,
+    trips: [],
+    peakUsage: { eventCount: 25000, apiCalls: 400 },
+    limits: PROBE_LIMITS,
+    quota: { call: 5, limit: PROBE_CALL_LIMIT },
+  });
+  expect(final.text).toContain("再调会被直接拒");
+});
+
 it("没采到读数时不假装全 0：缺席就写「没采到」，不写 0/50000", () => {
   const report = probeReportOf({
     plan,

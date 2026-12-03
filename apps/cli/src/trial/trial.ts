@@ -27,6 +27,7 @@ import {
   PROBE_MATCH_LIMIT,
   PROBE_NEAR_LIMIT_RATIO,
   TRIAL_CANDIDATE_SEAT,
+  quotaLastChanceNote,
   type ReplaySeat,
   type TrialPlan,
 } from "@model-war/schema";
@@ -299,6 +300,25 @@ export const probeQuotaOf = (
   return { call, limit };
 };
 
+/**
+ * head 里那一截「第 N/M 次探针」；没有配额时是空串（手工冒烟不提次数）。
+ *
+ * ── 只剩最后一次时它改口成祈使 ──
+ *
+ * 「第 2/5 次」是一个**读数**，它把「还剩几次」留给模型自己减，而真档里模型的减法是「攒着」：
+ * 最后 32 轮零 `evaluate`，8 次 `write` 白烧 73,869 token（占总量 50.9%）。所以只剩一次时这一截
+ * 要说清**后果**（现在不用就作废）——那句话的真源在 `@model-war/schema` 的 `quota-note.ts`，
+ * gen 侧两个服务的拒绝档读的是同一份，两处不会各写一句。
+ */
+const quotaLabelOf = (
+  quota: { readonly call: number; readonly limit: number } | undefined,
+): string => {
+  if (quota === undefined) return "";
+  const label = `第 ${String(quota.call)}/${String(quota.limit)} 次探针`;
+  const lastChance = quotaLastChanceNote(quota.call, quota.limit);
+  return lastChance === "" ? `（${label}）` : `（${label}：${lastChance}）`;
+};
+
 /** 探针报告：三档文案里选一档，并把判定一起交回（退出码与文案必须同源）。 */
 export type ProbeReport = {
   /** 逐字回喂给模型的那段话（唯一允许回喂的内容）。 */
@@ -367,10 +387,7 @@ export const probeReportOf = (options: {
     `${String(new Set(covered.map((match) => match.comboIndex)).size)} 组组合 × ` +
     `${String(new Set(covered.map((match) => match.candidateSeat)).size)} 座位 × ` +
     `${String(new Set(covered.map((match) => match.map)).size)} 地图`;
-  const quota =
-    options.quota === undefined
-      ? ""
-      : `（第 ${String(options.quota.call)}/${String(options.quota.limit)} 次探针）`;
+  const quota = quotaLabelOf(options.quota);
   const head = `probe：前 ${String(options.matchCount)} 场（${shape}）跑完${quota}。`;
   // ── 判定的窗口是**前 matchCount 场**，这是探针的契约 ──
   //

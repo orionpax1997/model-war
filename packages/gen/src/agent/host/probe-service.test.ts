@@ -183,6 +183,25 @@ it("编译产物不留痕:探针不产出候选,临时目录跑完即删", async
   expect(() => readFileSync(artifact ?? "", "utf8")).toThrow(/ENOENT/u);
 });
 
+it("只剩最后一次时,拒绝档改口成祈使:不再只说「第 5/5 次探针」", async () => {
+  // 与 `evaluate` 同口径(那一格的理由写在 `evaluate-service.ts` 的 `turnNote` 上):「第 N/M 次」
+  // 是读数,它把「还剩几次」留给模型自己减,而真档里模型的减法是攒着。所以只剩一次时这一格
+  // 要说清后果——那句话的真源在 `@model-war/schema` 的 `quota-note.ts`。
+  const calls: Array<{ artifactPath: string; matchLimit: number }> = [];
+  const service = createProbeService(depsOf({ probe: recordingProbe(calls)() }));
+
+  // 还剩好几次:只有读数。
+  const wide = await service({ workspaceDir: workspace(), call: 1, limit: 5 });
+  expect(wide.stderr).toContain("第 1/5 次探针");
+  expect(wide.stderr).not.toContain("最后一次机会");
+
+  // 只剩最后一次:读数与祈使同时在。
+  const last = await service({ workspaceDir: workspace(), call: 4, limit: 5 });
+  expect(last.stderr).toContain("第 4/5 次探针");
+  expect(last.stderr).toContain("最后一次机会");
+  expect(last.stderr).toContain("现在不用就作废");
+});
+
 it("服务抛错不被吞掉(infra 由 dispatcher / pipeline 记,不在这里折成模型手滑)", async () => {
   const service = createProbeService(
     depsOf({

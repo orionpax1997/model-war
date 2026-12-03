@@ -65,7 +65,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { TRIAL_GRID_SUMMARY_SUFFIX, type ToolOutcome, type TrialPlan } from "@model-war/schema";
+import {
+  TRIAL_GRID_SUMMARY_SUFFIX,
+  quotaLastChanceNote,
+  type ToolOutcome,
+  type TrialPlan,
+} from "@model-war/schema";
 
 import { SCRIPT_SOURCE_NAME, sha256Hex } from "../../archive.js";
 import { compileScript, type CompileResult } from "../../compile.js";
@@ -266,8 +271,32 @@ const turnLabel = (call: number, limit: number): string => `第 ${String(call)}/
  *
  * 一次**尝试**就是一次调用（dispatcher 的计数在调用之前），所以「第几次」跟着每一次尝试走，
  * 而不只跟着成功的那一次：R48 那个症状是「还剩一次额度却不再用」，它看的是**每一次**回显。
+ *
+ * ── 为什么只剩一次时要改口 ──
+ *
+ * 「第 2/3 次」是一个**读数**，它把「还剩几次」留给模型自己减，而真档里模型的减法是「攒着」：
+ * 最后 32 轮零 `evaluate`，8 次 `write` 白烧 73,869 token（占总量 50.9%）。所以只剩一次时
+ * 这一格改成**祈使**——「现在不用就作废」说清的是后果，不是额度（这句话的真源在
+ * `@model-war/schema` 的 `quota-note.ts`：探针成功档跑在 `apps/cli` 的子进程里，也读它）。
  */
-const turnNote = (call: number, limit: number): string => `（这是${turnLabel(call, limit)}）`;
+const turnNote = (call: number, limit: number): string => {
+  const lastChance = quotaLastChanceNote(call, limit);
+  return lastChance === ""
+    ? `（这是${turnLabel(call, limit)}）`
+    : `（这是${turnLabel(call, limit)}：${lastChance}）`;
+};
+
+/**
+ * 临期那句在**成功 / 拦下**两档的落点:接在头条（或拦下那行）后面,不再包一层括号。
+ *
+ * 这两档的头条由 `renderScoreHeadline` 拼（`第 N/3 次`在那里）,所以临期那句不能只挂在
+ * `turnNote` 上——那是拒绝档的载体。真档里模型会因为「额度还剩一点」停止调用,而它读到的是
+ * **成功**那一版回显：只在失败里说「最后一次机会」,等于把最后一句话留给它已经决定不调的时刻。
+ */
+const lastChanceTail = (call: number, limit: number): string => {
+  const lastChance = quotaLastChanceNote(call, limit);
+  return lastChance === "" ? "" : `；${lastChance}`;
+};
 
 /** 只取第一行:stdout 的判定行只要一句,明细归观测文件。 */
 const firstLine = (text: string): string => {
@@ -448,7 +477,8 @@ export const createEvaluateService = (deps: EvaluateServiceDeps): EvaluateServic
           exitCode: 1,
           stdout:
             `evaluate: 拦下${reason === "" ? "" : ` · ${reason}`}\n` +
-            `${renderScoreHeadline(readings, plan, request.call, request.limit)}\n` +
+            `${renderScoreHeadline(readings, plan, request.call, request.limit)}` +
+            `${lastChanceTail(request.call, request.limit)}\n` +
             `${renderScoreSourceSummary(readings, plan, earlier)}\n` +
             `${renderObservationsNav(observationsPath)}\n`,
           stderr: "",
@@ -462,7 +492,8 @@ export const createEvaluateService = (deps: EvaluateServiceDeps): EvaluateServic
           // `通过(32/32 场)`——那个「通过」与成绩混淆(R25 那次把 `平均领土分 0.00` 读成垫底,
           // 就是因为回显里没有任何一个分数),而「第几次」从来不在回显里(剩一次额度不用就是 R48)。
           `evaluate: ${renderScoreHeadline(readings, plan, request.call, request.limit)}；` +
-          `预算未触限（${String(readings.length)}/${String(plan.matches.length)} 场）\n` +
+          `预算未触限（${String(readings.length)}/${String(plan.matches.length)} 场）` +
+          `${lastChanceTail(request.call, request.limit)}\n` +
           `${renderScoreSourceSummary(readings, plan, earlier)}\n` +
           `${renderObservationsNav(observationsPath)}\n`,
         stderr: "",

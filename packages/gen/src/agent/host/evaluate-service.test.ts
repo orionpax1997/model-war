@@ -224,6 +224,44 @@ describe("观测外置:stdout = 头条 + 对差表 + 一行导航", () => {
     expect(existsSync(join(calls[0]?.observationsPath ?? "", "..", "1.md"))).toBe(false);
   });
 
+  it("只剩最后一次时,回显改口成祈使:不再只说「第 3/3 次」", async () => {
+    // 真档（第二轮 71 条请求）里模型能读对「第 N/3 次」，但它把额度当储蓄：最后 32 轮零
+    // evaluate，8 次 write 白烧 73,869 token（占总量 50.9%）。它缺的不是读数，是「现在就用」
+    // 这条带后果的命令。所以只剩一次时回显必须直说「现在不用就作废」，而不是让模型自己减分母。
+    const dir = workspace(SOURCE);
+    const service = createEvaluateService(depsOf({ trial: completeGridTrial({ calls: [] }) }));
+
+    // 还剩两次：只有读数，没有临期那句（「每天都要占一行上下文」的判据在这里）。
+    const second = await service({ workspaceDir: dir, call: 1, limit: 3, step: 1 });
+    expect(second.stdout).toContain("第 1/3 次");
+    expect(second.stdout).not.toContain("最后一次机会");
+    expect(second.stdout).not.toContain("现在不用就作废");
+
+    // 只剩最后一次：读数与祈使同时在。
+    const last = await service({ workspaceDir: dir, call: 2, limit: 3, step: 3 });
+    expect(last.stdout).toContain("第 2/3 次");
+    expect(last.stdout).toContain("最后一次机会");
+    expect(last.stdout).toContain("现在不用就作废");
+
+    // 这一发就是最后一次：那句话换成「用完就作废」。
+    const final = await service({ workspaceDir: dir, call: 3, limit: 3, step: 5 });
+    expect(final.stdout).toContain("这是最后一次机会");
+    expect(final.stdout).toContain("再调会被直接拒");
+  });
+
+  it("拒绝档同样带临期那句:只看失败回显的模型也必须看见「最后一张牌」", async () => {
+    // 一次**尝试**就是一次调用（dispatcher 的计数在调用之前），所以「最后一次机会」不能只在
+    // 成功回显里——真档里那个会话的最后几轮恰恰全是失败与被拒。
+    const dir = workspace(SOURCE);
+    const service = createEvaluateService(
+      depsOf({ trial: completeGridTrial(), compile: compileFail }),
+    );
+    const outcome = await service({ workspaceDir: dir, call: 2, limit: 3, step: 1 });
+    expect(outcome.exitCode).toBe(1);
+    expect(outcome.stderr).toContain("第 2/3 次");
+    expect(outcome.stderr).toContain("最后一次机会");
+  });
+
   it("第二次评测的对差表带与上一次同一格的变化", async () => {
     const dir = workspace(SOURCE);
     const service = createEvaluateService(depsOf());
