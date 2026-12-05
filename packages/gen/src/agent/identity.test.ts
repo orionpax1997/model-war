@@ -84,16 +84,18 @@ it("清单里的数字取自真源,不是在本文件里抄的第二份", () => 
 
 it("工具面取自声明:名字、谁收参数、并行调用与探针读数都不另抄", () => {
   const surface = manifest().toolSurface;
-  // 五个声明,顺序即声明的顺序(`bash` → `check` → `probe` → `evaluate` → `finish`)。
+  // 七个声明,顺序即声明的顺序(`bash` → `write` → `edit` → `check` → `probe` → `evaluate` → `finish`)。
   expect(surface.tools).toEqual(TOOL_NAMES);
   expect(surface.tools).toEqual(AGENT_TOOLS.map((tool) => tool.name));
-  expect(surface.tools).toHaveLength(5);
+  expect(surface.tools).toHaveLength(7);
   // 「收不收参数」是逐工具的派生值:手写一份会在声明改名时悄悄分叉。
   expect(surface.acceptsArguments).toEqual(
     Object.fromEntries(TOOL_NAMES.map((name) => [name, acceptsArgumentsOf(name)])),
   );
   expect(surface.acceptsArguments).toEqual({
     bash: true,
+    write: true,
+    edit: true,
     check: false,
     probe: false,
     evaluate: false,
@@ -123,15 +125,27 @@ it("收工语义与实现同义:它是一次工具调用,不是沙箱里的命�
   expect(SANDBOX_ROOTFS_FILES).not.toContain(`bin/${current.command}`);
 });
 
-it("参数面进清单:工具不收参数,被拒的一次不耗配额", () => {
+it("参数面进清单:逐工具区分谁收参数,被拒的一次不耗配额", () => {
   const current = manifest();
-  // 模型会试 `evaluate --help` 这种东西,试了会拿到「被拒」——那是行为面,不是实现细节。
-  // 旧清单里还有一格 `exitCode`:工具调用没有 shell 退出码这一层,它已删。
-  expect(current.services.args).toEqual({ accepted: false, consumesQuota: false });
-  // 那句拒绝文案跟它同一个家:判据在 dispatcher,清单只记形状。
+  // 从前这一格是 `accepted: false`——那在四个服务型工具全都不收参数时是真的。`write` / `edit`
+  // 进来之后它变成了集合事实:写成布尔值就是清单在说谎(会让读侧以为 `write {"content": …}`
+  // 该被拒)。所以这一条钉两件事:**哪几个收**(从声明派生)、**其余怎么被拒**。
+  expect(current.services.args).toEqual({
+    accepted: ["bash", "write", "edit"],
+    rejected: "no-arguments-for-service-tools",
+    consumesQuotaOnRefusal: false,
+  });
+  // 收参的那两个名字必须真的是声明里的:手抄一份会在改名时悄悄分叉。
+  expect(current.services.args.accepted).toEqual(
+    TOOL_NAMES.filter((name) => acceptsArgumentsOf(name)),
+  );
+  // 不收参数的那几个仍然有那句拒绝文案:判据在 dispatcher,清单只记形状。
   expect(TOOL_USAGE.check).toContain("不接受参数");
   expect(TOOL_USAGE.probe).toContain("不接受参数");
   expect(TOOL_USAGE.evaluate).toContain("不接受参数");
+  // 而收参数的那两个用法句子说的是各自的参数格(它们不是「不接受参数」那一族)。
+  expect(TOOL_USAGE.write).toContain("content");
+  expect(TOOL_USAGE.edit).toContain("edits");
 });
 
 it("可见面取自真源:二进制清单与 rootfs 一致,宿主工具一个都不在 `bin/` 里", () => {
@@ -141,10 +155,11 @@ it("可见面取自真源:二进制清单与 rootfs 一致,宿主工具一个都
   );
   // 薄壳删掉之后 `bin/` 里只剩 ELF:这一条是「可见面自动收窄」的机器判据。
   for (const binary of current.visibleBinaries) expect(SANDBOX_ROOTFS_FILES).toContain(binary);
-  // 宿主工具是**四个**,一个都不在沙箱里:新世界不是「敲得到但不干实事」(薄壳),而是
-  // 「没有那个路径」——模型唯一够得着它们的方式是一次工具调用。
+  // 宿主工具是**六个**(`write`/`edit`/`check`/`probe`/`evaluate`/`finish`),一个都不在沙箱里:
+  // 新世界不是「敲得到但不干实事」(薄壳),而是「没有那个路径」——模型唯一够得着它们的方式是
+  // 一次工具调用。
   expect(current.services.tools).toEqual(HOST_SERVICE_TOOLS);
-  expect(current.services.tools).toHaveLength(4);
+  expect(current.services.tools).toHaveLength(6);
   expect(current.services.shape).toBe("host-side-service");
   for (const tool of HOST_SERVICE_TOOLS) {
     expect(SANDBOX_ROOTFS_FILES).not.toContain(`bin/${tool}`);

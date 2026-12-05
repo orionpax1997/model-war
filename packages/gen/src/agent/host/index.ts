@@ -12,7 +12,7 @@
  *   probe: createProbeService({ root, model, plan: () => plan, probe: runTrialProbeScript }),
  * });
  *
- * // `bash` 由执行器交给沙箱;其余四个由宿主受理。
+ * // `bash` 由执行器交给沙箱;其余六个(`write`/`edit`/`check`/`probe`/`evaluate`/`finish`)由宿主受理。
  * const outcome =
  *   call.name === "bash"
  *     ? await sandbox.run({ command, workspaceDir })   // 一步一次 bash -c,宿主不切块
@@ -22,7 +22,8 @@
  *
  * 三件事在这一层就位:**工具分派**(带配额与会话墙钟)、**三个服务**(check / probe /
  * evaluate)、**收工信号**(`finish` 调用)。沙箱仍然只有 `sandbox.run` 一个动作,而且它只跑
- * `bash`。
+ * `bash`。同一个目录还放着 `write` / `edit` 的宿主写通路(`file-service.ts`):它只动工作区里
+ * 那一个 `script.ts`,分派归 `dispatcher`。
  *
  * ── 为什么这个目录叫 `host` ──
  * 它与 `agent/sandbox`(执行器)是两个位置,不是两份实现:判据全在宿主(本目录),隔离只在
@@ -63,6 +64,13 @@ export {
   type ProbeService,
   type ProbeServiceDeps,
 } from "./probe-service.js";
+export {
+  editScript,
+  writeScript,
+  type EditService,
+  type FileServiceRequest,
+  type WriteService,
+} from "./file-service.js";
 export {
   OBSERVATIONS_DIR_NAME,
   OBSERVATIONS_DIR_PATH,

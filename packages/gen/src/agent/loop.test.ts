@@ -128,24 +128,33 @@ it("被拒的 `finish` 不是收工:会话照常往下走", async () => {
   expect(result.steps).toHaveLength(2);
 });
 
-it("`action.kind` 是工具名的投影:check / probe / evaluate 各归各档", async () => {
+it("`action.kind` 是工具名的投影:write / edit / check / probe / evaluate 各归各档", async () => {
+  // 五档一条:`write` / `edit` 是**真的落地**的两档(它们不是 `none`,也不是借用 `bash`),
+  // 后面三档各自一档。`action.kind` 是 `toolCall.name` 的投影而不是从命令文本猜的——这条断言
+  // 是那个投影的唯一落点,新工具进来时它必须跟着长。
   const model = stubClient([
+    toolCall("write", '{"content":"const a = 1;\\n"}'),
+    toolCall("edit", '{"edits":[{"oldText":"const a = 1;","newText":"const a = 2;"}]}'),
     toolCall("check", "{}"),
     toolCall("probe", "{}"),
     toolCall("evaluate", "{}"),
   ]);
-  const executor = fakeExecutor([OK, OK, OK]);
+  const executor = fakeExecutor([OK, OK, OK, OK, OK]);
   const result = await runAgentSession(
-    requestOf({ model, executor: executor.executor, maxSteps: 3 }),
+    requestOf({ model, executor: executor.executor, maxSteps: 5 }),
   );
   expect(result.steps.map((step) => step.action)).toEqual([
+    { kind: "write" },
+    { kind: "edit" },
     { kind: "check" },
     { kind: "probe" },
     { kind: "evaluate" },
   ]);
-  // 三者都不经 `bash -c`:执行器收到的是**工具名 + 参数原文**,`command` 那一格缺席
+  // 五者都不经 `bash -c`:执行器收到的是**工具名 + 参数原文**,`command` 那一格缺席
   // (它只对 `bash` 有值)。
   expect(executor.requests.map((request) => request.call.name)).toEqual([
+    "write",
+    "edit",
     "check",
     "probe",
     "evaluate",
@@ -154,7 +163,15 @@ it("`action.kind` 是工具名的投影:check / probe / evaluate 各归各档", 
     undefined,
     undefined,
     undefined,
+    undefined,
+    undefined,
   ]);
+  // 参数原文逐字落步:`write`/`edit` 的字节就是模型写下的那串,不重编码。
+  expect(result.steps[0]?.toolCall).toEqual({
+    name: "write",
+    argumentsJson: '{"content":"const a = 1;\\n"}',
+  });
+  expect(result.steps[1]?.toolCall?.name).toBe("edit");
 });
 
 it("`toolCall` 原样落步:`argumentsJson` 逐字不改写,`raw` 可以是空串", async () => {

@@ -63,7 +63,7 @@ export type AgentLoopRequest = {
   /**
    * 本会话的工具声明(`AGENT_TOOLS`)。
    *
-   * 由接线方注入而不是本模块 import 常量:loop 不认识「模型看得见的世界」里有哪五个工具,
+   * 由接线方注入而不是本模块 import 常量:loop 不认识「模型看得见的世界」里有哪七个工具,
    * 它只负责把声明原样送到端口上(`SendOptions.tools`)。这样同一份 loop 也能被只声明一个
    * 工具的测试钉住。缺席 = 不带 `tools` 发请求(请求体与工具调用之前逐字节相同)。
    */
@@ -157,6 +157,10 @@ const actionOf = (parsed: Extract<ActionParse, { kind: "ok" }>): ArchiveStepActi
     case "bash":
       // `parseAction` 只在 `bash` 这一档产出 `command`,别处不会走到这里。
       return { kind: "bash", command: parsed.command ?? "" };
+    case "write":
+      return { kind: "write" };
+    case "edit":
+      return { kind: "edit" };
     case "check":
       return { kind: "check" };
     case "probe":
@@ -300,7 +304,7 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
         action = { kind: "none", rejectReason: parsed.reason };
       } else {
         parseFailures = 0;
-        // 执行器拿到的是一次**工具调用**:`bash` 由它交给沙箱,其余四个交给宿主的 dispatch。
+        // 执行器拿到的是一次**工具调用**:`bash` 由它交给沙箱,其余六个交给宿主的 dispatch。
         // loop 不判断哪一个是谁的事——它只把解析出来的那一次调用原样递下去。
         const executed = await request.executor({
           step,

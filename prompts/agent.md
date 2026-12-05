@@ -30,6 +30,8 @@
 
 上面那些是沙箱里的命令,只能在 `bash` 里敲;下面这几个**不在沙箱里**,`/bin` 下没有它们,往 `bash` 里写也是 `command not found`。它们是你要**发起的工具调用**:一步调一个,每个都计一步。
 
+- `write` — 把 `/workspace/script.ts` **整份覆盖**成本次给的 `content`;不传路径(工作区里只有那一个固定文件)。回 `Successfully wrote … (N chars, M lines).`,不必再用 `wc` 确认。只想改几行请用它下面的 `edit`。
+- `edit` — 在当前的 `/workspace/script.ts` 上做**多块替换**:参数是 `{edits:[{oldText, newText}]}`,同一份快照上全部块命中才落盘,任一块对不上就整个调用零改写。失败点名第几块(`block 2: not found` / `matched 2x, ambiguous` / `overlaps block 3`);**交叉或嵌套的块会报 overlaps,但区间相接的相邻块是允许的——真要合并的是交叉/嵌套的那几块**。
 - `check` — 检查当前 `/workspace/script.ts` 能否过类型检查与静态校验,回编译错误与契约错误码。计一步;它看不到运行期的预算占用。
 - `probe` — 拿当前脚本跑完整评测计划的**前 8 场**(按「组合 → 座位 → 地图」的场序取计划的前缀),回每条预算的最坏占用读数(不是只回过或不过);**绿了也不等于整张 32 场通过**——其余场次仍可能越线。读数对应的是**当时那一版脚本**:**改过脚本之后要重新 probe 再 evaluate**,否则 evaluate 评的是新脚本、而你手上是旧读数。计一步,不占 `evaluate` 的三次额度。
 - `evaluate` — 把当前脚本送去跑一次完整评测(32 场),回聚合对差表、逐场一行与最差几场的展开。计一步,而且**总共只有三次**——这是你唯一能看见自己排第几的机会。
@@ -37,7 +39,7 @@
 
 没有 `awk`,也没有 `sleep`:要等一会儿用 bash 内建的 `read -t 1 </dev/null`(等一秒);`awk` 能干的活多半 `sed` + `grep` 就够,不够就把中间结果写到 `/workspace` 里的文件,分几步算。
 
-起手式:`cp /contract/examples/minimal.ts /workspace/script.ts`。那份骨架是契约 §6 的逐字节副本,能编译、能跑,可以直接在它上面改。
+起手式:先 `cp /contract/examples/minimal.ts /workspace/script.ts` 抄一份骨架,然后用 `edit` 在它上面改那几处;或者用 `write` 一次写整份。那份骨架是契约 §6 的逐字节副本,能编译、能跑。
 
 ## 三条硬约束
 

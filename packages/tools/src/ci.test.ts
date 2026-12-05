@@ -217,6 +217,34 @@ it("`parseArgs`:命令行是显式覆盖,最后一个赢;`--` 不参与解析;�
 });
 
 /**
+ * `--` 是**分隔符**,不是参数:它自己会进 argv(`pnpm run check -- --full`),而从解析的角度
+ * 它应该完全不存在。
+ *
+ * 上面那条已经钉住「它不吞掉后面的开关」。这里补的是另一半:**它自己不造出一项,也不改变
+ * 任何一项**。两条路径绕开的写法各自都是一个真缺陷:
+ *
+ * - 不过滤它而逐项判 `startsWith("--")`:它会被当成一个未知开关,而现在未知开关是静默忽略的——
+ *   下一个真的开关跟着被忽略也不会有人发现。
+ * - 把它当成「后面的都算位置参数」的 POSIX 分隔符:那会把它后面的 `--full`/`--since` 全当成
+ *   位置参数,于是 `check -- --full` 真的退化成不跑 full。
+ */
+it("`parseArgs`:`--` 是分隔符不是参数——它自己不造出一项,也不改变任何一项", async () => {
+  const { parseArgs } = await import("./scope/check.ts");
+
+  // 1. 它不吞掉后面的东西,也不影响默认基准。
+  expect(parseArgs(["--", "--full"])).toEqual({ since: "HEAD", print: false, full: true });
+  // 2. 加在中间:与根本没写它**逐项相等**(比的是整份 `Options`;上面那条只比了 `full`,
+  //    这里把 `since` / `print` / `full` 三项一起钉住)。
+  expect(parseArgs(["--since=abc", "--", "--full"])).toEqual(parseArgs(["--since=abc", "--full"]));
+  // 3. 单独一个 `--`:与不传参数逐项相等(它没造出一项)。
+  expect(parseArgs(["--"])).toEqual(parseArgs([]));
+  // 4. 它**不会**被当成 `--since` 的值:空 `--since=` 退默认基准,而它旁边的 `--` 不能被
+  //    读成那个值——那会让 `git diff` 拿到一个不存在的 ref,报错落在与本次改动无关的位置。
+  expect(parseArgs(["--since=", "--"]).since).toBe("HEAD");
+  expect(parseArgs(["--since=", "--"]).since).not.toBe("--");
+});
+
+/**
  * push 到 `main` 的形态要**走完整条路**才算证明:`$SINCE` 为空 → shell 里消失的词 →
  * `check` 收到 `--full` → `parseArgs` 给出默认基准。分段断言(`$SINCE` 为空是一个消失的词、
  * 不传 `--since` 得到默认基准)各自绿、接起来却可能错——接起来的这一步就是这里要的。

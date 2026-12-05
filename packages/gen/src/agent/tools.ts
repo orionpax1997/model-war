@@ -1,10 +1,10 @@
 /**
- * 会话的**工具面**:五个工具的声明(名字 + 描述 + JSON Schema 参数),以及传输层交回的一次调用。
+ * 会话的**工具面**:七个工具的声明(名字 + 描述 + JSON Schema 参数),以及传输层交回的一次调用。
  *
  * ── 它是「模型看得见的世界」的一半 ──
  *
- * 请求里的 `tools` 是模型认知面的**结构**:`check` / `probe` / `evaluate` / `finish` 存在、要不要
- * 参数、`evaluate` 只有三次——这些在 API 层就写得下,比 `prompts/agent.md` 里一段散文可靠。
+ * 请求里的 `tools` 是模型认知面的**结构**:`write` / `edit` / `check` / `probe` / `evaluate` / `finish`
+ * 存在、要不要参数、`evaluate` 只有三次——这些在 API 层就写得下,比 `prompts/agent.md` 里一段散文可靠。
  * 所以描述文案不是注释,是协议的一部分:改它等于改 harness(进 `harnessDigest`,票 06)。
  * 与之配对的那一半在 `prompts/agent.md`(票 04),两者由 `gate:prompt:tools` 对住。
  *
@@ -26,7 +26,14 @@
  * `gate:prompt:tools`(票 04)是**零构建**门禁:它不能 import `@model-war/gen`,只能读本文件的
  * **源码文本**并按 `name: "xxx"` 取名字(`packages/tools/src/prompt-commands.ts` 与
  * `rootfs-drift.ts` 同一套 fail-closed 取法)。所以这里必须是**字面量数组**:别改成函数生成、
- * 别跨文件拼装、别用 `satisfies`,否则那条门禁读不到五个名字。
+ * 别跨文件拼装、别用 `satisfies`,否则那条门禁读不到七个名字。
+ *
+ * ── 七个工具的心智顺序 ──
+ *
+ * 写 → 改 → 编 → 探 → 评 → 收工:`write` 整份覆盖、`edit` 多块替换、`check` 编译、`probe` 探预算、
+ * `evaluate` 评一次、`finish` 收工。`bash` 留在首位是**历史形状**(协议从「文本围栏块 + fd 3 薄壳」
+ * 换成原生 tool calling 时它就在第一位),不为排版的整齐去动它:`HOST_SERVICE_TOOLS` 的白名单也是
+ * 按这份顺序派生出来的,reorder 只换来一次没有收益的 digest 断代。
  *
  * **`name:` 那一行必须仍是字符串字面量,`description` 可以是模板字符串**——门禁只按 `name:`
  * 取名字,描述里出现什么都不影响它。`probe` 那一条正是模板字符串:它报的场数(`PROBE_MATCH_LIMIT`)
@@ -92,7 +99,7 @@ export const toolCallIdOf = (step: number): string => `call-${String(step)}`;
 export const toolCallIdAt = (base: string, index: number): string =>
   index === 0 ? base : `${base}-${String(index)}`;
 
-/** 不收参数的那四个工具的参数 Schema:同一份,不手抄四遍。 */
+/** 不收参数的那四个工具(`check` / `probe` / `evaluate` / `finish`)的参数 Schema:同一份,不手抄四遍。 */
 const NO_PARAMETERS = {
   type: "object",
   properties: {},
@@ -100,10 +107,12 @@ const NO_PARAMETERS = {
 } as const;
 
 /**
- * 五个工具,顺序固定(`bash` → `check` → `probe` → `evaluate` → `finish`)。
+ * 七个工具,顺序固定(`bash` → `write` → `edit` → `check` → `probe` → `evaluate` → `finish`)。
  *
- * `probe` 排在 `check` 之后是有意的:它是「检查」的**运行期那一半**(`check` 是 tsc + 静态校验,
- * 看不到预算占用),两者相邻,模型按顺序读下来就是「先静态、再探预算、最后评测」。
+ * `write` / `edit` 紧跟在 `bash` 之后、排在 `check` 之前是有意的:它们是**产出脚本**的那两步
+ * (整份写 / 多块改),后面三步都只是在看这份脚本。`probe` 排在 `check` 之后同样是有意的:它是
+ * 「检查」的**运行期那一半**(`check` 是 tsc + 静态校验,看不到预算占用),两者相邻,模型按顺序
+ * 读下来就是「先写 → 再改 → 先静态 → 再探预算 → 最后评测」。
  */
 export const AGENT_TOOLS = [
   {
@@ -120,6 +129,55 @@ export const AGENT_TOOLS = [
         },
       },
       required: ["command"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "write",
+    description:
+      "把当前工作区的 /workspace/script.ts **整份覆盖**成本次给的 content。不传路径:工作区里只有这一个" +
+      "固定文件,路径由宿主注入。旧内容一个字都不留——只想改几行请用 edit,那是唯一保留其余字节的写法。" +
+      "成功回显的形状是 Successfully wrote … (N chars, M lines).,写完立刻知道落盘后是什么形状,不必再" +
+      "回头 wc。不收路径参数,计一步。",
+    parameters: {
+      type: "object",
+      properties: {
+        content: {
+          type: "string",
+          description: "整份 script.ts 的新内容,逐字落盘,不做任何改写。",
+        },
+      },
+      required: ["content"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "edit",
+    description:
+      "在当前的 /workspace/script.ts 上做**多块替换**:同一份快照上先匹配全部块,任一块对不上则整个调用" +
+      "零改写(不会留下半改的文件,你可以从同一份快照重试)。每块给 {oldText, newText};失败会点名第几" +
+      "块与原因(block i: not found / matched 2x, ambiguous / overlaps),下一轮据此改那一块。" +
+      "**交叉或嵌套的块会报 overlaps(区间相接的相邻块允许),几块相邻请合并成一块。**成功回显带改了几块与新的 (N chars, M lines)。" +
+      "不收路径参数,计一步。",
+    parameters: {
+      type: "object",
+      properties: {
+        edits: {
+          type: "array",
+          minItems: 1,
+          description: "要替换的块,按数组顺序在同一份快照上逐块匹配;每块都必须唯一命中。",
+          items: {
+            type: "object",
+            properties: {
+              oldText: { type: "string", description: "要被换掉的原文,必须在文件里唯一匹配。" },
+              newText: { type: "string", description: "替换上去的新文本。" },
+            },
+            required: ["oldText", "newText"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["edits"],
       additionalProperties: false,
     },
   },
@@ -162,7 +220,7 @@ export const AGENT_TOOLS = [
 ] as const;
 
 /**
- * 五个名字,**从 `AGENT_TOOLS` 派生**。
+ * 七个名字,**从 `AGENT_TOOLS` 派生**。
  *
  * 不手写第二份:声明的顺序与名字是真源,派生一次就够(两份会分叉的事实本仓一律不许留)。
  * 门禁那一侧按源码文本取名字,理由见头注「改常量写法就同步改门禁取法」。
@@ -175,8 +233,15 @@ export const TOOL_NAMES: readonly ToolName[] = AGENT_TOOLS.map((tool) => tool.na
  * **宿主服务**那几个工具的名字:`bash` 之外的全部。
  *
  * 分界线只有一条:`bash` 由 loop 交给沙箱执行(「一步一次 `bash -c`」那条铁律的落点),
- * 其余四个由宿主分派。所以这一份是**派生值**,不手写第二份——手写的那一份会与声明分叉,而
+ * 其余六个由宿主分派。所以这一份是**派生值**,不手写第二份——手写的那一份会与声明分叉,而
  * 分叉的形状是「声明里加了工具、宿主不认」或反过来,两种都不报错。
+ *
+ * ── 它回答的是「走不走宿主」,不是「收不收参数」 ──
+ *
+ * 加了 `write` / `edit` 之后这份名单里**两种都有**:`check` / `probe` / `evaluate` / `finish`
+ * 不收参数,`write` 收 `{content}`、`edit` 收 `{edits}`。两件事刻意分成两个函数:把「收不收参数」
+ * 挤进这份名单,会让「新工具要不要纳入白名单」(有执行体)与「新工具要不要读 arguments」
+ * (有参数面)被迫一起改,而它们本来可以各自独立错。收不收参数由 `acceptsArgumentsOf` 回答。
  *
  * 两处读它:dispatcher 的白名单(`host/dispatcher.ts`)与身份清单的 `services.tools`
  * (`identity.ts`)。
@@ -186,8 +251,10 @@ export const HOST_SERVICE_TOOLS: readonly ToolName[] = TOOL_NAMES.filter((name) 
 /**
  * 这个工具收不收 `arguments`。
  *
- * 只有 `bash` 收(`{command}`);另外四个做什么由「当前的 `/workspace/script.ts`」唯一决定,
- * 命令行没有可填的东西。带了参数的那一次是一条**被拒的请求**:不执行、不耗配额
- * (判据在 action 层,与 `host/dispatcher.ts` 的 `argumentRefusal` 同源)。
+ * 三个收:`bash` 收 `{command}`、`write` 收 `{content}`、`edit` 收 `{edits: [{oldText, newText}]}`
+ * (形状判据在 `action.ts` 的 `argumentsOf`)。另外四个(`check` / `probe` / `evaluate` / `finish`)
+ * 做什么由「当前的 `/workspace/script.ts`」唯一决定,命令行没有可填的东西。带错了参数的那一次是
+ * 一条**被拒的请求**:不执行、不耗配额(判据在 action 层,与 `host/dispatcher.ts` 的参数面同源)。
  */
-export const acceptsArgumentsOf = (name: ToolName): boolean => name === "bash";
+export const acceptsArgumentsOf = (name: ToolName): boolean =>
+  name === "bash" || name === "write" || name === "edit";

@@ -157,5 +157,5 @@ export const rootfsCheckSummary = (check: RootfsCheck, greenPrefix: string): str
   `(sha256 ${check.treeHash.slice(0, 12)}…)与常量一致;文件集不多不少;` +
   // 计数从清单派生,不写字面量:加了一个二进制之后这里还写着上一个数,是一句读起来毫无异样的假话。
   `${String(check.staticBinaries)} 个二进制是静态 ELF 且 ${ROOTFS_PROVENANCE_DOC} 的来路与字节相符;` +
-  `contract/ 与 ${CONTRACT_DIR}/ 逐字节相同;\`bin/\` 里只有二进制(那三个工具名字是宿主工具,` +
+  `contract/ 与 ${CONTRACT_DIR}/ 逐字节相同;\`bin/\` 里只有二进制(宿主工具的名字不在里面,` +
   "不是沙箱里的命令)。";
