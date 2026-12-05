@@ -95,9 +95,12 @@ export const TOOL_USAGE = {
   check: "用法:check(不接受参数)——检查当前 /workspace/script.ts 的类型与静态校验,计一步。",
   probe:
     `用法:probe(不接受参数)——把当前 /workspace/script.ts 跑完整计划的前 ${String(PROBE_MATCH_LIMIT)} 场,` +
-    "回每一条预算轨的最坏占用读数,计一步、占用一次探针额度。",
+    "回每一条预算轨的最坏占用读数,每条带「占上限的 X%」与判定档(未越线 / 贴边)," +
+    `带「第 N/${String(PROBE_CALL_LIMIT)} 次」,计一步、占用一次探针额度。`,
   evaluate:
-    "用法:evaluate(不接受参数)——把当前 /workspace/script.ts 送去跑一次完整评测,计一步、占用一次配额。",
+    "用法:evaluate(不接受参数)——把当前 /workspace/script.ts 送去跑一次完整评测," +
+    "回本次总分与名次积分平均的头条、聚合对差表,以及一行指向完整观测里逐场一行与最差三场的导航," +
+    "计一步、占用一次配额。",
   write:
     "用法:write——把当前工作区的 /workspace/script.ts **整份覆盖**。" +
     '只收 {"content": "<整份新内容>"},不传路径,计一步。',
@@ -299,7 +302,13 @@ export const createSessionTools = (options: SessionToolsOptions): SessionTools =
         // 计数发生在调用之前,理由与 `evaluate` 逐字相同(见下一格):一次**尝试**就是一次调用,
         // 否则「让服务失败」就成了一条刷额度的路。
         probeCalls += 1;
-        return await probe({ workspaceDir: options.workspaceDir });
+        // 第几次与上限交给服务:成功回显要带「第 N/5 次」,否则模型只有在被拒的那一刻才知道
+        // 自己还剩几次(额度用完之前它全程看不见)。
+        return await probe({
+          workspaceDir: options.workspaceDir,
+          call: probeCalls,
+          limit: probeLimit,
+        });
       }
       case "evaluate": {
         if (evaluateCalls >= limit) {

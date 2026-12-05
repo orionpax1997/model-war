@@ -137,6 +137,29 @@ it("--expected-plan：值被摘走，与 --observations 各归各家", () => {
   );
 });
 
+it("--probe-call / --probe-limit：探针的「第几次」与上限，值被摘走", () => {
+  // 计数器在 gen 的 dispatcher（会话级状态），入口是一次子进程、看不到本会话的历史，
+  // 所以这两个数由 gen 一路带下来；本格只负责摘。
+  const split = splitArgs([
+    "candidate.js",
+    "--root",
+    "/install",
+    "--match-limit",
+    "8",
+    "--probe-call",
+    "2",
+    "--probe-limit",
+    "5",
+  ]);
+  expect(split.probeCall).toBe("2");
+  expect(split.probeLimit).toBe("5");
+  expect(split.matchLimit).toBe("8");
+  expect(split.positional).toEqual(["candidate.js"]);
+  // 缺值同义于不给。
+  expect(splitArgs(["candidate.js", "--probe-call"]).probeCall).toBeUndefined();
+  expect(splitArgs(["candidate.js", "--probe-limit", "--root", "/x"]).probeLimit).toBeUndefined();
+});
+
 it("--match-limit：探针模式的场数，值被摘走、不被吃掉也不吃掉下一条 flag", () => {
   const split = splitArgs([
     "candidate.js",

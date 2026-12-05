@@ -56,6 +56,30 @@ import type { ActionParse } from "./action.js";
 /** 连续几次动作解析失败即停:一次是模型手滑,三次是它没读懂协议。 */
 export const ACTION_PARSE_FAILURE_LIMIT = 3;
 
+/**
+ * 从剩余步数到多少开始,在观测末尾缀一句「还剩 N 步」。
+ *
+ * ── 为什么是 12 ──
+ *
+ * 取 10% 的量级:`AGENT_MAX_STEPS` 是 120,10% 就是 12。为什么不是更早(比如 30 步):这句话
+ * 每步都要占一行上下文,而它在离终点还远时没有行动价值——那时该做的是继续改脚本。为什么不是
+ * 更晚(比如 3 步):真档里最后一次「白干」是**最后 13 轮**(R48:发了 edit 却一次 evaluate 都
+ * 没再用),等它剩 3 步再说已经来不及跑完一张网格(一次 evaluate 约 74–79 s)。
+ *
+ * 它与 `AGENT_MAX_STEPS` 不是同一个数,所以不进 identity 清单:这是一句提醒的起点,不是判据。
+ */
+export const REMAINING_STEPS_HINT_FROM = 12;
+
+/**
+ * 「还剩 N 步」那句后缀。步数不够触发时(以及最后一步之后剩 0 步时)是空串(不缀)。
+ *
+ * 自己不带前导换行:`observationOf` 按正文是否为空决定要不要那一行分隔。
+ */
+const remainingStepsHint = (remaining: number): string =>
+  remaining > REMAINING_STEPS_HINT_FROM || remaining <= 0
+    ? ""
+    : `[还剩 ${String(remaining)} 步,建议 evaluate 或 finish]`;
+
 /** 一次会话的入参。所有缝都注入,所以整条 loop 可以在无网络、无沙箱的机器上被钉住。 */
 export type AgentLoopRequest = {
   readonly model: ModelClient;
@@ -177,12 +201,26 @@ const actionOf = (parsed: Extract<ActionParse, { kind: "ok" }>): ArchiveStepActi
  *
  * 截断在**这里**发生(生成侧):`stdout` / `stderr` 一旦截过,落盘的就是模型看到的那份字节,
  * 观测消息也用它渲染——同一个字节串走两条路,不一致在构造上不可能。
+ *
+ * ── 顺序:先截断、再缀后缀 ──
+ *
+ * 后缀只有一行(不到 30 个字符),而截断的上限是 16 KiB 的 stdout 预算。先截断再缀,后缀永远
+ * 落在完整的位置上;反过来(先缀再截)在输出恰好顶到上限时会把后缀连同尾部一起吃掉——那正好是
+ * 「模型已经快用完预算、它最需要看到还剩几步」的那一步。所以后缀在截断**之后**拼,且**只缀在
+ * stdout**上(`stderr` 是错误流,往里塞一句提示会与「两路输出逐字节落盘」的读法打架)。
+ *
+ * 只缀在**真的执行过**的观测上:被拒的那一步走的是 `noActionObservation`(退出码 64),它的
+ * 回显已经说了「这一步已经计入步数」,再缀一句会与那句抢注意力。所以判据落在**调用点**——
+ * 只有 `observationOf` 这条路上的观测(动作被受理、执行器跑过一次)才带后缀。
  */
-const observationOf = (executed: AgentExecResult): StepObservation => ({
-  stdout: truncateObservation("stdout", executed.stdout),
-  stderr: truncateObservation("stderr", executed.stderr),
-  exitCode: executed.exitCode,
-});
+const observationOf = (executed: AgentExecResult, hint: string): StepObservation => {
+  const stdout = truncateObservation("stdout", executed.stdout);
+  const stderr = truncateObservation("stderr", executed.stderr);
+  if (hint === "") return { stdout, stderr, exitCode: executed.exitCode };
+  // 正文非空时另起一行(否则提示会粘在最后一行输出后面);正文为空时它就是那一行内容。
+  const tail = stdout === "" ? hint : `\n${hint}`;
+  return { stdout: `${stdout}${tail}`, stderr, exitCode: executed.exitCode };
+};
 
 /**
  * 跑一场会话。
@@ -195,7 +233,10 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
   const maxSteps = request.maxSteps ?? AGENT_MAX_STEPS;
   const totalWallClockMs = request.totalWallClockMs ?? AGENT_TOTAL_WALL_CLOCK_MS;
   const params = request.params ?? {};
-  const seed: HistorySeed = { system: request.system, firstUser: request.firstUser };
+  const seed: HistorySeed = {
+    system: request.system,
+    firstUser: request.firstUser,
+  };
 
   const startedAt = now();
   const steps: AgentStep[] = [];
@@ -315,7 +356,9 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
         // 被拒的那一次(会话到点、参数误用)不算收工,与旧世界拒绝不置位同理。
         done = executed.done === true;
         action = actionOf(parsed);
-        observation = observationOf(executed);
+        // 剩余步数只有 loop 知道:后缀在这里进观测(顺序与判据见 `observationOf` 头注)。
+        // 收工那一步不缀:会话在这一步结束,再提醒「还剩几步」是错的话。
+        observation = observationOf(executed, done ? "" : remainingStepsHint(maxSteps - step));
         result = executed.result;
         // 宿主服务说「这一次真评出了成绩」时,把提交身份记下来(loop 只搬运)。
         if (executed.submission !== undefined) {

@@ -95,6 +95,7 @@ import { trialObservationLines, writeTrialObservations } from "./observations.js
 import {
   WATCHED_TRACKS,
   candidateSeatOfPlan,
+  probeQuotaOf,
   probeReportOf,
   renderTrialFeedback,
   verdictOfTrips,
@@ -171,6 +172,7 @@ const runProbe = async (
   loaded: LoadedTrial,
   plan: TrialPlan,
   matchLimit: number,
+  quota: { readonly call: number; readonly limit: number } | undefined,
 ): Promise<number> => {
   let ran: Awaited<ReturnType<typeof runTrialGridSubset>>;
   try {
@@ -182,6 +184,7 @@ const runProbe = async (
   }
   const report = probeReportOf({
     plan,
+    ...(quota === undefined ? {} : { quota }),
     // 跑了几场由执行侧回答（早停与否都以此为准），不按入参假定。
     matchCount: ran.matchesRun,
     trips: ran.trips,
@@ -199,6 +202,8 @@ const main = async (argv: readonly string[]): Promise<number> => {
     observationsPath,
     expectedPlanPath,
     matchLimit,
+    probeCall,
+    probeLimit,
     planMode,
     positional,
   } = splitArgs(argv);
@@ -252,7 +257,9 @@ const main = async (argv: readonly string[]): Promise<number> => {
         `试跑注：--match-limit ${String(requested)} 超过计划场数 ${String(plan.matches.length)}，按整张跑。\n`,
       );
     }
-    return await runProbe(loaded, plan, limit);
+    // 「第 N/M 次」的两个数由 gen 的 dispatcher 带下来（计数器在会话里，入口自己数只能是 1）。
+    // 解析（缺一侧 / 非正整数 → 不提次数）归 `trial.ts` 的纯函数，这里只把原文递过去。
+    return await runProbe(loaded, plan, limit, probeQuotaOf(probeCall, probeLimit));
   }
 
   let ran: Awaited<ReturnType<typeof runTrialGrid>>;

@@ -94,6 +94,14 @@ export type TrialProbeScript = (options: {
   readonly artifactPath: string;
   /** 跑计划的前几场（真源是 `@model-war/schema` 的 `PROBE_MATCH_LIMIT`）。 */
   readonly matchLimit: number;
+  /**
+   * 这是本会话第几次探针（1 起）与它的上限：入口把它们写成「第 N/M 次探针」。
+   *
+   * 计数器在 gen 的 dispatcher（会话级状态），入口是一次子进程、看不到本会话的历史，所以
+   * 两个数只能由这一侧带下去。两个都给才会印那句话（见 `--probe-call` / `--probe-limit`）。
+   */
+  readonly call?: number;
+  readonly limit?: number;
 }) => TrialResult | Promise<TrialResult>;
 
 /** 试跑入口在安装根下的位置（`apps/cli` 的构建产物，调用约定见那份入口的头注）。 */
@@ -161,7 +169,9 @@ export const runTrialScript = (options: {
   try {
     writeFileSync(planPath, JSON.stringify(options.plan));
     return resultOf(
-      spawnSync(process.execPath, [...args, "--expected-plan", planPath], { encoding: "utf8" }),
+      spawnSync(process.execPath, [...args, "--expected-plan", planPath], {
+        encoding: "utf8",
+      }),
       `观测 ${options.observationsPath}`,
     );
   } finally {
@@ -181,8 +191,15 @@ export const runTrialProbeScript = (options: {
   readonly model: string;
   readonly artifactPath: string;
   readonly matchLimit: number;
+  readonly call?: number;
+  readonly limit?: number;
 }): TrialResult => {
   const entry = join(options.root, TRIAL_ENTRY);
+  // 「第 N/M 次」只在两个数都在时传：少一个就不带那两个 flag，入口退回不提次数的那一档。
+  const quotaArgs =
+    options.call === undefined || options.limit === undefined
+      ? []
+      : ["--probe-call", String(options.call), "--probe-limit", String(options.limit)];
   return resultOf(
     spawnSync(
       process.execPath,
@@ -195,6 +212,7 @@ export const runTrialProbeScript = (options: {
         options.model,
         "--match-limit",
         String(options.matchLimit),
+        ...quotaArgs,
       ],
       { encoding: "utf8" },
     ),
