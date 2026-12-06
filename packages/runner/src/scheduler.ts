@@ -79,7 +79,12 @@ import { selectionSeedsOf } from "./selection.js";
 import { enumerateMatchUps, slugOf, type MatchUp } from "./enumerate.js";
 import { DEFAULT_RANK_POINTS, perMatchScores, rankSeason, type MatchStanding } from "./ranker.js";
 import type { MatchIssue, MatchIssueReason, SeasonMatchReport, SeasonReport } from "./reporter.js";
-import { readFailureRecords, writeReportArtifacts, writeReportJson } from "./reporter.js";
+import {
+  readFailureRecords,
+  readGenerationStats,
+  writeReportArtifacts,
+  writeReportJson,
+} from "./reporter.js";
 import { loadSeasonConfig, type SeasonConfig } from "./season-config.js";
 
 /** 正常退出(与 `apps/cli/src/exit-codes.ts` 的 `EXIT_OK` 同值;runner 不 import CLI,故本地定型)。 */
@@ -681,6 +686,14 @@ export const scheduleSeason = async (
     rankPoints,
     matches,
     standings,
+    // 生成侧统计:行序沿排名表(便于与排名对照)。排名表万一漏了某位参赛者就按配置序补在末尾,
+    // 行数恒等于参赛档数——一个模型一行,不因读不出或名次缺失而静默掉行。
+    generationStats: readGenerationStats(root, [
+      ...standings.map((entry) => entry.player),
+      ...season.participants.filter(
+        (archiveRef) => !standings.some((entry) => entry.player === archiveRef),
+      ),
+    ]),
     // 校验失败名单:扫 archive/<slug>/failed-*.json,只留本季未参赛的 slug
     // (本季已参赛 slug 的历史失败记录不计——口径见 hld §8.3)。
     validationFailures: readFailureRecords(

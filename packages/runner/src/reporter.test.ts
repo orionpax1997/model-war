@@ -8,6 +8,7 @@ import type { RankPoints } from "./ranker.js";
 import { rankSeason } from "./ranker.js";
 import {
   readFailureRecords,
+  readGenerationStats,
   renderNarrative,
   renderReportJson,
   renderReportMarkdown,
@@ -16,6 +17,7 @@ import {
   writeReportArtifacts,
   writeReportJson,
   type MatchIssue,
+  type ModelGenerationStat,
   type SeasonMatchReport,
   type SeasonReport,
 } from "./reporter.js";
@@ -36,26 +38,79 @@ afterAll(() => {
 
 const MODELS = ["alpha", "beta", "gamma", "delta"] as const;
 
+/** 默认的存档 meta:最早的 11 键形状(无 `archiveSchemaVersion`、无步、无会话起点、无金额)。 */
+const legacyMetaOf = (model: string): Record<string, unknown> => ({
+  model,
+  modelVersion: "snapshot-1",
+  generatedAt: "2026-01-01T00:00:00Z",
+  protocolRounds: 1,
+  prompts: [`prompt ${model}`],
+  generationLog: [`generated ${model}`],
+  ruleset: "v2",
+  validation: { passed: true, errors: [] },
+  tscVersion: "7.0.2",
+  scriptSha256: "a".repeat(64),
+  sandboxRuntimeHash: "b".repeat(64),
+});
+
+/**
+ * 一份 v4（agent 形状）档的 meta：3 步 + 3 轮日志，读数够填满生成侧统计表的每一列。
+ *
+ * 步的 `atMs` / `harnessMs` 与日志的 `sendMs` / `usage` 都是定值——这一层只验「搬运与渲染」，
+ * 算术的真源在归档报告的测试里（比如命中率 = 缓存读 / 总输入）。`startedAt` 与金额**故意不写**：
+ * 它们落地前这两列就该渲染成占位，落地后同一张表自动有值。
+ */
+const agentMetaOf = (model: string): Record<string, unknown> => ({
+  archiveSchemaVersion: 4,
+  model,
+  modelVersion: "snapshot-1",
+  generatedAt: "2026-01-01T00:00:00.000Z",
+  protocolRounds: 3,
+  prompts: ["# contract\n"],
+  steps: [1, 2, 3].map((step) => ({
+    step,
+    action: { kind: "evaluate" },
+    stdout: "evaluate:通过\n",
+    stderr: "",
+    exitCode: 0,
+    raw: "",
+    atMs: (step - 1) * 10_000,
+    harnessMs: 500,
+  })),
+  generationLog: [1, 2, 3].map((round) =>
+    JSON.stringify({
+      round,
+      kind: "converged",
+      responseConverged: true,
+      model: "snapshot-1",
+      params: {},
+      sendMs: 1_000,
+      usage: {
+        prompt_tokens: 1_000,
+        completion_tokens: 50,
+        prompt_tokens_details: { cached_tokens: 600 },
+      },
+      finishReason: "tool_calls",
+      attempts: 1,
+    }),
+  ),
+  ruleset: "v2",
+  validation: { passed: true, errors: [] },
+  tscVersion: "7.0.2",
+  scriptSha256: "a".repeat(64),
+  sandboxRuntimeHash: "b".repeat(64),
+});
+
 /** 造一个最小赛季根:4 份存档 + 1 张地图 + season.yaml(1 组合 × 1 图 × 4 种子)。 */
-const buildSeasonRoot = (): { readonly root: string; readonly configPath: string } => {
+const buildSeasonRoot = (
+  metaOf: (model: string) => Record<string, unknown> = legacyMetaOf,
+): { readonly root: string; readonly configPath: string } => {
   const root = mkdtempSync(join(scratch, "root-"));
   for (const model of MODELS) {
     const dir = join(root, "archive", model, "r1");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "script.js"), "function loop(){ return []; }\n");
-    const meta = {
-      model,
-      modelVersion: "snapshot-1",
-      generatedAt: "2026-01-01T00:00:00Z",
-      protocolRounds: 1,
-      prompts: [`prompt ${model}`],
-      generationLog: [`generated ${model}`],
-      ruleset: "v2",
-      validation: { passed: true, errors: [] },
-      tscVersion: "7.0.2",
-      scriptSha256: "a".repeat(64),
-      sandboxRuntimeHash: "b".repeat(64),
-    };
+    const meta = metaOf(model);
     writeFileSync(join(dir, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`);
   }
   mkdirSync(join(root, "maps"), { recursive: true });
@@ -109,8 +164,9 @@ const scriptedSpawn = (
 /** 跑一季并读回**写出的** `report.json`(临时根,真文件)。 */
 const runAndReadReport = async (
   plan: (matchName: string, attempt: number) => number | null = () => 0,
+  metaOf: (model: string) => Record<string, unknown> = legacyMetaOf,
 ): Promise<SeasonReport> => {
-  const { root, configPath } = buildSeasonRoot();
+  const { root, configPath } = buildSeasonRoot(metaOf);
   const code = await scheduleSeason(
     { root, configPath },
     { spawnMatch: scriptedSpawn(plan).spawnMatch },
@@ -157,6 +213,7 @@ it("renderReportJson 是纯函数:同输入恒同输出、末尾换行且可解�
       },
     ],
     standings: [],
+    generationStats: [],
     validationFailures: [],
     matchIssues: [],
   };
@@ -199,6 +256,7 @@ const emptyReport = (): SeasonReport => ({
   rankPoints: [3, 2, 1, 0],
   matches: [],
   standings: [],
+  generationStats: [],
   validationFailures: [],
   matchIssues: [],
 });
@@ -452,6 +510,153 @@ it("落盘端到端:每局都有 narrative/<对局>.md,report.md 引用它们并
   // report.md 只引用代表性几篇(不是全部),但仍指向 narrative/ 下的对局文件。
   expect(reportMd).toContain("narrative/");
   expect(reportMd).toMatch(/\[c0-arena-s\d\]\(narrative\/c0-arena-s\d\.md\)/);
+});
+
+// ── 生成侧统计表（行 = 参赛档，列 = 模型 / 步数 / 墙钟 / 请求 / 沙箱 / token / 命中率 / 起点 / 金额） ──
+
+/** Markdown 里一张表的**数据行**：表头与分隔行之后，以 `|` 开头直到下一个空行。 */
+const dataRowsOf = (markdown: string, header: string): readonly string[] => {
+  const lines = markdown.split("\n");
+  const start = lines.findIndex((line) => line === header);
+  if (start < 0) return [];
+  const rows: string[] = [];
+  for (const line of lines.slice(start + 2)) {
+    if (!line.startsWith("| ")) break;
+    rows.push(line);
+  }
+  return rows;
+};
+
+const GENERATION_HEADER =
+  "| 模型 | 步数 | 墙钟 | 模型请求耗时 | 沙箱耗时 | 输入 | 输出 | 缓存命中率 | 生成起点 | 金额(微美元) |";
+
+it("生成侧统计:4 个参赛档各一行,读数与归档报告同一口径(report.json + report.md 同源)", async () => {
+  const report = await runAndReadReport(() => 0, agentMetaOf);
+
+  // 行 = 参赛档，序 = 排名表序（这里是同名次并列时的确定序）。
+  expect(report.generationStats.map((stat) => stat.model)).toEqual(
+    report.standings.map((entry) => entry.player.slice("archive/".length, -"/r1".length)),
+  );
+  expect(report.generationStats).toHaveLength(MODELS.length);
+  for (const stat of report.generationStats) {
+    expect(stat.state).toBe("recorded");
+    // 步数、墙钟 = max(atMs + sendMs + harnessMs)，随归档报告的过程记录读出来。
+    expect(stat.steps).toBe(3);
+    expect(stat.sessionWallClockMs).toBe(21_500);
+    // 四格合计：3 轮全记到才给 value（部分覆盖时 value 为 null，不补 0）。
+    expect(stat.sendMs).toEqual({
+      value: 3_000,
+      recordedTotal: 3_000,
+      recordedRounds: 3,
+      expectedRounds: 3,
+    });
+    expect(stat.harnessMs).toEqual({
+      value: 1_500,
+      recordedTotal: 1_500,
+      recordedRounds: 3,
+      expectedRounds: 3,
+    });
+    expect(stat.input).toEqual({
+      value: 3_000,
+      recordedTotal: 3_000,
+      recordedRounds: 3,
+      expectedRounds: 3,
+    });
+    expect(stat.output).toEqual({
+      value: 150,
+      recordedTotal: 150,
+      recordedRounds: 3,
+      expectedRounds: 3,
+    });
+    // 命中率 = 缓存读 / 总输入 = 1800 / 3000，分母单列。
+    expect(stat.cacheHitRate).toMatchObject({ value: 0.6, recordedRounds: 3, expectedRounds: 3 });
+  }
+
+  // Markdown 那一节与 JSON 是同一份数据：表头 + 四行。
+  const { root, configPath } = buildSeasonRoot(agentMetaOf);
+  expect(
+    await scheduleSeason({ root, configPath }, { spawnMatch: scriptedSpawn(() => 0).spawnMatch }),
+  ).toBe(0);
+  const md = readFileSync(join(root, "runs/fixture/report.md"), "utf8");
+  expect(md).toContain("## 参赛模型的生成侧统计");
+  expect(md).toContain("同一条解析路径");
+  expect(dataRowsOf(md, GENERATION_HEADER)).toHaveLength(MODELS.length);
+  expect(md).toContain("| 3000 | 1500 | 3000 | 150 | 60.0% |");
+});
+
+it("生成侧统计:旧档没有会话起点与金额时两列写占位,不报错也不丢行", async () => {
+  const { root, configPath } = buildSeasonRoot(legacyMetaOf);
+  expect(
+    await scheduleSeason({ root, configPath }, { spawnMatch: scriptedSpawn(() => 0).spawnMatch }),
+  ).toBe(0);
+
+  const report = JSON.parse(
+    readFileSync(join(root, "runs/fixture/report.json"), "utf8"),
+  ) as SeasonReport;
+  expect(report.generationStats).toHaveLength(MODELS.length);
+  for (const stat of report.generationStats) {
+    // 旧档没有这两格：null（不是 0、也不拿 `generatedAt` 顶上）。
+    expect(stat.startedAt).toBeNull();
+    expect(stat.costMicroUsd).toBeNull();
+    // 没有过程记录的老档：步数与墙钟写 null（不是 0 步 / 0 毫秒）。
+    expect(stat.steps).toBeNull();
+    expect(stat.sessionWallClockMs).toBeNull();
+  }
+
+  const md = readFileSync(join(root, "runs/fixture/report.md"), "utf8");
+  const rows = dataRowsOf(md, GENERATION_HEADER);
+  expect(rows).toHaveLength(MODELS.length);
+  for (const row of rows) {
+    // 「生成起点」写「未记录」，「金额」写空值占位——两列在字段落地前就能正确渲染。
+    expect(row).toContain("| 未记录 | — |");
+  }
+  // 现有几节照旧（加表不改它们的语义与渲染）。
+  expect(md).toContain("## 排名");
+  expect(md).toContain("## 校验失败名单");
+  expect(md).toContain("## 对局问题清单");
+});
+
+it("生成侧统计:两列有值时同一张表直接渲染（新字段进档后无需改表）", () => {
+  const stat: ModelGenerationStat = {
+    archive: "archive/alpha/r1",
+    model: "alpha",
+    runId: "r1",
+    state: "recorded",
+    steps: 12,
+    sessionWallClockMs: 934_221,
+    sendMs: { value: 812_334, recordedTotal: 812_334, recordedRounds: 12, expectedRounds: 12 },
+    harnessMs: { value: 121_887, recordedTotal: 121_887, recordedRounds: 12, expectedRounds: 12 },
+    input: { value: 4_211_332, recordedTotal: 4_211_332, recordedRounds: 12, expectedRounds: 12 },
+    output: { value: 88_123, recordedTotal: 88_123, recordedRounds: 12, expectedRounds: 12 },
+    cacheHitRate: {
+      value: 0.6231,
+      recordedValue: 0.6231,
+      cacheReadTotal: 2_624_000,
+      inputTotal: 4_211_332,
+      recordedRounds: 12,
+      expectedRounds: 12,
+    },
+    startedAt: "2026-12-06T10:28:58.088Z",
+    // 只覆盖 10/12 轮：给部分小计与覆盖轮数，不把不完整的和当成完整的。
+    costMicroUsd: { value: null, recordedTotal: 5_412, recordedRounds: 10, expectedRounds: 12 },
+  };
+  const md = renderReportMarkdown({
+    report: { ...emptyReport(), generationStats: [stat] },
+    representatives: [],
+  });
+  const [row] = dataRowsOf(md, GENERATION_HEADER);
+  expect(row).toContain("| alpha | 12 | 934221 | 812334 | 121887 | 4211332 | 88123 | 62.3% |");
+  expect(row).toContain("2026-12-06T10:28:58.088Z");
+  expect(row).toContain("≈5412（已记 10/12 轮）");
+});
+
+it("readGenerationStats:读不出的参赛档留占位行,不伪造读数", () => {
+  const root = mkdtempSync(join(scratch, "stats-"));
+  const stats = readGenerationStats(root, ["archive/ghost/r1", "not-an-archive-ref"]);
+  expect(stats.map((stat) => stat.state)).toEqual(["unreadable", "unreadable"]);
+  expect(stats[0]?.model).toBe("ghost");
+  expect(stats[0]?.steps).toBeNull();
+  expect(stats[0]?.sendMs).toBeNull();
 });
 
 it("readFailureRecords:只收录 slug 不属于本季参赛集的失败记录", () => {

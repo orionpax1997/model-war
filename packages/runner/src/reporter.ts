@@ -58,6 +58,14 @@ import {
   type RulesetVersion,
 } from "@model-war/schema";
 import type { RankedEntry, RankPoints } from "./ranker.js";
+import {
+  percent,
+  readArchiveReportOf,
+  total,
+  type ArchiveReport,
+  type ReportCacheHitRate,
+  type ReportTotal,
+} from "./archive-report.js";
 
 /**
  * 一局入报告的最小集:凭它 + 存档 + 种子即可独立重算这局的名次与得分(hld §8.2)。
@@ -128,6 +136,45 @@ export type MatchIssue = {
 };
 
 /**
+ * 赛季报告「参赛模型的生成侧统计」的一行：一个参赛档。
+ *
+ * 读数**原样搬自**归档报告的逐档解析（`ArchiveReport` 的 `totals` / `cacheHitRate` /
+ * `steps.stats`），不在这里重算：两条报告路径各写一份 token 归一，迟早在「同一指标的备选来源
+ * 要不要相加」这类问题上分叉。缺读数一律 `null`，**绝不补 0**（与归档报告同一套缺失语义）。
+ */
+export type ModelGenerationStat = {
+  /** 参赛档引用 `archive/<slug>/<runId>`，与排名表的 `player` 同键。 */
+  readonly archive: string;
+  /** 模型 slug（存档目录名），供不读排名表的人直接用。 */
+  readonly model: string;
+  readonly runId: string;
+  /** `unreadable` = 这一档的归档读不出：留占位行，不伪造读数。 */
+  readonly state: "recorded" | "unreadable";
+  /** 步数（过程记录条数）；旧档没有过程记录 = `null`，不是 0 步。 */
+  readonly steps: number | null;
+  /** 会话总墙钟 = `max(atMs + sendMs + harnessMs)`（毫秒）；旧档 `null`。 */
+  readonly sessionWallClockMs: number | null;
+  /** 模型请求耗时：逐轮 `sendMs` 的四格合计。 */
+  readonly sendMs: ReportTotal | null;
+  /** 沙箱耗时：逐步 `harnessMs` 的四格合计（期望轮数 = 过程记录条数）；旧档 `null`。 */
+  readonly harnessMs: ReportTotal | null;
+  /** 输入 token（四格合计）。 */
+  readonly input: ReportTotal | null;
+  /** 输出 token（四格合计）。 */
+  readonly output: ReportTotal | null;
+  /** 缓存命中率（分母单列的四格口径）。 */
+  readonly cacheHitRate: ReportCacheHitRate | null;
+  /**
+   * 生成起点（会话起点的绝对 ISO 时刻）。
+   * 归档里没有这一格（旧档）= `null`，渲染为「未记录」：不拿 `generatedAt` 顶替，
+   * 那是冻档时刻，与「何时开始」是两件事。
+   */
+  readonly startedAt: string | null;
+  /** 渠道自报标价（整数微美元）的四格合计；归档里没有金额的档 = `null`（不估、不补 0）。 */
+  readonly costMicroUsd: ReportTotal | null;
+};
+
+/**
  * `report.json` 的完整形状(可复算性全押在这里,hld §8.2)。
  *
  * `matches` 只含成功局(码 0);被剔除的失败局见 `matchIssues`(不在此、不计入均分分母)。
@@ -145,6 +192,12 @@ export type SeasonReport = {
   readonly matches: readonly SeasonMatchReport[];
   /** `rankSeason` 的输出原样:每模型赛季总分 / 有效局数 / 对局均分 / 排名。 */
   readonly standings: readonly RankedEntry[];
+  /**
+   * 参赛模型的生成侧统计，行序沿 `standings`（便于与排名对照）。
+   *
+   * `report.md` 的那张表与这里**同一份数据**：一套读数、两个面。
+   */
+  readonly generationStats: readonly ModelGenerationStat[];
   /** gen 侧 `failed-<runId>.json` 的机器可读字段(校验失败名单;由 `readFailureRecords` 读盘填充)。 */
   readonly validationFailures: readonly FailureRecord[];
   /** §8.4 的崩溃 / 超时 / 内存披露(对局问题清单)。 */
@@ -412,11 +465,140 @@ const reasonLabelOf = (reason: MatchIssueReason): string => {
 /** 布尔 → 「是」/「否」(照 selfproof report 的 `yn` 形态)。 */
 const yn = (value: boolean): string => (value ? "是" : "否");
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 生成侧统计：从归档报告的逐档解析结果里搬读数（不重算 token，不重归一）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 四格合计的一格：覆盖完整写值；只记到一部分写小计与覆盖轮数；一格都没记到写 `—`（不补 0）。 */
+const renderTotalCell = (reading: ReportTotal | null): string => {
+  if (reading === null) return "—";
+  if (reading.value !== null) return String(reading.value);
+  if (reading.recordedTotal === null) return "—";
+  return `≈${reading.recordedTotal}（已记 ${reading.recordedRounds}/${reading.expectedRounds} 轮）`;
+};
+
+/** 命中率一格：同 `renderTotalCell` 的覆盖口径（分子分母都记到的轮才计入）。 */
+const renderHitRateCell = (reading: ReportCacheHitRate | null): string => {
+  if (reading === null) return "—";
+  if (reading.value !== null) return percent(reading.value);
+  if (reading.recordedValue === null) return "—";
+  return `≈${percent(reading.recordedValue)}（已记 ${reading.recordedRounds}/${reading.expectedRounds} 轮）`;
+};
+
+/** `ReportTotal` 的形状判据：键还没进 `totals` 时读作 `null`（新字段落地前那一列占位，不报错）。 */
+const isReportTotal = (value: unknown): value is ReportTotal => {
+  if (typeof value !== "object" || value === null) return false;
+  const subtotal: unknown = Reflect.get(value, "recordedTotal");
+  const reading: unknown = Reflect.get(value, "value");
+  return (
+    typeof Reflect.get(value, "recordedRounds") === "number" &&
+    typeof Reflect.get(value, "expectedRounds") === "number" &&
+    (subtotal === null || typeof subtotal === "number") &&
+    (reading === null || typeof reading === "number")
+  );
+};
+
+/**
+ * `totals` 里一个**可选**指标的四格合计。
+ *
+ * 归档报告今天还没有金额那一格；渠道自报金额进档后它出现在同一个 `totals` 里，这里就读到了
+ * ——表不必再改。没这一格（旧档 / 渠道没报）= `null`，不是 0。
+ */
+const optionalTotalOf = (report: ArchiveReport, key: string): ReportTotal | null => {
+  const value: unknown = Reflect.get(report.totals, key);
+  return isReportTotal(value) ? value : null;
+};
+
+/**
+ * 生成起点（会话起点的绝对 ISO 时刻）。
+ *
+ * 它落在**档形状投影**（`ReportArchiveShape`）里，与 `contextLength` / `harnessVersion`
+ * 同一层：那些也是「档里写一笔、报告照搬」的事实。顶层也认一次是为了让“投影先落地、报告后读”
+ * 这个顺序不成约束——两处都只是同一份 `meta` 的投影，读到哪个都用。没有这一格（旧档）= `null`，
+ * 不拿 `generatedAt` 顶替：那是冻档时刻，答不了「何时开始」。
+ */
+const startedAtOf = (report: ArchiveReport): string | null => {
+  for (const holder of [report.shape, report]) {
+    const value: unknown = Reflect.get(holder, "startedAt");
+    if (typeof value === "string") return value;
+  }
+  return null;
+};
+
+/** 一个参赛档 → 一行统计。`total` / `percent` / `totals` / `cacheHitRate` 全部复用归档报告那份。 */
+const generationStatOf = (archiveRef: string, report: ArchiveReport): ModelGenerationStat => {
+  const entries = report.steps?.entries ?? [];
+  return {
+    archive: archiveRef,
+    model: report.model,
+    runId: report.runId,
+    state: "recorded",
+    steps: report.steps?.stats.steps ?? null,
+    sessionWallClockMs: report.steps?.stats.sessionWallClockMs ?? null,
+    sendMs: report.totals.sendMs,
+    // 沙箱耗时没有现成的跨步合计（归档报告只出逐步与分位），故按同一个四格语义加总：
+    // 期望轮数 = 过程记录条数，记不全时 `value` 仍是 null。
+    harnessMs:
+      report.steps === null
+        ? null
+        : total(
+            entries.map((entry) => entry.harnessMs),
+            entries.length,
+          ),
+    input: report.totals.input,
+    output: report.totals.output,
+    cacheHitRate: report.cacheHitRate,
+    startedAt: startedAtOf(report),
+    costMicroUsd: optionalTotalOf(report, "costMicroUsd"),
+  };
+};
+
+/**
+ * 读不到的参赛档：留一行占位，不丢行、不伪造读数。
+ *
+ * 字段全 `null` 而不是 0：意思是「这一档的生成侧读数未知」。
+ */
+const unreadableStatOf = (archiveRef: string): ModelGenerationStat => ({
+  archive: archiveRef,
+  model: modelLabelOf(archiveRef),
+  runId: archiveRef.split("/").at(-1) ?? "",
+  state: "unreadable",
+  steps: null,
+  sessionWallClockMs: null,
+  sendMs: null,
+  harnessMs: null,
+  input: null,
+  output: null,
+  cacheHitRate: null,
+  startedAt: null,
+  costMicroUsd: null,
+});
+
+/**
+ * 按给定顺序读参赛档的生成侧统计。
+ *
+ * 每个引用走 `readArchiveReportOf`（与 `modelwar report` 同一条逐档解析），因此 token 归一、
+ * 缓存命中率、四格合计全是那一份的口径——本模块只搬读数与渲染。
+ */
+export const readGenerationStats = (
+  root: string,
+  participants: readonly string[],
+): readonly ModelGenerationStat[] =>
+  participants.map((archiveRef) => {
+    const report = readArchiveReportOf(root, archiveRef);
+    return report === null ? unreadableStatOf(archiveRef) : generationStatOf(archiveRef, report);
+  });
+
 /**
  * 渲染 `report.md`(纯函数:同输入恒同输出)。
  *
- * 结构:抬头(规则版本 / 主种子 / 名次积分表 / 计数)+ v0 免责 + 排名表 + 代表性对局叙事 +
- * **校验失败名单** + **对局问题清单**。两份失败**分两节、绝不合并**;每条都带回到来源记录的指针。
+ * 结构:抬头(规则版本 / 主种子 / 名次积分表 / 计数)+ v0 免责 + 排名表 + **生成侧统计表** +
+ * 代表性对局叙事 + **校验失败名单** + **对局问题清单**。两份失败**分两节、绝不合并**;每条都
+ * 带回到来源记录的指针。
+ *
+ * 生成侧统计表与 `report.json` 的 `generationStats` 是同一份数据:读数从归档报告的逐档解析
+ * 里搬来(不在这里重算 token),缺一块就写占位——旧档没会话起点、渠道没报金额时这张表照样能
+ * 渲染完整,新字段进档后自动有值。
  *
  * v0 口径:不宣称名次可信、不做统计推断(报告里不出现任何此类字样,见测试的反例清单)。
  */
@@ -453,6 +635,45 @@ export const renderReportMarkdown = (input: ReportMarkdownInput): string => {
       );
     }
     out.push("");
+  }
+
+  // ── 生成侧统计(逐档:步数 / 耗时 / token / 命中率 / 生成起点 / 金额) ──
+  out.push("## 参赛模型的生成侧统计", "");
+  out.push(
+    "> 数据来源:各参赛档的 `meta.json` 与 `generationLog`,与 `modelwar report` **同一条解析路径**",
+  );
+  out.push("> (同一份 token 归一与同一套四格合计),与归档报告口径不一致时以归档报告为准。");
+  out.push(
+    "> 行序沿上面的排名表。耗时单位毫秒。「未记录」= 归档里没有这一格(旧档没有会话起点);" +
+      "「—」= 这一格没有读数(不补 0);「≈小计(已记轮数/应记轮数)」= 覆盖不全。",
+    "",
+  );
+  if (report.generationStats.length === 0) {
+    out.push("本节为空:没有可展示的生成侧读数。", "");
+  } else {
+    out.push(
+      "| 模型 | 步数 | 墙钟 | 模型请求耗时 | 沙箱耗时 | 输入 | 输出 | 缓存命中率 | 生成起点 | 金额(微美元) |",
+    );
+    out.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    for (const stat of report.generationStats) {
+      out.push(
+        `| ${tableCell(stat.model)} | ${stat.steps ?? "—"} | ${stat.sessionWallClockMs ?? "—"} | ` +
+          `${renderTotalCell(stat.sendMs)} | ${renderTotalCell(stat.harnessMs)} | ` +
+          `${renderTotalCell(stat.input)} | ${renderTotalCell(stat.output)} | ` +
+          `${renderHitRateCell(stat.cacheHitRate)} | ${stat.startedAt ?? "未记录"} | ` +
+          `${renderTotalCell(stat.costMicroUsd)} |`,
+      );
+    }
+    out.push("");
+    const unreadable = report.generationStats.filter((stat) => stat.state === "unreadable");
+    if (unreadable.length > 0) {
+      out.push(
+        `- 读不出、只留占位行的档(不伪造读数):${unreadable
+          .map((stat) => `\`${stat.archive}\``)
+          .join("、")}`,
+        "",
+      );
+    }
   }
 
   // ── 代表性对局叙事 ──

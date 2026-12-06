@@ -659,7 +659,14 @@ export type ArchiveReport = {
   readonly cacheHitRate: ReportCacheHitRate;
 };
 
-const total = (values: readonly (number | null)[], expectedRounds: number): ReportTotal => {
+/**
+ * 四格合计的**唯一语义**：`value` 只在「记到的轮数 == 期望轮数」时给值，`recordedTotal` 是
+ * 部分小计，记到零轮时两格都是 `null`——**绝不补 0**。
+ *
+ * 导出它是因为赛季报告的生成侧统计要用同一个口径：两条报告路径各写一份合计，迟早在
+ * 「覆盖不全时给不给值」上分叉。
+ */
+export const total = (values: readonly (number | null)[], expectedRounds: number): ReportTotal => {
   const recorded = values.filter((value): value is number => value !== null);
   const recordedTotal =
     recorded.length === 0 ? null : recorded.reduce((sum, value) => sum + value, 0);
@@ -1956,6 +1963,45 @@ export const readArchiveReports = (
   return reports;
 };
 
+/**
+ * 百分比只用于渲染：JSON 里保留原比率，不把四舍五入后的值当读数。
+ * 缺失就是 null，不渲染成 0%——没记录和真实零命中是两件事。
+ */
+export const percent = (value: number | null): string =>
+  value === null ? "null" : `${(value * 100).toFixed(1)}%`;
+
+/**
+ * 读一份**指定**档案（`archive/<slug>/<runId>`）的报告。
+ *
+ * 与 `modelwar report` 走同一条解析路径（`readRecord`）：赛季报告的生成侧统计复用它，
+ * 不另写一套 token 归一与合计口径。按引用直取而不是扫整个目录，是因为同一个 slug 下可能
+ * 堆着许多历史批次，而赛季只认配置里点名的这一份。
+ *
+ * 读不出（引用不是 `archive/<slug>/<runId>` 形态、`meta.json` 不在、记录不合法）时返回
+ * `null`：调用方渲染占位行，不猜、不补 0。失败原因也被吞在这里（调用方只需知道「读不出」）——
+ * 要逐条原因的场景走 `readArchiveReports` 的 `onReadIssue`。
+ */
+export const readArchiveReportOf = (root: string, archiveRef: string): ArchiveReport | null => {
+  const segments = archiveRef.split("/");
+  const [prefix, slug, runId] = segments;
+  if (
+    segments.length !== 3 ||
+    prefix !== "archive" ||
+    slug === undefined ||
+    slug === "" ||
+    runId === undefined ||
+    runId === ""
+  )
+    return null;
+  const source = `archive/${slug}/${runId}/meta.json`;
+  if (!existsSync(join(root, source))) return null;
+  try {
+    return readRecord(root, source, slug, "success", runId);
+  } catch {
+    return null;
+  }
+};
+
 const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
   const escape = (value: string): string =>
     value.replaceAll("|", "\\|").replaceAll("\n", " ").replaceAll("\r", " ");
@@ -2053,12 +2099,6 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
     "cacheWrite1h",
     "reasoning",
   ] as const;
-  /**
-   * 百分比只用于渲染：JSON 里保留原比率，不把四舍五入后的值当读数。
-   * 缺失就是 null，不渲染成 0%——没记录和真实零命中是两件事。
-   */
-  const percent = (value: number | null): string =>
-    value === null ? "null" : `${(value * 100).toFixed(1)}%`;
   /** 空集合写「无」（关联失败的那一侧真的没有），不写 0。 */
   const renderNumbers = (values: readonly number[]): string =>
     values.length === 0 ? "无" : values.join(" / ");
