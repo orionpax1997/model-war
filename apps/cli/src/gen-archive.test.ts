@@ -152,5 +152,11 @@ it("gen 产出的存档过 `validateArchiveMeta`:三件套齐、哈希与版本�
     expect(validation.meta.protocolRounds).toBe(3);
     expect(validation.meta.prompts).toHaveLength(1);
     expect(validation.meta.steps).toHaveLength(3);
+    // 会话起点随新档一起写出：绝对 ISO。它能走到这里就说明新键真在 `properties` 里——
+    // 顶层 scheam 是 `additionalProperties: false`，漏声明的话整份档在这里就被拒了。
+    expect(validation.meta.startedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u);
+    expect(Date.parse(validation.meta.startedAt ?? "")).toBeLessThanOrEqual(
+      Date.parse(validation.meta.generatedAt),
+    );
   }
 });

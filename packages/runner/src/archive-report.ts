@@ -2239,6 +2239,9 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
       // 分组维度与形状事实：步级分位的分组键就是这两格。
       `- 分组键：modelVersion=${escape(report.modelVersion ?? "null")}；harnessDigest=${escape(report.shape.harnessDigest ?? "null")}`,
       `- 形状：archiveSchemaVersion=${report.shape.archiveSchemaVersion}；harness=${escape(report.shape.harnessVersion ?? "null")}；上下文窗口=${report.shape.contextLength ?? "null"}；终止=${report.shape.termination ?? "null"}${report.shape.atStep === null ? "" : `（第 ${report.shape.atStep} 步）`}`,
+      // 会话起点只作留档：它与步级 `atMs` 的零点同源，所以「末步 atMs + stepMs」才是这一局的墙钟。
+      // 缺它写「未记录」而不是 null：那一格是「本档没记到」，与「记到了空值」不是同一件事。
+      `- 会话起点：${report.shape.startedAt === null ? "未记录" : escape(report.shape.startedAt)}`,
       `- 受污染：${renderContamination(report.contamination)}`,
     );
     if (report.failure !== null)

@@ -142,6 +142,10 @@ it("一场会话:写出可装载的 v3 档案,报告读得出候选", { timeout:
   expect(meta.contextLength).toBe(100_000);
   expect(meta.termination).toBe("done");
   expect(meta.atStep).toBe(4);
+  // 会话起点：绝对 ISO 字串，与 `generatedAt` 同格式；取值在会话开始前，所以不晚于冻档时刻。
+  expect(meta.startedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u);
+  expect(meta.startedAt).toBe(new Date(meta.startedAt ?? "").toISOString());
+  expect(Date.parse(meta.startedAt ?? "")).toBeLessThanOrEqual(Date.parse(meta.generatedAt));
 
   // ── 步 = 一次模型调用;四步里第三步那次 evaluate 产出一个候选 ──
   expect(meta.steps).toHaveLength(4);
@@ -293,6 +297,11 @@ it("429 两次:实测退避落进日志行,报告受污染读数读到同一个�
   const meta = JSON.parse(
     readFileSync(join(root, "archive/alpha/r-backoff/meta.json"), "utf8"),
   ) as ArchiveMeta;
+  // 会话起点就是注入时钟在会话开始前的那一刻:此时还没退避过,钟一步没走。
+  expect(meta.startedAt).toBe(new Date(base).toISOString());
+  // 而冻档时刻在会话结束之后(退避已把钟推过 3 秒):两格不是同一个数,也不是同一个读法。
+  expect(Date.parse(meta.generatedAt)).toBeGreaterThan(Date.parse(meta.startedAt ?? ""));
+  expect(meta.generatedAt).toBe(new Date(base + clock).toISOString());
   const logs = meta.generationLog.map(
     (line) => JSON.parse(line) as { backoffMs?: number; attemptEvidence?: unknown[] },
   );

@@ -986,6 +986,70 @@ const markdownOf = async (root: string): Promise<string> => {
   return stdout.join("");
 };
 
+const jsonOf = async (root: string): Promise<unknown> => {
+  const stdout: string[] = [];
+  expect(
+    await runArchiveReport(["--root", root, "--json"], {
+      stdout: (text) => stdout.push(text),
+      stderr: () => {},
+    }),
+  ).toBe(0);
+  return JSON.parse(stdout.join(""));
+};
+
+/**
+ * 一份 v3 形态的**成功**合成 meta：与 `failureRecordWithSteps` 同一手法（先写最小合法档，
+ * 再补 agent 字段）。验证的是「读侧对**最新写侧形状**的读法」，所以它带 `archiveSchemaVersion`。
+ */
+const successRecordWithSteps = (root: string, extra: Record<string, unknown>): void => {
+  writeRecord(root, "success", [{ round: 1 }, { round: 2 }], 2);
+  const path = join(root, "archive/alpha/r1/meta.json");
+  const record = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  writeFileSync(
+    path,
+    JSON.stringify({
+      ...record,
+      archiveSchemaVersion: 4,
+      harnessVersion: "bash-mini/0.1",
+      harnessDigest: "d".repeat(64),
+      contextLength: 100000,
+      termination: "done",
+      atStep: 2,
+      steps: [1, 2].map((step) => ({
+        step,
+        action: { kind: "done" },
+        stdout: "",
+        stderr: "",
+        exitCode: 0,
+        atMs: step * 1000,
+        harnessMs: 10,
+      })),
+      ...extra,
+    }),
+  );
+};
+
+it("会话起点：合成 meta 带 startedAt 就读得出并渲染；缺它写「未记录」，不报错也不编一个时间", async () => {
+  const recorded = rootOf();
+  successRecordWithSteps(recorded, { startedAt: "2026-10-12T08:30:00.000Z" });
+  const [report] = readArchiveReports(recorded);
+  // 跑出来的 ISO 串原样给：报告不把它当时间计算，也不重写成另一种格式。
+  expect(report?.shape.startedAt).toBe("2026-10-12T08:30:00.000Z");
+  // `--json` 的逐档摘要里就是这一格（有则 ISO 串）。
+  expect(await jsonOf(recorded)).toMatchObject([
+    { shape: { startedAt: "2026-10-12T08:30:00.000Z" } },
+  ]);
+  expect(await markdownOf(recorded)).toContain("- 会话起点：2026-10-12T08:30:00.000Z");
+
+  const without = rootOf();
+  successRecordWithSteps(without, {});
+  const [missing] = readArchiveReports(without);
+  // 可选字段缺席是可读事实，不是坏档：读得出、不抛。
+  expect(missing?.shape.startedAt).toBeNull();
+  // 旧档渲染成「未记录」而不是 null，也不拿 generatedAt 顶上。
+  expect(await markdownOf(without)).toContain("- 会话起点：未记录");
+});
+
 it("失败档：候选缺席渲染成「未保留」，候选描述符数与过程记录步数两列并置", async () => {
   const root = rootOf();
   // 两步的动作都记成 `bash`：真档里 `check` 与 `evaluate` 写在同一块时就是这样记的，所以动作列

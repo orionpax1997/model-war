@@ -24,6 +24,7 @@
 - 日志：partial（收敛可读 15/15 轮；记录 16 行）
 - 分组键：modelVersion=stealth/glyph-cluster:free；harnessDigest=9c3ba5e089f7577d7ab7b5869bc5383cac3729f411d8890000e90763f720b542
 - 形状：archiveSchemaVersion=3；harness=bash-mini/0.1；上下文窗口=256000；终止=wall-clock（第 15 步）
+- 会话起点：未记录
 - 受污染：clean（429 尝试 2 次；累计退避 3266 ms；命中判据=无）
 
 | 轮次 | sendMs | 输入 token | 输出 token | 缓存读 | 缓存写 | 推理 | 缓存命中率 |

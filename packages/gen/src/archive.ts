@@ -112,7 +112,7 @@ export const archiveRoundFieldsOf = (
 /**
  * 组装 `meta.json`(形状真源:`packages/schema/src/archive-meta.ts`,一字不改)。
  *
- * 十一项必填写死,另有可选的 `channelId` / `optimization` / `selection`。只填值:字段序即
+ * 十一项必填写死,另有可选的 `channelId` / `startedAt` / `optimization` / `selection`。只填值:字段序即
  * schema 的书写序,`ruleset` / `sandboxRuntimeHash` 从本仓常量填,`scriptSha256` 由调用方现场读
  * `script.js` 字节算出后传入。
  *
@@ -132,6 +132,14 @@ type BuildArchiveMetaIdentity = {
    */
   readonly channelId: string;
   readonly generatedAt: string;
+  /**
+   * 这一局会话的起点时刻(绝对 ISO,与 `generatedAt` 同格式)。
+   *
+   * 必填入参、可选落档字段:新档必写,历史档没有它由读入侧的可选类型承担。取值由管线在**启动
+   * 会话前**用注入时钟取一次——不把 loop 的局部变量提升成结果字段,因为那是纯展示用的时刻,
+   * 不该进 agent 循环的返回契约。
+   */
+  readonly startedAt: string;
   readonly generationLog: readonly string[];
   readonly validation: ArchiveValidation;
   readonly tscVersion: string;
@@ -160,6 +168,8 @@ export const buildArchiveMeta = (input: BuildArchiveMetaInput): ArchiveMeta => {
     modelVersion: input.modelVersion,
     channelId: input.channelId,
     generatedAt: input.generatedAt,
+    // 会话起点紧跟在冻档时刻之后:两格都是只作留档的绝对时刻,放在一处才看得出它们不是同一个数。
+    startedAt: input.startedAt,
     protocolRounds: rounds.protocolRounds,
     prompts: rounds.prompts,
     ...(agent === undefined ? {} : { steps: agent.steps }),

@@ -578,6 +578,8 @@ it("v3 三候选：步级 stepMs/sendMs 分位、prompt 大小与增长、命中
     contextLength: 262144,
     termination: "done",
     atStep: 4,
+    // 这份合成档没写会话起点：读侧给 null，不构造一个时间。
+    startedAt: null,
   });
   expect(report?.modelVersion).toBe("fixture/v3-model");
   const steps = report?.steps;

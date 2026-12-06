@@ -1029,7 +1029,17 @@ it("meta:channelId 是可选身份字段——历史档缺它照过,新档带它
   expect(metaPointers(rejectMeta(badMeta(GOOD_META, { channelId: 7 })))).toEqual(["/channelId"]);
 });
 
-it("meta schema 的必填键集合就是 hld §7.4 那一栏的十一项,另有可选 channelId / optimization / selection", () => {
+it("meta:startedAt 是可选的会话起点——历史档缺它照过,新档带它照过,非字符串被拒", () => {
+  // 本字段出现前冻结的档没有它。它只作留档、不进必填集,所以缺它是配置代差而不是坏档。
+  expect(validateArchiveMeta(GOOD_META, GOOD_META_PROVENANCE).ok).toBe(true);
+  const withStart: ArchiveMeta = { ...GOOD_META, startedAt: "2026-10-12T00:00:00.000Z" };
+  expect(validateArchiveMeta(withStart, GOOD_META_PROVENANCE).ok).toBe(true);
+  // 形状仍要判:空串与数字都不是时刻。
+  expect(metaKeywords(rejectMeta(badMeta(GOOD_META, { startedAt: "" })))).toEqual(["minLength"]);
+  expect(metaPointers(rejectMeta(badMeta(GOOD_META, { startedAt: 7 })))).toEqual(["/startedAt"]);
+});
+
+it("meta schema 的必填键集合就是 hld §7.4 那一栏的十一项,另有可选 channelId / startedAt / optimization / selection", () => {
   // 名单是**抄 hld 的措辞**抄下来的,不是抄 schema 的:抄 schema 的话,少一项时两边一起少,
   // 这条断言就恒真了。逐项对照的是 hld.md §7.4 的十一项。
   const required = [...ARCHIVE_META_JSON_SCHEMA.required];
@@ -1050,8 +1060,16 @@ it("meta schema 的必填键集合就是 hld §7.4 那一栏的十一项,另有�
   // 档案形状 v3再新增七个可选键，必填仍是十一项——新档写、老档不迁移。
   // 注意这七个键**在 v3 档里是必写的**：JSON Schema 表达不了条件必填，那条断言在装载期
   // （runner 的 `archiveShapeIssuesOf`），这里只断言它们不会挤进 `required`。
+  // `startedAt` 是后加的可选留档时刻：历史档没有它，所以它同样只在 `properties` 里。
   expect(Object.keys(ARCHIVE_META_JSON_SCHEMA.properties).sort()).toEqual(
-    [...required, "channelId", "optimization", "selection", ...AGENT_ARCHIVE_REQUIRED_KEYS].sort(),
+    [
+      ...required,
+      "channelId",
+      "startedAt",
+      "optimization",
+      "selection",
+      ...AGENT_ARCHIVE_REQUIRED_KEYS,
+    ].sort(),
   );
 });
 
