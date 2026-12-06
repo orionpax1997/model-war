@@ -12,15 +12,15 @@
         "eliminated": {
           "file": "portraits/hy4-eliminated.png",
           "large": "portraits/hy4-eliminated-large.png",
-          "anchor": [63, 178],
-          "width": 122,
+          "anchor": [55, 177],
+          "width": 112,
           "height": 178
         },
         "victory": {
           "file": "portraits/hy4-victory.png",
           "large": "portraits/hy4-victory-large.png",
-          "anchor": [61, 178],
-          "width": 117,
+          "anchor": [62, 177],
+          "width": 123,
           "height": 178
         }
       }
@@ -40,14 +40,14 @@
         "eliminated": {
           "file": "portraits/deepseek-eliminated.png",
           "large": "portraits/deepseek-eliminated-large.png",
-          "anchor": [53, 176],
-          "width": 120,
+          "anchor": [48, 175],
+          "width": 124,
           "height": 176
         },
         "victory": {
           "file": "portraits/deepseek-victory.png",
           "large": "portraits/deepseek-victory-large.png",
-          "anchor": [56, 176],
+          "anchor": [51, 175],
           "width": 122,
           "height": 176
         }
@@ -65,16 +65,16 @@
         "eliminated": {
           "file": "portraits/ernie-eliminated.png",
           "large": "portraits/ernie-eliminated-large.png",
-          "anchor": [65, 176],
+          "anchor": [66, 188],
           "width": 128,
-          "height": 176
+          "height": 190
         },
         "victory": {
           "file": "portraits/ernie-victory.png",
           "large": "portraits/ernie-victory-large.png",
-          "anchor": [65, 173],
+          "anchor": [65, 186],
           "width": 128,
-          "height": 173
+          "height": 187
         }
       }
     },
@@ -90,16 +90,16 @@
         "eliminated": {
           "file": "portraits/gpt-eliminated.png",
           "large": "portraits/gpt-eliminated-large.png",
-          "anchor": [56, 190],
-          "width": 115,
+          "anchor": [57, 189],
+          "width": 118,
           "height": 190
         },
         "victory": {
           "file": "portraits/gpt-victory.png",
           "large": "portraits/gpt-victory-large.png",
-          "anchor": [67, 165],
-          "width": 128,
-          "height": 165
+          "anchor": [58, 189],
+          "width": 120,
+          "height": 190
         }
       }
     }
