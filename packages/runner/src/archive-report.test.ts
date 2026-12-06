@@ -639,6 +639,50 @@ it("usage 整体缺键/null/空对象各有状态；原生 Anthropic 缓存缺�
   ]);
 });
 
+it("渠道标价：缺键与显式 null 分开记，非整数或无本单位浮点不入读数，合计不补 0", () => {
+  const root = rootOf();
+  writeRecord(
+    root,
+    "success",
+    [
+      // 1：渠道没报金额（缺键）。
+      { round: 1, usage: { prompt_tokens: 10 } },
+      // 2：渠道明说金额为空（显式 null）。
+      { round: 2, usage: { prompt_tokens: 11, cost_micro_usd: null } },
+      // 3：归一后的整数微美元。
+      { round: 3, usage: { prompt_tokens: 12, cost_micro_usd: 68 } },
+      // 4：直接塞进归档的原始渠道载荷（未经写侧归一）：不是白名单键，读侧不取它。
+      { round: 4, usage: { prompt_tokens: 13, opencode: { list_cost: 0.000068 } } },
+      // 5：金额不是整数就不当读数（写侧只写整数微美元）。
+      { round: 5, usage: { prompt_tokens: 14, cost_micro_usd: 68.5 } },
+    ],
+    5,
+  );
+  expect(readArchiveReports(root)).toMatchObject([
+    {
+      rounds: [
+        { usage: { costMicroUsd: { value: null, state: "missing", source: null } } },
+        { usage: { costMicroUsd: { value: null, state: "null" } } },
+        {
+          usage: {
+            costMicroUsd: {
+              value: 68,
+              state: "recorded",
+              source: "usage.cost_micro_usd",
+            },
+          },
+        },
+        { usage: { costMicroUsd: { value: null, state: "missing" } } },
+        { usage: { costMicroUsd: { value: null, state: "invalid" } } },
+      ],
+      // 覆盖 1/5：`value` 保持 null，只给部分小计；不拿部分小计冒充合计，更不补 0。
+      totals: {
+        costMicroUsd: { value: null, recordedTotal: 68, recordedRounds: 1, expectedRounds: 5 },
+      },
+    },
+  ]);
+});
+
 it("billing_usage-only Anthropic 也可归一，保留嵌套来源且不同缓存时长明细不加第二次", () => {
   const root = rootOf();
   writeRecord(root, "success", [

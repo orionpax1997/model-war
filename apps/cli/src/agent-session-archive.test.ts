@@ -105,8 +105,21 @@ it("一场会话:写出可装载的 v3 档案,报告读得出候选", { timeout:
   // 第一步写脚本。这里用 heredoc 而不是首条消息的起手式(`cp`):假执行器只把 `/workspace`
   // 改写成宿主路径,`/contract` 在宿主上不存在——「沙箱里有没有 `cp`」是**内容物**的事实,
   // 只有真 bwrap 那条用例(以及 `gate:rootfs` 的文件集门禁)能判它。
+  //
+  // 第一步带着渠道形状的 usage(`opencode` 命名空间):这份配置**没有** `generationPolicy`,
+  // 于是它走「写原始 usage」那条分支,金额口径的断言见下。
   const model = stubClient([
-    bashOf("cat > /workspace/script.ts <<'EOF'\nfunction loop() {}\nEOF"),
+    toolCall(
+      "bash",
+      JSON.stringify({ command: "cat > /workspace/script.ts <<'EOF'\nfunction loop() {}\nEOF" }),
+      {
+        usage: {
+          prompt_tokens: 1200,
+          completion_tokens: 40,
+          opencode: { list_cost: 0.000068, allowance: { input: 1 }, tokens: { input: 3 } },
+        },
+      },
+    ),
     toolOf("check"),
     toolOf("evaluate"),
     toolOf("finish"),
@@ -210,6 +223,32 @@ it("一场会话:写出可装载的 v3 档案,报告读得出候选", { timeout:
     meta.generationLog.map((line) => (JSON.parse(line) as { backoffMs?: number }).backoffMs),
   ).toEqual([0, 0, 0, 0]);
   expect(report?.contamination?.backoffMs).toBe(0);
+
+  // ── 渠道标价在「写原始 usage」那条分支上的口径 ──
+  //
+  // 这条分支刻意不裁剪任何键(原始 usage 是没有 `generationPolicy` 时唯一能拿到的证据),所以
+  // `opencode` 整块留着;但金额那一格仍由同一个归一函数产生:同一字段只允许一种口径,即整数
+  // 微美元——不会一会儿是这个值、一会儿是渠道的原始浮点。读侧读得到同一个整数,写读往返不缺格。
+  const firstUsage = (JSON.parse(meta.generationLog[0]!) as { usage?: Record<string, unknown> })
+    .usage;
+  expect(firstUsage?.["cost_micro_usd"]).toBe(68);
+  expect(firstUsage?.["opencode"]).toEqual({
+    list_cost: 0.000068,
+    allowance: { input: 1 },
+    tokens: { input: 3 },
+  });
+  expect(report?.rounds[0]?.usage.costMicroUsd).toMatchObject({
+    value: 68,
+    state: "recorded",
+    source: "usage.cost_micro_usd",
+  });
+  // 四轮里只有第一轮带金额:合计不给值,只给部分小计与覆盖轮数(不补 0)。
+  expect(report?.totals.costMicroUsd).toMatchObject({
+    value: null,
+    recordedTotal: 68,
+    recordedRounds: 1,
+    expectedRounds: 4,
+  });
 });
 
 it("零候选会话:落成同形失败档,且 archive/<slug>/ 里不留旁挂产物", async () => {

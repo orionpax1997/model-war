@@ -170,7 +170,10 @@ export type ModelGenerationStat = {
    * 那是冻档时刻，与「何时开始」是两件事。
    */
   readonly startedAt: string | null;
-  /** 渠道自报标价（整数微美元）的四格合计；归档里没有金额的档 = `null`（不估、不补 0）。 */
+  /** 渠道自报标价（整数微美元）的四格合计，与 `report.totals` 里那一格同形。归档里没有金额
+   * （渠道没报 / 旧档）= 同形的全空小计（`value` 与 `recordedTotal` 皆 `null`），不估、不补 0。
+   * `null` 只出现在这一档读不出的占位行（`state: "unreadable"`：连归档都没读出来）。
+   */
   readonly costMicroUsd: ReportTotal | null;
 };
 
@@ -485,46 +488,6 @@ const renderHitRateCell = (reading: ReportCacheHitRate | null): string => {
   return `≈${percent(reading.recordedValue)}（已记 ${reading.recordedRounds}/${reading.expectedRounds} 轮）`;
 };
 
-/** `ReportTotal` 的形状判据：键还没进 `totals` 时读作 `null`（新字段落地前那一列占位，不报错）。 */
-const isReportTotal = (value: unknown): value is ReportTotal => {
-  if (typeof value !== "object" || value === null) return false;
-  const subtotal: unknown = Reflect.get(value, "recordedTotal");
-  const reading: unknown = Reflect.get(value, "value");
-  return (
-    typeof Reflect.get(value, "recordedRounds") === "number" &&
-    typeof Reflect.get(value, "expectedRounds") === "number" &&
-    (subtotal === null || typeof subtotal === "number") &&
-    (reading === null || typeof reading === "number")
-  );
-};
-
-/**
- * `totals` 里一个**可选**指标的四格合计。
- *
- * 归档报告今天还没有金额那一格；渠道自报金额进档后它出现在同一个 `totals` 里，这里就读到了
- * ——表不必再改。没这一格（旧档 / 渠道没报）= `null`，不是 0。
- */
-const optionalTotalOf = (report: ArchiveReport, key: string): ReportTotal | null => {
-  const value: unknown = Reflect.get(report.totals, key);
-  return isReportTotal(value) ? value : null;
-};
-
-/**
- * 生成起点（会话起点的绝对 ISO 时刻）。
- *
- * 它落在**档形状投影**（`ReportArchiveShape`）里，与 `contextLength` / `harnessVersion`
- * 同一层：那些也是「档里写一笔、报告照搬」的事实。顶层也认一次是为了让“投影先落地、报告后读”
- * 这个顺序不成约束——两处都只是同一份 `meta` 的投影，读到哪个都用。没有这一格（旧档）= `null`，
- * 不拿 `generatedAt` 顶替：那是冻档时刻，答不了「何时开始」。
- */
-const startedAtOf = (report: ArchiveReport): string | null => {
-  for (const holder of [report.shape, report]) {
-    const value: unknown = Reflect.get(holder, "startedAt");
-    if (typeof value === "string") return value;
-  }
-  return null;
-};
-
 /** 一个参赛档 → 一行统计。`total` / `percent` / `totals` / `cacheHitRate` 全部复用归档报告那份。 */
 const generationStatOf = (archiveRef: string, report: ArchiveReport): ModelGenerationStat => {
   const entries = report.steps?.entries ?? [];
@@ -548,8 +511,12 @@ const generationStatOf = (archiveRef: string, report: ArchiveReport): ModelGener
     input: report.totals.input,
     output: report.totals.output,
     cacheHitRate: report.cacheHitRate,
-    startedAt: startedAtOf(report),
-    costMicroUsd: optionalTotalOf(report, "costMicroUsd"),
+    // 生成起点在**档形状投影**（`ReportArchiveShape`）里，与 `contextLength` / `harnessVersion`
+    // 同一层：那些也是「档里写一笔、报告照搬」的事实。没有这一格（旧档）= `null`，不拿
+    // `generatedAt` 顶替：那是冻档时刻，答不了「何时开始」。
+    startedAt: report.shape.startedAt,
+    // 金额那一格恒在 `totals` 里（渠道没报 = 同形的全空小计，`value` 为 `null`，不是 0）。
+    costMicroUsd: report.totals.costMicroUsd,
   };
 };
 

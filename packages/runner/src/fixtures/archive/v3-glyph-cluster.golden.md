@@ -1,6 +1,6 @@
 # 生成归档报告
 
-> usage 的 cache / reasoning 是组成明细，不重复加总。缺失用 null；部分数据只给已记录小计。缓存写再按 TTL 分 5m / 1h 两档，它们与总量是组成关系而非互相冲突；缓存命中率 = 缓存读 / 总输入，只算两项都记到的轮，合计覆盖不完整时不给值。收敛响应与全部 HTTP 尝试是重叠证据，不相加作账单；传输错误消费未知。
+> usage 的 cache / reasoning 是组成明细，不重复加总。缺失用 null；部分数据只给已记录小计。缓存写再按 TTL 分 5m / 1h 两档，它们与总量是组成关系而非互相冲突；缓存命中率 = 缓存读 / 总输入，只算两项都记到的轮，合计覆盖不完整时不给值。收敛响应与全部 HTTP 尝试是重叠证据，不相加作账单；传输错误消费未知。渠道标价是渠道按目录价自报的金额（整数微美元），不是实际扣费；订阅制下真实成本体现在额度扣减，不在这里。
 > 三类分数互不替代：生成阶段（网格平均名次积分，分母 = 每候选场数）／选拔复算（独立子进程重跑同一张网格，只作校验读数，不是第二个排名依据）／赛季（赛季报告口径，本报告不冒充）。不属本档口径的分数写「不适用」，不补零、不留空。
 > 配置和渠道能力是请求意图与支持声明；HTTP 接受不证明参数执行，服务端模型回报不认证后端身份。证据来源自由文本、prompt、原响应与诊断不公开。
 > --run-id 显式指定本轮标识：其它记录为历史；未指定时全部未分轮，不将历史失败当作本轮失败或参赛资格。
@@ -238,6 +238,7 @@
 - 缓存读：424448（已记录小计 424448；覆盖 15/15）
 - 缓存写：0（已记录小计 0；覆盖 15/15）
 - 推理：30865（已记录小计 30865；覆盖 15/15）
+- 渠道标价（微美元）：null（已记录小计 null；覆盖 0/15）
 - 缓存命中率：82.9%（已记录 82.9%；缓存读 424448 / 输入 512257；覆盖 15/15）
 
 ### 逐轮字段来源
@@ -248,90 +249,105 @@
 - 第 1 轮 缓存读：0（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 1 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 1 轮 推理：271（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 1 轮 渠道标价（微美元）：null（missing）；采用 null
 - 第 2 轮 sendMs：36380（generationLog.sendMs）
 - 第 2 轮 输入 token：7377（recorded）；采用 usage.prompt_tokens；口径 total-input
 - 第 2 轮 输出 token：958（recorded）；采用 usage.completion_tokens
 - 第 2 轮 缓存读：1536（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 2 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 2 轮 推理：835（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 2 轮 渠道标价（微美元）：null（missing）；采用 null
 - 第 3 轮 sendMs：54416（generationLog.sendMs）
 - 第 3 轮 输入 token：12992（recorded）；采用 usage.prompt_tokens；口径 total-input
 - 第 3 轮 输出 token：1241（recorded）；采用 usage.completion_tokens
 - 第 3 轮 缓存读：0（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 3 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 3 轮 推理：1116（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 3 轮 渠道标价（微美元）：null（missing）；采用 null
 - 第 4 轮 sendMs：62931（generationLog.sendMs）
 - 第 4 轮 输入 token：18657（recorded）；采用 usage.prompt_tokens；口径 total-input
 - 第 4 轮 输出 token：2384（recorded）；采用 usage.completion_tokens
 - 第 4 轮 缓存读：12800（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 4 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 4 轮 推理：2242（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 4 轮 渠道标价（微美元）：null（missing）；采用 null
 - 第 5 轮 sendMs：32330（generationLog.sendMs）
 - 第 5 轮 输入 token：24315（recorded）；采用 usage.prompt_tokens；口径 total-input
 - 第 5 轮 输出 token：1111（recorded）；采用 usage.completion_tokens
 - 第 5 轮 缓存读：1536（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 5 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 5 轮 推理：906（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 5 轮 渠道标价（微美元）：null（missing）；采用 null
 - 第 6 轮 sendMs：57187（generationLog.sendMs）
 - 第 6 轮 输入 token：30058（recorded）；采用 usage.prompt_tokens；口径 total-input
 - 第 6 轮 输出 token：1760（recorded）；采用 usage.completion_tokens
 - 第 6 轮 缓存读：24064（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 6 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 6 轮 推理：1664（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 6 轮 渠道标价（微美元）：null（missing）；采用 null
 - 第 7 轮 sendMs：229439（generationLog.sendMs）
 - 第 7 轮 输入 token：32145（recorded）；采用 usage.prompt_tokens；口径 total-input
 - 第 7 轮 输出 token：9618（recorded）；采用 usage.completion_tokens
 - 第 7 轮 缓存读：29696（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 7 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 7 轮 推理：5418（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 7 轮 渠道标价（微美元）：null（missing）；采用 null
 - 第 8 轮 sendMs：69095（generationLog.sendMs）
 - 第 8 轮 输入 token：36394（recorded）；采用 usage.prompt_tokens；口径 total-input
 - 第 8 轮 输出 token：1990（recorded）；采用 usage.completion_tokens
 - 第 8 轮 缓存读：31744（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 8 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 8 轮 推理：1972（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 8 轮 渠道标价（微美元）：null（missing）；采用 null
 - 第 9 轮 sendMs：41758（generationLog.sendMs）
 - 第 9 轮 输入 token：37182（recorded）；采用 usage.prompt_tokens；口径 total-input
 - 第 9 轮 输出 token：817（recorded）；采用 usage.completion_tokens
 - 第 9 轮 缓存读：36352（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 9 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 9 轮 推理：749（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 9 轮 渠道标价（微美元）：null（missing）；采用 null
 - 第 10 轮 sendMs：222638（generationLog.sendMs）
 - 第 10 轮 输入 token：43586（recorded）；采用 usage.prompt_tokens；口径 total-input
 - 第 10 轮 输出 token：8930（recorded）；采用 usage.completion_tokens
 - 第 10 轮 缓存读：36864（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 10 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 10 轮 推理：4697（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 10 轮 渠道标价（微美元）：null（missing）；采用 null
 - 第 11 轮 sendMs：93363（generationLog.sendMs）
 - 第 11 轮 输入 token：47868（recorded）；采用 usage.prompt_tokens；口径 total-input
 - 第 11 轮 输出 token：1711（recorded）；采用 usage.completion_tokens
 - 第 11 轮 缓存读：43520（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 11 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 11 轮 推理：1693（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 11 轮 渠道标价（微美元）：null（missing）；采用 null
 - 第 12 轮 sendMs：54446（generationLog.sendMs）
 - 第 12 轮 输入 token：48752（recorded）；采用 usage.prompt_tokens；口径 total-input
 - 第 12 轮 输出 token：1437（recorded）；采用 usage.completion_tokens
 - 第 12 轮 缓存读：47616（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 12 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 12 轮 推理：1406（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 12 轮 渠道标价（微美元）：null（missing）；采用 null
 - 第 13 轮 sendMs：165783（generationLog.sendMs）
 - 第 13 轮 输入 token：53482（recorded）；采用 usage.prompt_tokens；口径 total-input
 - 第 13 轮 输出 token：7241（recorded）；采用 usage.completion_tokens
 - 第 13 轮 缓存读：48640（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 13 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 13 轮 推理：3777（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 13 轮 渠道标价（微美元）：null（missing）；采用 null
 - 第 14 轮 sendMs：179503（generationLog.sendMs）
 - 第 14 轮 输入 token：56989（recorded）；采用 usage.prompt_tokens；口径 total-input
 - 第 14 轮 输出 token：5914（recorded）；采用 usage.completion_tokens
 - 第 14 轮 缓存读：53248（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 14 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 14 轮 推理：2351（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 14 轮 渠道标价（微美元）：null（missing）；采用 null
 - 第 15 轮 sendMs：63451（generationLog.sendMs）
 - 第 15 轮 输入 token：60595（recorded）；采用 usage.prompt_tokens；口径 total-input
 - 第 15 轮 输出 token：1786（recorded）；采用 usage.completion_tokens
 - 第 15 轮 缓存读：56832（recorded）；采用 usage.prompt_tokens_details.cached_tokens
 - 第 15 轮 缓存写：0（recorded）；采用 usage.cache_creation_input_tokens
 - 第 15 轮 推理：1768（recorded）；采用 usage.completion_tokens_details.reasoning_tokens
+- 第 15 轮 渠道标价（微美元）：null（missing）；采用 null
 - 日志第 16 行：未收敛日志只能是传输失败末行
 
 ### 初次候选（协议轮 8）

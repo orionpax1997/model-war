@@ -428,3 +428,34 @@ it("按端点族补用量口径：messages=anthropic，chat/responses=openai，G
   // 空 usage 不因口径字段而变成「有读数」。
   expect(projectUsage({}, "anthropic")).toBeUndefined();
 });
+
+it("渠道标价只从 opencode.list_cost 归一成整数微美元；不读 allowance，不信任原载荷的同名键", () => {
+  // 渠道报的浮点美元 → 整数微美元（×1000000 四舍五入）；旁边那两块不进档：
+  // `tokens.*` 与本仓的 token 字段不同源，`allowance` 是订阅额度扣减而不是花费。
+  expect(
+    projectUsage({
+      prompt_tokens: 12,
+      opencode: {
+        list_cost: 0.000068,
+        allowance: { input: 1 },
+        tokens: { input: 3, output: 199 },
+      },
+    }),
+  ).toEqual({ prompt_tokens: 12, cost_micro_usd: 68 });
+  // 四舍五入，不是截断；多次调用累加的读数因此可精确相加。
+  expect(projectUsage({ opencode: { list_cost: 0.0000165 } })).toEqual({ cost_micro_usd: 17 });
+  // 缺键、非数字、负数、非有限值都不产生这一格（不补 0）。
+  for (const usage of [
+    { prompt_tokens: 12 },
+    { opencode: {} },
+    { opencode: { list_cost: null } },
+    { opencode: { list_cost: "0.000068" } },
+    { opencode: { list_cost: -0.000068 } },
+    { opencode: { list_cost: Number.POSITIVE_INFINITY } },
+  ])
+    expect(projectUsage(usage)?.cost_micro_usd).toBeUndefined();
+  // 只有金额、金额又不合法时，整块 usage 就等于没投影出任何读数。
+  expect(projectUsage({ opencode: { list_cost: null } })).toBeUndefined();
+  // 原载荷里的同名键不被当权威：没有 `opencode.list_cost` 就没有金额。
+  expect(projectUsage({ cost_micro_usd: 68, prompt_tokens: 12 })).toEqual({ prompt_tokens: 12 });
+});

@@ -321,7 +321,15 @@ export type UsageReading = {
 };
 export type ReportUsage = Readonly<
   Record<
-    "input" | "output" | "cacheRead" | "cacheWrite" | "cacheWrite5m" | "cacheWrite1h" | "reasoning",
+    | "input"
+    | "output"
+    | "cacheRead"
+    | "cacheWrite"
+    | "cacheWrite5m"
+    | "cacheWrite1h"
+    | "reasoning"
+    /** 渠道自报标价金额（整数微美元）。只作留档：派生指标一个都不读它。 */
+    | "costMicroUsd",
     UsageReading
   >
 >;
@@ -832,6 +840,8 @@ const normalizeUsage = (raw: unknown): ReportUsage => {
     cacheWrite5m: pickUsageField(raw, USAGE_READING_PATHS.cacheWrite5m),
     cacheWrite1h: pickUsageField(raw, USAGE_READING_PATHS.cacheWrite1h),
     reasoning: pickUsageField(raw, USAGE_READING_PATHS.reasoning),
+    // 写侧归一好的整数微美元，读侧只验白名单与数字形状，不重算、也不按 token 乘单价。
+    costMicroUsd: pickUsageField(raw, USAGE_READING_PATHS.costMicroUsd),
   };
 };
 
@@ -1901,6 +1911,10 @@ const readRecord = (
         convergedRounds.map((round) => round.usage.reasoning.value),
         protocolRounds,
       ),
+      costMicroUsd: total(
+        convergedRounds.map((round) => round.usage.costMicroUsd.value),
+        protocolRounds,
+      ),
     },
     cacheHitRate: cacheHitRateTotal(convergedRounds, protocolRounds),
   };
@@ -2098,6 +2112,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
     "cacheWrite5m",
     "cacheWrite1h",
     "reasoning",
+    "costMicroUsd",
   ] as const;
   /** 空集合写「无」（关联失败的那一侧真的没有），不写 0。 */
   const renderNumbers = (values: readonly number[]): string =>
@@ -2129,6 +2144,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
     cacheWrite5m: "缓存写 5m",
     cacheWrite1h: "缓存写 1h",
     reasoning: "推理",
+    costMicroUsd: "渠道标价（微美元）",
   };
   const renderTerminal = (reading: TrialObservationLine): string[] => {
     const summary = reading.terminalSummary;
@@ -2176,7 +2192,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
   const out = [
     "# 生成归档报告",
     "",
-    "> usage 的 cache / reasoning 是组成明细，不重复加总。缺失用 null；部分数据只给已记录小计。缓存写再按 TTL 分 5m / 1h 两档，它们与总量是组成关系而非互相冲突；缓存命中率 = 缓存读 / 总输入，只算两项都记到的轮，合计覆盖不完整时不给值。收敛响应与全部 HTTP 尝试是重叠证据，不相加作账单；传输错误消费未知。",
+    "> usage 的 cache / reasoning 是组成明细，不重复加总。缺失用 null；部分数据只给已记录小计。缓存写再按 TTL 分 5m / 1h 两档，它们与总量是组成关系而非互相冲突；缓存命中率 = 缓存读 / 总输入，只算两项都记到的轮，合计覆盖不完整时不给值。收敛响应与全部 HTTP 尝试是重叠证据，不相加作账单；传输错误消费未知。渠道标价是渠道按目录价自报的金额（整数微美元），不是实际扣费；订阅制下真实成本体现在额度扣减，不在这里。",
     "> 三类分数互不替代：生成阶段（网格平均名次积分，分母 = 每候选场数）／选拔复算（独立子进程重跑同一张网格，只作校验读数，不是第二个排名依据）／赛季（赛季报告口径，本报告不冒充）。不属本档口径的分数写「不适用」，不补零、不留空。",
     "> 配置和渠道能力是请求意图与支持声明；HTTP 接受不证明参数执行，服务端模型回报不认证后端身份。证据来源自由文本、prompt、原响应与诊断不公开。",
     "> --run-id 显式指定本轮标识：其它记录为历史；未指定时全部未分轮，不将历史失败当作本轮失败或参赛资格。",
@@ -2398,7 +2414,8 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
       for (const attempt of round.attempts) {
         out.push(
           `- 第 ${round.round} 轮 attempt ${attempt.attempt}：${attempt.outcome}；失败细分=${attempt.failureKind ?? "null"}；停止 ${escape(JSON.stringify(attempt.stop))}；token ${shownFields
-            .filter((field) => field !== "sendMs")
+            // 这一行的前缀是「token」：金额是渠道对整次响应标的价，不按尝试拆读。
+            .filter((field) => field !== "sendMs" && field !== "costMicroUsd")
             .map((field) => `${labels[field]}=${attempt.usage[field].value ?? "null"}`)
             .join("；")}`,
         );

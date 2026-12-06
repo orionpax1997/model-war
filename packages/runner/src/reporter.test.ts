@@ -57,14 +57,20 @@ const legacyMetaOf = (model: string): Record<string, unknown> => ({
  * 一份 v4（agent 形状）档的 meta：3 步 + 3 轮日志，读数够填满生成侧统计表的每一列。
  *
  * 步的 `atMs` / `harnessMs` 与日志的 `sendMs` / `usage` 都是定值——这一层只验「搬运与渲染」，
- * 算术的真源在归档报告的测试里（比如命中率 = 缓存读 / 总输入）。`startedAt` 与金额**故意不写**：
- * 它们落地前这两列就该渲染成占位，落地后同一张表自动有值。
+ * 算术的真源在归档报告的测试里（比如命中率 = 缓存读 / 总输入）。
+ *
+ * `extras` 补上会话起点与金额两格（写侧投影后落盘的那两格）；缺省不写——那是旧档的形状，
+ * 两列在表里该写成占位。
  */
-const agentMetaOf = (model: string): Record<string, unknown> => ({
+const agentMetaOf = (
+  model: string,
+  extras: { readonly startedAt?: string; readonly costMicroUsdPerRound?: number } = {},
+): Record<string, unknown> => ({
   archiveSchemaVersion: 4,
   model,
   modelVersion: "snapshot-1",
   generatedAt: "2026-01-01T00:00:00.000Z",
+  ...(extras.startedAt === undefined ? {} : { startedAt: extras.startedAt }),
   protocolRounds: 3,
   prompts: ["# contract\n"],
   steps: [1, 2, 3].map((step) => ({
@@ -89,6 +95,10 @@ const agentMetaOf = (model: string): Record<string, unknown> => ({
         prompt_tokens: 1_000,
         completion_tokens: 50,
         prompt_tokens_details: { cached_tokens: 600 },
+        // 写侧投影后的整数微美元（渠道 `opencode.list_cost` 归一而来），读侧不重算。
+        ...(extras.costMicroUsdPerRound === undefined
+          ? {}
+          : { cost_micro_usd: extras.costMicroUsdPerRound }),
       },
       finishReason: "tool_calls",
       attempts: 1,
@@ -595,9 +605,17 @@ it("生成侧统计:旧档没有会话起点与金额时两列写占位,不报�
   ) as SeasonReport;
   expect(report.generationStats).toHaveLength(MODELS.length);
   for (const stat of report.generationStats) {
-    // 旧档没有这两格：null（不是 0、也不拿 `generatedAt` 顶上）。
+    // 旧档没有起点：null（不是 0、也不拿 `generatedAt` 顶上）。
     expect(stat.startedAt).toBeNull();
-    expect(stat.costMicroUsd).toBeNull();
+    // 金额那一格在 `totals` 里**恒在**（与其余四格同形）：这一档没记到金额 = 全空小计
+    // （`value` 与 `recordedTotal` 皆 null、记到 0 轮），既不是 0，也不被折叠成 `null`。
+    expect(stat.costMicroUsd).toEqual({
+      value: null,
+      recordedTotal: null,
+      recordedRounds: 0,
+      // = `legacyMetaOf` 的 protocolRounds（旧档没有过程记录，期望轮数就来自这一格）。
+      expectedRounds: 1,
+    });
     // 没有过程记录的老档：步数与墙钟写 null（不是 0 步 / 0 毫秒）。
     expect(stat.steps).toBeNull();
     expect(stat.sessionWallClockMs).toBeNull();
@@ -616,7 +634,38 @@ it("生成侧统计:旧档没有会话起点与金额时两列写占位,不报�
   expect(md).toContain("## 对局问题清单");
 });
 
-it("生成侧统计:两列有值时同一张表直接渲染（新字段进档后无需改表）", () => {
+it("生成侧统计:真档带会话起点与渠道标价时两列自动有值（走 readGenerationStats,不手搓 stat）", () => {
+  const STARTED_AT = "2026-12-06T10:28:58.088Z";
+  const COST_PER_ROUND = 68;
+  const { root } = buildSeasonRoot((model) =>
+    agentMetaOf(model, { startedAt: STARTED_AT, costMicroUsdPerRound: COST_PER_ROUND }),
+  );
+
+  // 真解析路径：`readGenerationStats` → 逐档归档报告（与 `modelwar report` 同一条）。
+  const stats = readGenerationStats(root, ["archive/alpha/r1"]);
+  expect(stats).toHaveLength(1);
+  expect(stats[0]?.state).toBe("recorded");
+  // 起点原样搬自 meta 的 `startedAt`（绝对 ISO 串，不拿 `generatedAt` 顶替）。
+  expect(stats[0]?.startedAt).toBe(STARTED_AT);
+  // 金额 = 3 轮各 68 微美元的四格合计：三列全记到才给 `value`。
+  expect(stats[0]?.costMicroUsd).toEqual({
+    value: COST_PER_ROUND * 3,
+    recordedTotal: COST_PER_ROUND * 3,
+    recordedRounds: 3,
+    expectedRounds: 3,
+  });
+
+  // 同一份读数在 report.md 那一行也是数字（不是「未记录」/「—」）。
+  const md = renderReportMarkdown({
+    report: { ...emptyReport(), generationStats: stats },
+    representatives: [],
+  });
+  const [row] = dataRowsOf(md, GENERATION_HEADER);
+  expect(row).toContain(`| ${STARTED_AT} | ${COST_PER_ROUND * 3} |`);
+});
+
+// 渲染那一层单独验覆盖率：真档那条路径只造得出「全记到」的合计，部分覆盖的格子得直接喂。
+it("生成侧统计:金额只记到部分轮时写≈小计与覆盖轮数（不把部分和当完整的）", () => {
   const stat: ModelGenerationStat = {
     archive: "archive/alpha/r1",
     model: "alpha",

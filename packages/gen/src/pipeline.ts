@@ -65,6 +65,7 @@ import {
   responseAttemptEvidence,
   transportFailureAttemptEvidence,
   usageCaliberOf,
+  withChannelCostMicroUsd,
   type AttemptEvidence,
   type UsageCaliber,
 } from "./generation-evidence.js";
@@ -874,7 +875,12 @@ export const generateOneModel = async (
                 responseConverged: true,
                 model: config.modelId,
                 params,
-                usage: caliber === undefined ? turn.usage : projectUsage(turn.usage, caliber),
+                usage:
+                  caliber === undefined
+                    ? // 没有 `generationPolicy` 的模型写原始 usage（不投影）。金额那一格仍要归一：
+                      // 两条分支同一字段只允许一种口径，否则归档里会混着整数微美元与原始浮点。
+                      withChannelCostMicroUsd(turn.usage)
+                    : projectUsage(turn.usage, caliber),
                 finishReason: turn.finishReason,
                 attempts: turn.attempts,
                 requestEvidence: generationRequestEvidence(config),
