@@ -137,5 +137,8 @@ export * from "./trial-plan.js";
 export * from "./trial-grid-summary.js";
 
 export * from "./selection-plan.js";
+// 选拔的决胜顺序（平均分 → 较晚阶段 → 更早协议轮 → 摘要）：v1 复算、v2 网格选拔、
+// 以及 agent 形态「冻结哪一份候选」共用同一处写法。
+export * from "./selection-order.js";
 
 export * from "./usage-evidence.js";

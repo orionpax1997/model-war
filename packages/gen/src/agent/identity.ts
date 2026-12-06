@@ -532,9 +532,15 @@ export const digestOf = (manifest: HarnessManifest): string =>
  * 文案更是直接写进了 `observation.advice` 的逐条存在性(其中 `sed -n 'a,bp'` 量的是「行号
  * 由上一步给出」这个形状),改它就会在清单里当场变 `absent`。
  *
+ * ⚠️ 这一版把**成绩归属**从「最后一次 `evaluate`」改成「均分最高的那一次」（并列取较晚）。
+ * `finish` 的说明是双写（`agent/tools.ts` 的工具声明与 `agent/host/dispatcher.ts` 的用法行），
+ * 改的是模型读到的唯一一处规则：旧文案告诉它「最后一次算数」，新文案告诉它「最高分算数，
+ * 越改越差不会推翻已得的成绩」。这会直接改变它在收尾几步的行为（改与不改、回滚与否），
+ * 两套说法下的轨迹不可直接比较，因此断代。
+ *
  * `HARNESS_VERSION` **不动**:`tool-call/1.0` 说的是协议形状,上限与处方不换协议。
  */
-export const HARNESS_DIGEST = "c8732d466c051f60db02fc4d393cf79e407542b4e33ed8c9cd55526595c83ca7";
+export const HARNESS_DIGEST = "379d285fcf973216c114bb0142e1c245abdd6b9128f541f7c93b11d2133194c7";
 
 /** 现算的身份:`harnessVersion` + `harnessDigest`,落进档案的就是这两个。 */
 export const harnessIdentity = (): { version: string; digest: string } => ({

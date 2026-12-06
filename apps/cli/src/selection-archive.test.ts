@@ -406,7 +406,7 @@ it("重复 JS 的三个阶段/不同 TS、全部十二场分母、较晚胜者/�
       expect(output.join("")).toContain("不同 JS 数：2");
       expect(output.join("")).toContain("固定分母=12");
       expect(output.join("")).toContain("实际冻结候选位置=1");
-      expect(output.join("")).toContain("末位候选位置=2");
+      expect(output.join("")).toContain("最终候选位置=2");
     }
   }
 });

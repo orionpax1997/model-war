@@ -22,7 +22,7 @@
  *
  * 两版 legacy 与 `selection` 的关系共用一截：选拔是 v1 语义（12 场、seeds 401–403），
  * 07 才改语义，所以这里既不重算网格分数，也不按网格重解释选拔。v3 的候选关系单独一截：
- * 条数 1..3、**无 `stage`**、步号递增、**末位即最终候选**。
+ * 条数 1..3、**无 `stage`**、步号递增、**冻结字节命中候选序的某一位**（胜者取均分最高，并列取较晚）。
  */
 
 import { z } from "zod";
@@ -235,11 +235,14 @@ export const archiveShapeIssuesOf = (meta: ArchiveMeta): readonly ArchiveShapeIs
 
 /**
  * v3 的候选关系：条数 1..3（三次评测是配额，不是下限）、**无 `stage`**、步号严格递增且不越过
- * 总步数、旁挂文件同源且两两互异、末位即最终候选。
+ * 总步数、旁挂文件同源且两两互异、**冻结字节命中候选序里的某一位**。
  *
- * 「末位即最终候选」是 「`evaluate` 即提交」的直接推论：成绩取最后一次 `evaluate`
- * 评的那个版本，所以冻结的 `script.js` 必须等于末位候选的字节。它不是「第三阶段」——
- * 候选可能只有一个，那时它就是末位。
+ * ── 为什么是「命中某一位」而不是「必须是末位」──
+ *
+ * 冻结的是**均分最高的那一次**（见 `packages/gen` 的 `winnerOf`：均分降序 → 较晚 → 摘要），
+ * 而会话里的迭代不保证单调，胜者可能是候选序里的任意一位。把判据从位置换成字节，就不再
+ * 需要「末位 = 胜者」这个推论，也不必为改规则而迁移历史档：历史档冻的是末位，它的 hash
+ * 同样命中了某一位，照旧可读。
  */
 const checkAgentCandidateRelations = (
   meta: ArchiveMeta,
@@ -265,8 +268,8 @@ const checkAgentCandidateRelations = (
     candidates.length * 2
   )
     throw new Error("v3 候选的旁挂文件必须两两互异");
-  const last = candidates[candidates.length - 1]!;
-  if (last.scriptSha256 !== meta.scriptSha256) throw new Error("优化最终 hash 关系不合法");
+  if (!candidates.some((candidate) => candidate.scriptSha256 === meta.scriptSha256))
+    throw new Error("优化最终 hash 关系不合法：冻结字节不在候选序里");
 };
 
 /**
