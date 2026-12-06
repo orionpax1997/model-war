@@ -13,7 +13,17 @@
 
 import { describe, expect, it } from "vitest";
 
-import { bwrapArgv, preflightArgv, STEP_LIMITS, stepPrelude, type StepCommand } from "./argv.js";
+import {
+  SEGMENT_COMMAND_CHARS,
+  SEGMENT_REPORT_LIMIT,
+  SEGMENT_REPORT_PREFIX,
+  bwrapArgv,
+  preflightArgv,
+  STEP_LIMITS,
+  segmentWrapper,
+  stepPrelude,
+  type StepCommand,
+} from "./argv.js";
 
 const rootfsDir = "/repo/packages/gen/sandbox-rootfs";
 const workspaceDir = "/tmp/ws";
@@ -92,10 +102,13 @@ describe("一步的 bwrap 参数表", () => {
     const command = `echo "a b"; printf '%s\\n' $(date +%s)`;
     const argv = argvOf(command);
     expect(argv.at(-1)).toBe(command);
-    expect(argv.at(-2)).toBe("sandbox-step");
-    expect(argv.at(-3)).toBe(stepPrelude(STEP_LIMITS));
-    expect(argv.at(-4)).toBe("-c");
-    expect(argv.at(-5)).toBe("/bin/bash");
+    // ── 最后五个元素定形:两段位置参数(分段壳 → 命令原文),`$0` 仍是 `/bin/bash` ──
+    // `$0` 与没有埋点时一致:模型命令里引用 `$0` 读到的没变。
+    expect(argv.at(-2)).toBe(segmentWrapper());
+    expect(argv.at(-3)).toBe("/bin/bash");
+    expect(argv.at(-4)).toBe(stepPrelude(STEP_LIMITS));
+    expect(argv.at(-5)).toBe("-c");
+    expect(argv.at(-6)).toBe("/bin/bash");
   });
 
   it("每步的 shell 外面包着三条 ulimit", () => {
@@ -106,8 +119,36 @@ describe("一步的 bwrap 参数表", () => {
     // 限额设不上时不许静默继续:退出码与「命令自己失败」分开。
     expect(prelude).toContain("exit 125");
     expect(prelude).not.toContain("|| true");
-    // 最后换掉外层 shell:`-c` 里的命令在同一个进程里跑,不多留一层额度占用。
-    expect(prelude.trimEnd().endsWith(`exec /bin/bash -c "$1"`)).toBe(true);
+    // `exec` 换掉外层 shell:不多留一层 `bash` 占额度、不隔第二层传信号。
+    // 两段文本(分段壳、命令原文)都走位置参数,`$0` 仍是 `/bin/bash`。
+    expect(prelude.trimEnd().endsWith(`exec /bin/bash -c "$1" /bin/bash "$2"`)).toBe(true);
+  });
+
+  it("分段壳单行交付,但内容查得到:分四类断言,删一条就红", () => {
+    // ── 这个壳是「哪一段失败了」的唯一埋点,它自己也是最好改坏的东西。──
+    //
+    // 一行形状不是排版:壳占几行,`eval` 的 `$LINENO` 就往后偏几行,模型按行号去 `sed -n` 就会
+    // 读不到。所以断言分四组,每组盯一件事:
+    // 1. 交付形态(单行、不丢规则);2. 每条规则各自在场;3. 阈值从常量来;4. 命令跑在同一 shell。
+    const wrapper = segmentWrapper();
+    expect(wrapper).not.toContain("\n");
+
+    // 1. 回显走 fd 3(stderr 的副本):模型自己的 `2>/dev/null` 静音不到它。
+    expect(wrapper).toContain("exec 3>&2");
+    // 2. `ERR` 收失败、`EXIT` 做汇总:两半个埋点各一直在场。
+    expect(wrapper).toContain("trap '__mw_on_err' ERR");
+    expect(wrapper).toContain("trap '__mw_on_exit' EXIT");
+    // 3. 回显前缀与节流阈值都从常量取(不是抄进字面量)。
+    expect(wrapper).toContain(SEGMENT_REPORT_PREFIX);
+    expect(wrapper).toContain(String(SEGMENT_REPORT_LIMIT));
+    expect(wrapper).toContain(String(SEGMENT_COMMAND_CHARS));
+    // 4. 最后一句就是模型命令,而且它跑在**当前** shell:`eval`,不新起进程、不重跑。
+    expect(wrapper.endsWith('eval "$__mw_command"')).toBe(true);
+    // 5. 位置参数先收再清:`$#` / `$1` 在模型命令里与旧写法一致(0 / unset)。
+    expect(wrapper).toContain("__mw_command=$1");
+    expect(wrapper).toContain("set --");
+    // 6. `eval` 自身失败不重复计一处(`ERR` 会把内层失败再报一遍)。
+    expect(wrapper).toContain('if [ "$BASH_COMMAND" = \'eval "$__mw_command"\' ]');
   });
 
   it("preflight 的最小调用复用同一批隔离参数(不是一套「更简单」的)", () => {
