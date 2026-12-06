@@ -3,13 +3,13 @@
  *
  * ── 两版按 `expectedPlan` / `--model` 分派 ──
  *
- * - **v2（评测网格）**：`--plan --model` 打印生成阶段那张 `TrialPlan`（32 场网格）；执行与
+ * - **v2（评测网格）**：`--plan --model` 打印生成阶段那张 `TrialPlan`（满网格）；执行与
  *   `--validate` 走 `grid-selection.ts`（计划同源、全量复算、逐场逐字比对）。
- * - **v1（历史口径，12 场 / 三基准）**：`--plan` 不带 `--model` 时仍打印 12 场计划；执行与
- *   `--validate` 走 `selection.ts` 的冻结路径。历史档不迁移，所以这条路必须继续可用。
+ * - **v1（历史口径，12 场 / 三基准）**：`--plan` 带 `--model` 时走 v1 的 `planForSelection`；
+ *   执行与 `--validate` 走 `selection.ts` 的冻结路径。历史档不迁移，所以这条路必须继续可用。
  *
- * 分派判据是**数据**而不是开关：`--plan` 看有没有 `--model`（v2 的在位陪练随模型而定），
- * 执行与校验看 `expectedPlan` 是不是网格计划（有 `scripts` / `maps`）。
+ * 分派判据是**数据**而不是开关：`--plan` 看有没有 `--model`（它区分「选拔自己的历史计划」与
+ * 「生成阶段那张网格」），执行与校验看 `expectedPlan` 是不是网格计划（有 `scripts` / `maps`）。
  *
  * ── 退出码与 stderr 是私有协议 ──
  *
@@ -51,7 +51,7 @@ try {
         ? planForSelection(
             loadTrial(root, join(root, "benchmarks", TRIAL_BENCHMARK_IDS[0], "script.js")),
           )
-        : planForGridSelection(root, model);
+        : planForGridSelection(root);
   } else {
     const input = object(JSON.parse(readFileSync(0, "utf8")) as unknown);
     const candidates = input["candidates"];
@@ -62,15 +62,7 @@ try {
         ? validatePreparedGridSelection({ candidates, expectedPlan, selection })
         : validatePreparedSelection({ root, candidates, expectedPlan, selection });
     } else if (isGridPlan(expectedPlan)) {
-      const generating = input["model"];
-      if (typeof generating !== "string" || generating.length === 0)
-        throw new Error("网格选拔的执行模式缺 model");
-      output = await executeGridSelection({
-        root,
-        model: generating,
-        candidates,
-        expectedPlan,
-      });
+      output = await executeGridSelection({ root, candidates, expectedPlan });
     } else {
       output = await executeSelection({ root, candidates, expectedPlan });
     }

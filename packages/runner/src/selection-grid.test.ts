@@ -2,7 +2,7 @@
  * v2 选拔（评测网格）：排序用生成阶段分数、复算只校不对。
  *
  * 断言对象都是**外部可观察的行为**：谁赢、理由是什么、哪些证据被拒、拒得指不指得到某一处。
- * 网格是真形状（32 场，组合 × 座位 × 图），但一场对局都不跑——观测行是纯数据，
+ * 网格是真形状（满网格，座位 × 图），但一场对局都不跑——观测行是纯数据，
  * 复算比对吃的是「两批行是不是同一批」。
  */
 
@@ -14,7 +14,6 @@ import {
   TRIAL_GRID_SEED_BASE,
   TRIAL_MATCHES_PER_CANDIDATE,
   TRIAL_SPARRING_LADDER,
-  TRIAL_SPARRING_SUBSTITUTE,
   type JsonValue,
   type SelectionGridCandidate,
   type TrialGridScore,
@@ -34,20 +33,12 @@ import {
 } from "./selection-grid.js";
 import { buildTrialPlan, trialMatchInputSha256 } from "./trial-plan.js";
 
-const sparringScripts: readonly TrialPlanScript[] = [
-  ...TRIAL_SPARRING_LADDER.map((identity) => ({
-    id: `${identity.role}:${identity.id}`,
-    role: identity.role,
-    source: `archive:${identity.id}/${identity.runId}`,
-    scriptSha256: identity.scriptSha256,
-  })),
-  {
-    id: `incumbent:${TRIAL_SPARRING_SUBSTITUTE.id}`,
-    role: "incumbent" as const,
-    source: `archive:${TRIAL_SPARRING_SUBSTITUTE.id}/${TRIAL_SPARRING_SUBSTITUTE.runId}#substitute`,
-    scriptSha256: TRIAL_SPARRING_SUBSTITUTE.scriptSha256,
-  },
-];
+const sparringScripts: readonly TrialPlanScript[] = TRIAL_SPARRING_LADDER.map((identity) => ({
+  id: `${identity.role}:${identity.id}`,
+  role: identity.role,
+  source: `archive:${identity.id}/${identity.runId}`,
+  scriptSha256: identity.scriptSha256,
+}));
 
 const plan = buildTrialPlan({
   ruleset: "v2",
@@ -168,7 +159,7 @@ type MutableJson<T> = T extends string
 const mutable = (value: unknown): MutableJson<ReturnType<typeof selectionOf>> =>
   JSON.parse(JSON.stringify(value)) as MutableJson<ReturnType<typeof selectionOf>>;
 
-it("计划就是生成阶段那张网格：32 场、四个座位各 8 场、两张图各 16 场、种子逐格派生", () => {
+it("计划就是生成阶段那张网格：满场、四个座位各 2 场、两张图各 4 场、种子逐格派生", () => {
   expect(plan.matches).toHaveLength(TRIAL_MATCHES_PER_CANDIDATE);
   expect(plan.matchesPerCandidate).toBe(TRIAL_MATCHES_PER_CANDIDATE);
   expect(plan.matches.map((match) => match.seed)).toEqual(
@@ -183,12 +174,12 @@ it("计划就是生成阶段那张网格：32 场、四个座位各 8 场、两�
   }
   // 座位号 0..3：显式按数值升序比，与原默认字符串排序同序（一位数字的字典序即数值序）。
   expect([...seats.entries()].sort((left, right) => left[0] - right[0])).toEqual([
-    [0, 8],
-    [1, 8],
-    [2, 8],
-    [3, 8],
+    [0, 2],
+    [1, 2],
+    [2, 2],
+    [3, 2],
   ]);
-  expect([...maps.values()]).toEqual([16, 16]);
+  expect([...maps.values()]).toEqual([4, 4]);
 });
 
 it.each([
@@ -201,7 +192,7 @@ it.each([
   [[1, 4, 1], 2, "later-stage"],
   [[1, 2, 2], 0, "highest-average-points"],
 ] as const)(
-  "32 场网格名次 %j 选阶段 %i，理由 %s（决胜顺序不变：均分 → 较晚阶段 → 更早轮 → 脚本摘要）",
+  "整张网格名次 %j 选阶段 %i，理由 %s（决胜顺序不变：均分 → 较晚阶段 → 更早轮 → 脚本摘要）",
   (ranks, winner, reason) => {
     const selection = selectionOf(ranks);
     expect(selection.version).toBe(SELECTION_GRID_VERSION);
@@ -217,7 +208,7 @@ it.each([
   },
 );
 
-it("四方同一名次（并列均分）与候选全败都不缩分母：计分照走 32 场", () => {
+it("四方同一名次（并列均分）与候选全败都不缩分母：计分照走整张网格", () => {
   const allTied = buildArchiveGridSelection(
     plan,
     ([0, 1, 2] as const).map((stage) => {
@@ -280,7 +271,7 @@ it("同字节候选沿用复用记账，但每个阶段的证据都必须与来�
   expect(() => buildArchiveGridSelection(plan, tampered)).toThrow(/复用证据/);
 });
 
-it("复用证据的比对按内容走：生成阶段那 32 行与记录逐场对上才算数", () => {
+it("复用证据的比对按内容走：生成阶段那些行与记录逐场对上才算数", () => {
   const evidence = candidateOf(plan, 0, 1);
   const rows = rowsOf(plan, () => 1, 0);
   expect(() =>
@@ -329,7 +320,11 @@ it("计划不符（换图 / 换座位 / 换种子 / 换陪练摘要）拒绝，�
       value.plan.planSha256 = "a".repeat(64);
     },
     (value) => {
-      value.plan.matches[13]!.map = TRIAL_GRID_MAP_NAMES[0];
+      // 满网格里同一张图出现多次：把第 5 场的地图换成另一张（与派生结果不符）。
+      value.plan.matches[5]!.map =
+        value.plan.matches[5]!.map === TRIAL_GRID_MAP_NAMES[0]
+          ? TRIAL_GRID_MAP_NAMES[1]
+          : TRIAL_GRID_MAP_NAMES[0];
       value.plan.planSha256 = "a".repeat(64);
     },
   ];
@@ -345,7 +340,7 @@ it("计划不符（换图 / 换座位 / 换种子 / 换陪练摘要）拒绝，�
 });
 
 it("逐场证据与分数三元组的篡改都被拒（缺场、重复场、伪造单场身份、伪造积分、改胜者）", () => {
-  // `observationSha256` 不在这一层判：它要与盘上那 32 行观测比才有意义（CLI 的
+  // `observationSha256` 不在这一层判：它要与盘上那些观测行比才有意义（CLI 的
   // `verifyGridSelectionEvidence` 与「观测行证据」用例各自钉住那一条）。
   const good = selectionOf([2, 1, 4]);
   // 每条篡改都要落在**它该落在的那一关**:形状、缺场/重复场、单场身份、单场积分、均分、
@@ -355,8 +350,10 @@ it("逐场证据与分数三元组的篡改都被拒（缺场、重复场、伪�
     (value) => (value.candidates[0]!.matches[1]!.matchIndex = 0),
     (value) => (value.candidates[0]!.matches[0]!.inputSha256 = "a".repeat(64)),
     (value) => (value.candidates[0]!.matches[0]!.candidatePoints = 3),
-    (value) => (value.candidates[0]!.score.totalPoints = 96),
+    // 总分在形状域内（0 .. 场数×3）但与均分不自洽。
+    (value) => (value.candidates[0]!.score.totalPoints = 13),
     (value) => (value.candidates[0]!.score.averagePoints = 3),
+    // 分母不是本档计划声明的场数：形状层只要求正整数，关系层指出来。
     (value) => (value.candidates[0]!.score.countedMatches = 12),
     (value) => (value.candidates[0]!.scriptSha256 = "a".repeat(64)),
     (value) => (value.candidates[0]!.stage = 1),
@@ -373,7 +370,7 @@ it("逐场证据与分数三元组的篡改都被拒（缺场、重复场、伪�
     "逐场名次积分之和与分数总分不一致",
     "均分与总分不一致",
     "均分与总分不一致",
-    "记录形状不合法或缺少完整网格证据",
+    "分数分母是 12",
     "单场身份摘要不一致",
     "候选阶段或协议轮不一致",
     "复用来源必须指向更早的同字节候选",
@@ -407,7 +404,7 @@ it("复算比对逐场逐字：某一场不同即拒（总分相同也不算一�
   ).not.toThrow();
 
   const changedRow = generated.map((row, index) =>
-    index === 30 ? { ...(row as Record<string, JsonValue>), captures: 1 } : row,
+    index === 6 ? { ...(row as Record<string, JsonValue>), captures: 1 } : row,
   );
   expect(() =>
     compareSelectionGridRecompute({
@@ -417,7 +414,7 @@ it("复算比对逐场逐字：某一场不同即拒（总分相同也不算一�
       generatedScore: score,
       recomputedScore: { ...score },
     }),
-  ).toThrow(/第 30 场/);
+  ).toThrow(/第 6 场/);
 
   expect(() =>
     compareSelectionGridRecompute({
@@ -425,7 +422,7 @@ it("复算比对逐场逐字：某一场不同即拒（总分相同也不算一�
       generated,
       recomputed: generated,
       generatedScore: score,
-      recomputedScore: { ...score, totalPoints: 49 },
+      recomputedScore: { ...score, totalPoints: score.totalPoints + 3 },
     }),
   ).toThrow(/分数/);
 
@@ -433,11 +430,11 @@ it("复算比对逐场逐字：某一场不同即拒（总分相同也不算一�
     compareSelectionGridRecompute({
       plan,
       generated,
-      recomputed: generated.slice(0, 31),
+      recomputed: generated.slice(0, TRIAL_MATCHES_PER_CANDIDATE - 1),
       generatedScore: score,
       recomputedScore: { ...score },
     }),
-  ).toThrow(/第 31 场/);
+  ).toThrow(new RegExp(`第 ${String(TRIAL_MATCHES_PER_CANDIDATE - 1)} 场`));
 });
 
 it("观测行证据：缺场、重复场、身份不符、名次非竞争排名、积分之和与总分不一致都拒", () => {
@@ -490,7 +487,7 @@ it("观测行证据：缺场、重复场、身份不符、名次非竞争排名�
     }),
   ).toThrow(/第 6 场座位 0/);
   // 四方并列（整张网格都并列）：每场每人 1.5 分，校验的是「逐场积分之和 = 总分」。
-  const tiedRows = patch(9, (row) => {
+  const tiedRows = patch(3, (row) => {
     for (const player of terminalOf(row).players) player.rank = 1;
   });
   expect(() =>
@@ -500,12 +497,13 @@ it("观测行证据：缺场、重复场、身份不符、名次非竞争排名�
     selectionGridMatchEvidence({
       plan,
       scriptSha256,
-      rows: patch(9, (row) => {
+      // 第 0 场候选坐 0 号位：把它的名次改成 2，四方就不再是竞争排名（缺第 1 名）。
+      rows: patch(0, (row) => {
         terminalOf(row).players[0]!.rank = 2;
       }),
       score,
     }),
-  ).toThrow(/第 9 场/);
+  ).toThrow(/第 0 场/);
   expect(() =>
     selectionGridMatchEvidence({ plan, scriptSha256, rows, score: { ...score, totalPoints: 47 } }),
   ).toThrow(/逐场名次积分之和/);

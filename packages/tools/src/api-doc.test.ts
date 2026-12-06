@@ -18,13 +18,13 @@
  * 基准脚本是模型照着这份文档写出来的成品,是这三者里唯一一份「真的会被加载」的文本。
  *
  * ── 怎么从文档里取名字而不解析整篇 Markdown ───────────────────────────────────
- * 只取**两行定界标记之间**、且**表格首列是反引号包着的标识符**的那些行。 之所以否掉
- * 「解析 Markdown 抽标识符」那条路,是因为它要扫全篇散文、误报面极大;限定在生成区块的表头列上,
- * 误报面就只剩「表里第一格写了个反引号标识符」这一种,而那本来就该红。
+ * 只取**两行定界标记之间**、且**行首字段是反引号包着的标识符**的那些行。 之所以否掉
+ * 「解析 Markdown 抽标识符」那条路,是因为它要扫全篇散文、误报面极大;限定在生成区块的行首字段上,
+ * 误报面就只剩「行首写了个反引号标识符」这一种,而那本来就该红。
  * 抽取的机械是 `section.ts` 那一份,与漂移检查抽的是同一段字节。
  *
  * ── 反例手法 ──────────────────────────────────────────────────────────────────
- * 在区块正文里加一行 `| \`getResources\` | … | … |`(方向一红),或删掉一行 `| \`getTick\` | … |`(方向二红)。
+ * 在区块正文里加一行 ``getResources`·…·…`(方向一红),或删掉一行 ``getTick`·…`(方向二红)。
  * 两条都在别的用例里做成「红 → 还原 → 绿」的闭环;这里只查判决,还原由漂移门禁那一节做。
  */
 
@@ -68,8 +68,8 @@ const sectionContent = (id: string): string => {
   return read.state === "found" ? read.content : "";
 };
 
-/** 表头列是反引号包着的标识符的那些行,即 API 表与错误码表的行。 */
-const NAME_CELL = /^\|\s*`([A-Za-z_$][A-Za-z0-9_$]*)`\s*\|/;
+/** 逐行表的一行:首字段是反引号包着的标识符,即 API 表与错误码表的行。 */
+const NAME_CELL = /^`([A-Za-z_$][A-Za-z0-9_$]*)`·/;
 
 /** 按字典序排一份字符串清单。集合比较与书写序无关,所以先排——手写比较器也只此一份。 */
 const sorted = (names: readonly string[]): readonly string[] =>
@@ -85,7 +85,7 @@ const nameCells = (content: string): readonly string[] =>
 /**
  * **方向一:文档里收进表的每个 API 名字都在符号表里。**
  *
- * 反例:在 API 表里加一行 `| \`getResources\` | \`getResources(): number\` | 手写的一行。 |`,本条红。
+ * 反例:在 API 表里加一行 ``getResources`·`getResources(): number`·手写的一行。`,本条红。
  */
 it("API 文档里的每个 API 名字都在注入面符号表里", () => {
   const documented = nameCells(sectionContent(`${CONTRACT_TAG}-api-surface`));
@@ -200,21 +200,16 @@ it("错误码集合在文档与符号表之间逐字相同,且每码都带一句
   const content = sectionContent(`${CONTRACT_TAG}-api-surface`);
   const rows = content
     .split("\n")
-    .filter((line) => line.startsWith(`| \`ERR_`))
-    .map((line) =>
-      line
-        .replace(/^\|\s*/, "")
-        .replace(/\s*\|\s*$/, "")
-        .split(/\s+\|\s+/),
-    );
+    .filter((line) => line.startsWith("`ERR_"))
+    .map((line) => line.split("·"));
   // 空串不会蒙对:集合与 `ERROR_CODES` 逐字相等,一行缺格会多出一个空串而当场红。
   const documented = rows.map((cells) => cells[0]?.replace(/^`|`$/g, "") ?? "");
   expect(sorted(documented), "文档里的错误码集合与符号表不一致").toEqual(sorted(ERROR_CODES));
   for (const cells of rows) {
-    expect(cells.length, `错误码行少一列:\n${cells.join(" | ")}`).toBe(3);
+    expect(cells.length, `错误码行少一列:\n${cells.join("·")}`).toBe(3);
     expect(cells[1]?.trim(), "错误码缺一句触发条件(半截的码表比没有码表更坏)").not.toBe("");
     // 第三列是「落在哪类」,只允许那两个字:模型据此决定要不要兜,多出第三种读不出来。
-    expect(["丢弃", "异常"], `「落在哪类」那一列不是那两个字:\n${cells.join(" | ")}`).toContain(
+    expect(["丢弃", "异常"], `「落在哪类」那一列不是那两个字:\n${cells.join("·")}`).toContain(
       cells[2]?.trim(),
     );
   }

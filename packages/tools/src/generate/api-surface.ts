@@ -45,7 +45,7 @@ import type {
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { tableCell } from "./emit.ts";
+import { tableRow, tableRule, type TableStyle } from "./emit.ts";
 import { sectionMarker } from "./section.ts";
 import type { GeneratedArtifact, Section, SectionArtifact } from "./artifact.ts";
 import {
@@ -57,9 +57,9 @@ import {
 /**
  * 契约文档 API 面那一份的相对路径。落点与两行定界标记都按它拼。
  *
- * **两个版本各生成一次**:API 面(注入符号表 + 后果对照表)与规则集取值无关,所以 v1 与 v2
- * 的这段逐字节相同;但两份都得挂在生成物漂移检查上——模型读到的是当前 active 的那一份,
- * 而「只有旧版本被守护」等于让 active 契约的正文回到手抄状态。
+ * **两个版本各生成一次**:API 面(注入符号表 + 后果对照表)与规则集取值无关,所以两版的内容同源;
+ * 版式不同(v2 逐行、v1 标板表格,见 `emit.ts` 的 `TableStyle`),但两份都得挂在生成物漂移检查上
+ * ——模型读到的是当前 active 的那一份,而「只有旧版本被守护」等于让 active 契约的正文回到手抄状态。
  */
 const API_DOCS = ["docs/rules-v2/api.md", "docs/rules-v1/api.md"] as const;
 
@@ -96,7 +96,7 @@ const signatureCell = (entry: InjectedApiSymbolEntry, surface: ScriptApiDeclarat
         "符号表与类型面必须逐条对齐:少一条的症状正是「文档说有、编译器说没有」。",
     );
   }
-  return tableCell(signatures.join(" / "));
+  return signatures.join(" / ");
 };
 
 /**
@@ -124,36 +124,43 @@ const FUNCTION_GROUPS: readonly { readonly kind: InjectedApiSymbolKind; readonly
 const outcomeOf = (code: string): ScriptOutcomeEntry | undefined =>
   SCRIPT_OUTCOME_BY_CODE.get(code);
 
-/** 一行表格。**行序即目录的书写序**,不另定一次排序(与键清单那条纪律同形)。 */
-const row = (cells: readonly string[]): string => `| ${cells.join(" | ")} |`;
+/**
+ * 一行表。**行序即目录的书写序**,不另定一次排序(与键清单那条纪律同形)。
+ *
+ * 形态随版式:active 契约是 `名字·说明·…`(没有表头以外的装饰、没有 `---` 分隔行),冻结快照
+ * 仍是 Markdown 标板表格。载荷逐字不进本函数,它只换分隔符——所以「逐行化」不可能改到一个名字、
+ * 一个签名或一句触发条件。
+ */
+const row = (style: TableStyle, cells: readonly string[]): string => tableRow(style, cells);
 
-/** 三个单元格的一行:名字、签名、一句语义。签名里的竖线必须转义。 */
-const functionRow = (entry: InjectedApiSymbolEntry, surface: ScriptApiDeclarations): string =>
+/** 三个字段的一行:名字、签名、一句语义。 */
+const functionRow = (
+  style: TableStyle,
+  entry: InjectedApiSymbolEntry,
+  surface: ScriptApiDeclarations,
+): string =>
   entry.kind === "error-code"
     ? // 错误码档没有签名(它不是函数),而这行不进函数表:真源侧的类型分档已经让它到不了这里,
       // 这一支只是让「渲染时忘了分档」不会悄悄渲染出一行空的签名。
-      row([`\`${tableCell(entry.symbol)}\``, "—"])
-    : row([
-        `\`${tableCell(entry.symbol)}\``,
-        `\`${signatureCell(entry, surface)}\``,
-        tableCell(entry.reason),
-      ]);
+      row(style, [`\`${entry.symbol}\``, "—"])
+    : row(style, [`\`${entry.symbol}\``, `\`${signatureCell(entry, surface)}\``, entry.reason]);
 
-/** 函数档四组表:一组一个标题 + 一张表。 */
-const functionTables = (surface: ScriptApiDeclarations): string[] =>
+/** 函数档四组表:一组一个标题 + 一组行。 */
+const functionTables = (style: TableStyle, surface: ScriptApiDeclarations): string[] =>
   FUNCTION_GROUPS.flatMap((group) => {
     const entries = SANDBOX_INJECTED_API_SYMBOL_CATALOG.filter(
       (entry) => entry.kind === group.kind,
     );
-    // 组空了就整组不出:一张只有表头的表会被模型读成「这一类没有 API」,而真相是那一档暂时没用。
+    // 组空了就整组不出:只有标题的一组会被模型读成「这一类没有 API」,而真相是那一档暂时没用。
     return entries.length === 0
       ? []
       : [
           group.title,
           "",
-          row(["函数", "签名", "一句语义"]),
-          row(["---", "---", "---"]),
-          ...entries.map((entry) => functionRow(entry, surface)),
+          // 表头那一行留着:它交代的是「这三格分别是什么」,而说明栏里的量纲/触发条件靠它才读得懂。
+          row(style, ["函数", "签名", "一句语义"]),
+          ...tableRule(style, 3),
+          ...entries.map((entry) => functionRow(style, entry, surface)),
           "",
         ];
   });
@@ -168,16 +175,16 @@ const functionTables = (surface: ScriptApiDeclarations): string[] =>
  * 「那一类丢的是什么」不进这一栏:同一类的每一行会逐字重复同一句话,而真正要紧的差别(丢的范围与
  * 累计)只有两句,写在表前那两行里就够,完整形态在第 4 节那张对照表。
  */
-const errorCodeTable = (): string[] => {
+const errorCodeTable = (style: TableStyle): string[] => {
   const codes = SANDBOX_INJECTED_API_SYMBOL_CATALOG.filter((entry) => entry.kind === "error-code");
-  const loss = (kind: ScriptOutcomeKind): string => tableCell(SCRIPT_OUTCOME_CLASSES[kind].loss);
+  const loss = (kind: ScriptOutcomeKind): string => SCRIPT_OUTCOME_CLASSES[kind].loss;
   return [
     "**错误码表**——全表就下面这些,没有别的。每一行都标出它落在哪一类,而这两类的后果不同:",
     `「丢弃」= ${loss("discard")}「异常」= ${loss("exception")}`,
     "模型据此决定要不要兜。",
     "",
-    row(["错误码", "一句触发条件", "落在哪类"]),
-    row(["---", "---", "---"]),
+    row(style, ["错误码", "一句触发条件", "落在哪类"]),
+    ...tableRule(style, 3),
     ...codes.map((entry) => {
       const outcome = outcomeOf(entry.symbol);
       if (outcome === undefined) {
@@ -186,9 +193,9 @@ const errorCodeTable = (): string[] => {
             `每一码必须恰好落在一行上——它落在哪一类只有那一个家。`,
         );
       }
-      return row([
-        `\`${tableCell(entry.symbol)}\``,
-        tableCell(entry.reason),
+      return row(style, [
+        `\`${entry.symbol}\``,
+        entry.reason,
         SCRIPT_OUTCOME_CLASSES[outcome.kind].label,
       ]);
     }),
@@ -215,9 +222,7 @@ const constantTable = (): string[] => {
     "",
     "```ts",
     "type ErrCode =",
-    ...codes.map(
-      (entry, at) => `  | '${tableCell(entry.symbol)}'${at === codes.length - 1 ? ";" : ""}`,
-    ),
+    ...codes.map((entry, at) => `  | '${entry.symbol}'${at === codes.length - 1 ? ";" : ""}`),
     "```",
     "",
   ];
@@ -275,7 +280,7 @@ const discriminationNote = (codes: readonly { readonly symbol: string }[]): stri
  * 「落在哪类」与「丢的是什么」来自后果行目录,组标题与那句判别说明是排版零件(措辞随排版走,
  * 不随真源走,因为它们描述的是**表怎么读**,不是哪个名字收不收)。
  */
-const apiSurfaceContent = (): string => {
+const apiSurfaceContent = (style: TableStyle): string => {
   const errorCodes = SANDBOX_INJECTED_API_SYMBOL_CATALOG.filter(
     (entry) => entry.kind === "error-code",
   );
@@ -291,8 +296,8 @@ const apiSurfaceContent = (): string => {
       "",
       "**API 表**",
       "",
-      ...functionTables(surface),
-      ...errorCodeTable(),
+      ...functionTables(style, surface),
+      ...errorCodeTable(style),
       ...constantTable(),
       ...discriminationNote(errorCodes),
     ].join("\n") + "\n"
@@ -303,7 +308,7 @@ const apiSurfaceContent = (): string => {
 const OUTCOME_CLASS_ORDER: readonly ScriptOutcomeKind[] = ["discard", "exception"];
 
 /** 对照表那一段:先给两类后果的共性措辞,再给逐行情形。 */
-const outcomeTableContent = (): string =>
+const outcomeTableContent = (style: TableStyle): string =>
   [
     "> 本表是**生成物**,勿手改:由 `packages/tools/src/generate/api-surface.ts` 从",
     `> \`${OUTCOME_TRUTH}\`(后果行)与 \`${SYMBOL_TRUTH}\`(错误码名)产出。`,
@@ -312,29 +317,27 @@ const outcomeTableContent = (): string =>
     "",
     "**两类后果**",
     "",
-    row(["类", "丢的是什么", "累计"]),
-    row(["---", "---", "---"]),
+    row(style, ["类", "丢的是什么", "累计"]),
+    ...tableRule(style, 3),
     ...OUTCOME_CLASS_ORDER.map((kind) => {
       const consequence = SCRIPT_OUTCOME_CLASSES[kind];
-      return row([consequence.label, tableCell(consequence.loss), tableCell(consequence.tally)]);
+      return row(style, [consequence.label, consequence.loss, consequence.tally]);
     }),
     "",
     "**对照表**——每一种「没生效」各占一行。`相关错误码` 一栏是按名字从后果行投影的:",
     "一个码恰好落在一行,所以上面错误码表里「落在哪类」那一栏与这里逐条一致,不会两处各写一份。",
     "",
-    row(["情形", "落在哪类", "这一行的后果", "例子", "相关错误码"]),
-    row(["---", "---", "---", "---", "---"]),
+    row(style, ["情形", "落在哪类", "这一行的后果", "例子", "相关错误码"]),
+    ...tableRule(style, 5),
     ...SCRIPT_OUTCOME_CATALOG.map((entry) => {
       const consequence = SCRIPT_OUTCOME_CLASSES[entry.kind];
-      return row([
-        tableCell(entry.situation),
+      return row(style, [
+        entry.situation,
         consequence.label,
-        tableCell(entry.outcome),
-        tableCell(entry.example),
+        entry.outcome,
+        entry.example,
         // 没有码的情形不是「忘了填」:沙箱内的整 tick 判罚压根不返回码,留一格 `—` 才是对的。
-        entry.codes.length === 0
-          ? "—"
-          : entry.codes.map((code) => `\`${tableCell(code)}\``).join("、"),
+        entry.codes.length === 0 ? "—" : entry.codes.map((code) => `\`${code}\``).join("、"),
       ]);
     }),
     "",
@@ -343,25 +346,39 @@ const outcomeTableContent = (): string =>
     "",
   ].join("\n") + "\n";
 
-const sectionOf = (id: string, path: string, content: () => string): SectionArtifact => ({
+const sectionOf = (
+  style: TableStyle,
+  id: string,
+  path: string,
+  content: (style: TableStyle) => string,
+): SectionArtifact => ({
   id,
   form: "section",
   path,
-  produce: (): Section => ({ marker: sectionMarker(id), content: content() }),
+  produce: (): Section => ({ marker: sectionMarker(id), content: content(style) }),
 });
 
-/** 版本标签 → 那两份文档。v2 是当前 active 契约,v1 是历史快照,两份都挂漂移检查。 */
+/**
+ * 版本标签 → 那两份文档,连同它们的表版式。
+ *
+ * v2 是当前 active 契约,用逐行形态;v1 是**冻结的历史快照**,它记的是那一版契约入库时的字节,
+ * 所以按原版式(Markdown 标板表格)渲染——收拢 active 契约不是改写历史快照。
+ */
 const DOC_VERSIONS = [
-  { tag: "v2", path: API_DOCS[0] },
-  { tag: "v1", path: API_DOCS[1] },
-] as const;
+  { tag: "v2", path: API_DOCS[0], style: "rows" },
+  { tag: "v1", path: API_DOCS[1], style: "markdown" },
+] as const satisfies readonly {
+  readonly tag: string;
+  readonly path: string;
+  readonly style: TableStyle;
+}[];
 
 /** API 表 / 错误码表 / 常量表(错误码)的 API 面一节。两个版本各一件。 */
-export const apiSurfaceTables: readonly GeneratedArtifact[] = DOC_VERSIONS.map(({ tag, path }) =>
-  sectionOf(`api-${tag}-api-surface`, path, apiSurfaceContent),
+export const apiSurfaceTables: readonly GeneratedArtifact[] = DOC_VERSIONS.map(
+  ({ tag, path, style }) => sectionOf(style, `api-${tag}-api-surface`, path, apiSurfaceContent),
 );
 
 /** 「丢弃 vs 异常」对照表。同一个落点,另一个真源;同样两个版本各一件。 */
-export const apiOutcomeTable: readonly GeneratedArtifact[] = DOC_VERSIONS.map(({ tag, path }) =>
-  sectionOf(`api-${tag}-outcome-table`, path, outcomeTableContent),
+export const apiOutcomeTable: readonly GeneratedArtifact[] = DOC_VERSIONS.map(
+  ({ tag, path, style }) => sectionOf(style, `api-${tag}-outcome-table`, path, outcomeTableContent),
 );

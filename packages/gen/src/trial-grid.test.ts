@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import {
   TRIAL_GRID_SUMMARY_SUFFIX,
+  TRIAL_GRID_SUMMARY_VERSION,
   type TrialGridSummary,
   type TrialPlan,
 } from "@model-war/schema";
@@ -27,10 +28,14 @@ const scriptSha256 = "a".repeat(64);
 
 /** 执行器会写出来的那一份汇总（计划的投影 + 网格分数）。 */
 const summaryOf = (overrides: Partial<TrialGridSummary> = {}): TrialGridSummary => ({
-  version: 2,
+  version: TRIAL_GRID_SUMMARY_VERSION,
   plan,
   scriptSha256,
-  score: { totalPoints: 48, averagePoints: 1.5, countedMatches: 32 },
+  score: {
+    totalPoints: 1.5 * plan.matchesPerCandidate,
+    averagePoints: 1.5,
+    countedMatches: plan.matchesPerCandidate,
+  },
   matches: plan.matches.map((match) => ({
     matchIndex: match.matchIndex,
     seed: match.seed,
@@ -59,11 +64,11 @@ it("路径约定：汇总就在观测文件旁边（同目录、同前缀 + .gri
   );
 });
 
-it("正例：执行器写的汇总原样读回（计划、候选摘要、32 场身份）", () => {
+it("正例：执行器写的汇总原样读回（计划、候选摘要、逐场身份）", () => {
   expect(read(written(summaryOf()))).toEqual(summaryOf());
 });
 
-it("换一份候选（摘要不符）即拒：这 32 场说的不是这份脚本", () => {
+it("换一份候选（摘要不符）即拒：这张网格说的不是这份脚本", () => {
   expect(() => read(written(summaryOf({ scriptSha256: "b".repeat(64) })))).toThrow(
     /另一份候选脚本/,
   );
@@ -136,7 +141,9 @@ it("缺文件、坏 JSON、缺字段、额外字段都拒（缺失不当成零�
   expect(() => read(written(withoutMatches))).toThrow(/形状不合法/);
   expect(() => read(written({ ...summaryOf(), extra: true }))).toThrow(/形状不合法/);
   expect(() =>
-    read(written({ ...summaryOf(), matches: summaryOf().matches.slice(0, 31) })),
+    read(
+      written({ ...summaryOf(), matches: summaryOf().matches.slice(0, plan.matches.length - 1) }),
+    ),
   ).toThrow(/形状不合法/);
 });
 
@@ -145,10 +152,15 @@ it("分数形状即契约：缺分数、分母不是计划场数、均分越界�
   void score;
   // 缺 `score` = 「没算过」：不得当成零分读进来（分数只有一种定义，不能靠缺失补）。
   expect(() => read(written(withoutScore))).toThrow(/形状不合法/);
-  // 分母必须等于计划声明的场数：缩小分母的汇总在这里就写不出来。
-  expect(() => read(written({ ...summaryOf(), score: { ...score, countedMatches: 31 } }))).toThrow(
-    /形状不合法/,
-  );
+  // 分母必须等于计划声明的场数：缩小分母的汇总在**读入端**就被拒（形状层只要求正整数）。
+  expect(() =>
+    read(
+      written({
+        ...summaryOf(),
+        score: { ...score, countedMatches: plan.matchesPerCandidate - 1 },
+      }),
+    ),
+  ).toThrow(/分母/);
   expect(() => read(written({ ...summaryOf(), score: { ...score, averagePoints: 3.5 } }))).toThrow(
     /形状不合法/,
   );

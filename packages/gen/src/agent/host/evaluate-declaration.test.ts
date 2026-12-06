@@ -14,8 +14,8 @@
  * 的每一项，要么出现在 stdout 里，要么有一行**显式导航**指向它。所以判据是「关键名词集合 ⊆
  * 声明 ∪ stdout」，且声明与 stdout 都提到同一批名词。
  *
- * 同时钉住第三件事：那份导航必须说清「落在哪个文件、分几节、怎么取某一节」——只说「完整观测
- * 在那边」等于让模型回去猜节号，那是同一种失败换了个形状。
+ * 同时钉住第三件事：那份导航必须说清「落在哪个文件、文件里还剩什么、怎么取到它」——只说
+ * 「明细在那边」等于让模型回去猜节号，那是同一种失败换了个形状。
  */
 
 import { existsSync } from "node:fs";
@@ -24,6 +24,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, expect, it } from "vitest";
+
+import { TRIAL_MATCHES_PER_CANDIDATE } from "@model-war/schema";
 
 import { completeGridTrial } from "../../trial-grid.fixture.js";
 import { gridPlanFixture } from "../../trial-plan.fixture.js";
@@ -60,6 +62,8 @@ const stdoutOfEvaluate = async (): Promise<string> => {
     runId: "r1",
     plan: gridPlanFixture,
     trial: completeGridTrial({ plan: gridPlanFixture() }),
+    maxBytes: 32_768,
+    validate: () => ({ passed: true, stdout: "", errors: [] }),
     compile: (options) => {
       const jsPath = join(options.stagingDir, "script.js");
       writeFileSync(jsPath, "// compiled\n", "utf8");
@@ -108,23 +112,27 @@ it("声明承诺的输出形状与 stdout 同形：「买的和卖的一样」",
     expect(stdout, `stdout 里既没有「${noun}」，也没有指向它的导航`).toContain(noun);
   }
 
-  // ── 导航必须可执行：落到哪个文件、分几节、怎么取某一节 ──
+  // ── 导航必须可执行：落到哪个文件、文件里还有什么、怎么取到它 ──
   const nav = stdout.trimEnd().split("\n").at(-1) ?? "";
-  expect(nav).toContain("完整观测:/workspace/.observations/1.md");
-  for (const section of ["一、", "二、", "三、"]) expect(nav).toContain(section);
+  expect(nav).toContain("/workspace/.observations/1.md");
+  // 回执已经含对差表与逐场一行，所以导航只该点第三节与尾注——点「一、」「二、」就是让模型
+  // 去文件里找两节已经不在那儿的正文（那正是这条用例要挡的「两处承诺对不上」）。
+  expect(nav).toContain("三、");
+  expect(nav).toContain("尾注");
   expect(nav).toContain("sed -n");
 
   // ── 头条在前、导航在后：模型读第一段就该知道「这次打了多少分」 ──
   const first = stdout.split("\n")[0] ?? "";
-  expect(first).toContain("本次总分");
-  expect(first).toContain("名次积分平均");
+  expect(first).toContain("总分");
+  expect(first).toContain("均 1.50/8场");
   expect(first).toContain("第 1/3 次");
 });
 
 it("「通过」不再是判定词：跑完只说明预算没触限，不说明分数好看", async () => {
-  // spec 明确要求：`通过(32/32 场)` 这种与成绩混淆的事实改成「预算未触限(32/32 场)」。
+  // spec 明确要求：`通过(N/N 场)` 这种与成绩混淆的事实改成「预算未触限(N/N 场)」。
   // 真档里模型把「通过」读成「这版可以了」，于是不再评测——而那只是「没超预算」。
   const stdout = await stdoutOfEvaluate();
   expect(stdout).not.toContain("通过");
-  expect(stdout).toContain("预算未触限（32/32 场）");
+  const matches = TRIAL_MATCHES_PER_CANDIDATE;
+  expect(stdout).toContain(`预算未触限（${String(matches)}/${String(matches)} 场）`);
 });

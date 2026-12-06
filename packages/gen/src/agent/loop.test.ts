@@ -71,6 +71,14 @@ const OK: AgentExecResult = { stdout: "", stderr: "", exitCode: 0 };
  */
 const FINISHED: AgentExecResult = { ...OK, done: true };
 
+/**
+ * 每一步回显末尾那行**预算读数**的形状:`[剩余墙钟 28 分 30 秒 · 步数余 8 步 | …]`。
+ *
+ * 三个捕获组是判据落点:墙钟的分钟与秒(单位把「分/秒」和「步」分开,读数不会被读成步数)、
+ * 剩余步数(次要信息)。处方那一段不在这里捕——它是给模型读的话,措辞会改,而前三个数是读数。
+ */
+const BUDGET_LINE = /\[剩余墙钟 (\d+) 分 (\d{2}) 秒 · 步数余 (\d+) 步 \| [^\]]+\]/u;
+
 /** 手控时钟:只在测试显式推进时前进,于是墙钟边界是确定的。 */
 const clockOf = () => {
   let elapsed = 0;
@@ -174,6 +182,27 @@ it("`action.kind` 是工具名的投影:write / edit / check / probe / evaluate 
   expect(result.steps[1]?.toolCall?.name).toBe("edit");
 });
 
+it("档案逐字、历史逐字:被取代的 write 在两处都是原文,前缀不被我们改断", async () => {
+  const first = '{"content":"const a = 1;\\n"}';
+  const second = '{"content":"const a = 2;\\n"}';
+  const model = stubClient([toolCall("write", first), toolCall("write", second), FINISH]);
+  const result = await runAgentSession(
+    requestOf({ model, executor: fakeExecutor([OK, OK, FINISHED]).executor }),
+  );
+
+  // 档案:两次 `write` 的字节都逐字在。
+  expect(result.steps[0]?.toolCall).toEqual({ name: "write", argumentsJson: first });
+  expect(result.steps[1]?.toolCall).toEqual({ name: "write", argumentsJson: second });
+
+  // 历史(第三次 send):第一次那份仍是全文逐字——废版占位已被撤,它曾把已发的前缀改断,
+  // 导致三次缓存翻车。
+  const assistants = (model.calls[2]?.messages ?? []).filter((m) => m.role === "assistant");
+  const firstSent = assistants[0]?.toolCalls?.[0]?.argumentsJson ?? "";
+  const secondSent = assistants[1]?.toolCalls?.[0]?.argumentsJson ?? "";
+  expect(firstSent).toBe(first);
+  expect(secondSent).toBe(second);
+});
+
 it("`toolCall` 原样落步:`argumentsJson` 逐字不改写,`raw` 可以是空串", async () => {
   // 渠道给的是原始 JSON 文本,含它自己的空格与转义写法。重编码会改掉它,而发回下一轮用的就是
   // 这串字节——重编码等于「发回去的 ≠ 落盘的」。
@@ -202,45 +231,145 @@ it("步数耗尽:max-steps,步号等于上限,不多打一次模型", async () =
   expect(model.calls).toHaveLength(2);
 });
 
-it("R48：临近步数上限时,回显末尾缀「还剩 N 步,建议 evaluate 或 finish」", async () => {
-  // 真档现象:最后 13 轮一直在改脚本,一次 evaluate 都没再用——直到步数墙撞上来。判据因此不是
-  // 「终止原因对不对」(那条早就有),而是**模型在墙之前看得见墙**。
-  const model = stubClient(Array.from({ length: 14 }, () => ACTION));
-  const executor = fakeExecutor(Array.from({ length: 14 }, () => OK));
+it("每一步回显都带剩余墙钟读数:它不是临近才出现的告示,而是全程的仪表", async () => {
+  // 真档（第二轮的 71 条请求）里模型能读对「第 N/3 次」额度，却**全程看不见**真正终结会话的
+  // 30 分钟墙钟——「还剩 N 步」绑在 120 步的 10% 上，而那场会话二十几步就吃满了墙钟。所以判据
+  // 不是「临近时有没有提醒」，是**每一步**（含被拒、含截断）的 stdout 末尾都有一行读数，且读数
+  // 里的墙钟随时间递减。
+  const clock = clockOf();
+  const model = stubClient(Array.from({ length: 4 }, () => ACTION));
+  const executor = fakeExecutor([
+    () => {
+      clock.advance(90_000);
+      return OK;
+    },
+    () => {
+      clock.advance(90_000);
+      return OK;
+    },
+    () => {
+      clock.advance(90_000);
+      return OK;
+    },
+    () => {
+      clock.advance(90_000);
+      return OK;
+    },
+  ]);
   const result = await runAgentSession(
-    requestOf({ model, executor: executor.executor, maxSteps: 14 }),
+    requestOf({
+      model,
+      executor: executor.executor,
+      maxSteps: 10,
+      totalWallClockMs: 30 * 60 * 1_000,
+      now: clock.now,
+    }),
   );
 
-  expect(result.termination).toBe("max-steps");
-  // 第 1 步之后还剩 13 步:不缀(离终点还远,这句话每一步都要占一行上下文)。
-  expect(result.steps[0]?.stdout).toBe("");
-  // 从剩余 12 步起每一步都看得见,并且数得对(第 2 步之后剩 12 步,一路递减到第 13 步之后剩 1)。
-  const hints = result.steps.flatMap(
-    (step) => /\[还剩 (\d+) 步,建议 evaluate 或 finish\]$/u.exec(step.stdout ?? "")?.slice(1) ?? [],
-  );
-  expect(hints).toEqual(["12", "11", "10", "9", "8", "7", "6", "5", "4", "3", "2", "1"]);
-  // 后缀在**截断之后**拼:它自己永远不会被截掉（那是模型最需要看到它的那一步）。
-  const secondToLast = result.steps.at(-2)?.stdout ?? "";
-  expect(secondToLast.endsWith("[还剩 1 步,建议 evaluate 或 finish]")).toBe(true);
-  // 落档的字节与发回历史的字节同源（历史那一份由同一条观测渲染）。
-  expect(model.calls.at(-1)?.messages.at(-1)?.content).toContain("还剩 1 步");
-  // 最后一步已经到墙（剩余 0 步）:不再缀一句「还剩 0 步」——那一步之后没有下一步可安排了。
-  expect(result.steps.at(-1)?.stdout).toBe("");
+  // 四步都看得见，而且形如 `[剩余墙钟 28 分 30 秒 · 步数余 8 步 | …]`：墙钟在前、步数在后，
+  // 单位把两者分开（「分 秒」不会被读成步数）。
+  const readings = result.steps.map((step) => BUDGET_LINE.exec(step.stdout ?? ""));
+  expect(readings.every((match) => match !== null)).toBe(true);
+  expect(readings.map((match) => `${match?.[1]} 分 ${match?.[2]} 秒`)).toEqual([
+    "30 分 00 秒",
+    "28 分 30 秒",
+    "27 分 00 秒",
+    "25 分 30 秒",
+  ]);
+  // 步数是**次要信息**：它在同一行里，但墙钟先说话。
+  expect(readings.map((match) => match?.[3])).toEqual(["9", "8", "7", "6"]);
 });
 
-it("收工那一步不缀「还剩 N 步」:会话在这一步结束,再提醒一次是错的话", async () => {
-  const model = stubClient([ACTION, ACTION, ACTION, ACTION]);
+it("旧轮的形状（最后 13 轮零 evaluate）:读数全程都在，尾段换祈使", async () => {
+  // 回归 (a)：上一轮真档的最后 13 轮一直在改脚本、一次 evaluate 都没再发（R48），而旧 harness
+  // 在这 13 轮里**一个字都没说**——它的阈值是「还剩 12 步」，而那场会话二十几步就吃满了墙钟，
+  // 离 120 步还远。这里用墙钟复现同一段尾段：每一步 2 分钟，预算 30 分钟。
+  const clock = clockOf();
+  const model = stubClient([...Array.from({ length: 14 }, () => ACTION), FINISH]);
+  const executor = fakeExecutor([
+    ...Array.from({ length: 14 }, () => () => {
+      clock.advance(2 * 60 * 1000);
+      return OK;
+    }),
+    FINISHED,
+  ]);
+  const result = await runAgentSession(
+    requestOf({
+      model,
+      executor: executor.executor,
+      totalWallClockMs: 30 * 60 * 1_000,
+      now: clock.now,
+    }),
+  );
+
+  expect(result.termination).toBe("done");
+  // 尾段那 14 步每一步都在，而且剩的是**墙钟**（分 / 秒）而不是步数。
+  const tails = result.steps.slice(0, 14).map((step) => step.stdout ?? "");
+  expect(tails.filter((stdout) => BUDGET_LINE.test(stdout))).toHaveLength(14);
+  // 前 12 步是常态处方：把「哪一件事做完之后该做什么」说清，而不是中性的「建议 evaluate」。
+  for (const stdout of tails.slice(0, 12)) {
+    expect(stdout).toContain("小改完先 check");
+  }
+  // 第 13 / 14 步（剩余墙钟 6 分 / 4 分，进了 20% 的档）换成祈使。
+  for (const stdout of tails.slice(12)) {
+    expect(stdout).toContain("现在就把手上这版送去 evaluate");
+  }
+  // 读数确实进了墙钟的 20% 档（30 分钟 × 20% = 6 分钟），而步数还余 106 步。
+  const last = BUDGET_LINE.exec(tails.at(-1) ?? "");
+  expect(`${last?.[1]} 分 ${last?.[2]} 秒`).toBe("4 分 00 秒");
+  expect(Number(last?.[3])).toBe(106);
+});
+
+it("现轮的形状（32 轮零 evaluate）:每一条回显都报剩余墙钟,墙钟才是那个把门人", async () => {
+  // 回归 (b)：第二轮真档里 32 轮零 evaluate、8 次 write 白烧 73,869 token（占总量 50.9%），
+  // 而会话是被**墙钟**关掉的——不是被 120 步。判据因此是「32 条回显里有没有那行墙钟读数」，
+  // 以及「最后几步的处方是不是祈使」。步数上限用真值（120），于是那条尾巴不可能是步数逼出来的。
+  const clock = clockOf();
+  const model = stubClient([...Array.from({ length: 32 }, () => ACTION), FINISH]);
+  const executor = fakeExecutor([
+    ...Array.from({ length: 32 }, () => () => {
+      clock.advance(50_000);
+      return OK;
+    }),
+    FINISHED,
+  ]);
+  const result = await runAgentSession(
+    requestOf({
+      model,
+      executor: executor.executor,
+      totalWallClockMs: 30 * 60 * 1_000,
+      now: clock.now,
+    }),
+  );
+
+  const tails = result.steps.slice(0, 32).map((step) => step.stdout ?? "");
+  // 三十二条里一条不缺：这就是「全程可见」的读数面。
+  expect(tails.filter((stdout) => BUDGET_LINE.test(stdout))).toHaveLength(32);
+  // 32 × 50 s = 26 分 40 秒用掉，缺口就在墙钟上；步数还剩 88 步，离 120 步很远。
+  const last = BUDGET_LINE.exec(tails.at(-1) ?? "");
+  expect(`${last?.[1]} 分 ${last?.[2]} 秒`).toBe("4 分 10 秒");
+  expect(Number(last?.[3])).toBe(88);
+  // 只有最后三步进 pressure 档（剩余墙钟 ≤ 6 分钟 = 30 分钟的 20%）。
+  expect(tails.filter((stdout) => stdout.includes("现在就把手上这版送去 evaluate"))).toHaveLength(
+    3,
+  );
+  // 而且那条尾巴**不是**因为步数临近才出现的：整场离步数墙还有 88 步。
+  expect(tails.every((stdout) => !stdout.includes("步数余 0 步"))).toBe(true);
+});
+
+it("收工那一步不缀读数:会话在这一步结束,再提醒一次是错的话", async () => {
+  const model = stubClient([ACTION, ACTION, ACTION]);
   const executor = fakeExecutor([OK, OK, { ...OK, done: true }]);
   const result = await runAgentSession(
     requestOf({ model, executor: executor.executor, maxSteps: 4 }),
   );
   expect(result.termination).toBe("done");
-  // 前两步真跑了动作，剩余 2 / 1 步 → 有后缀；收工那一步没有。
-  expect(result.steps[1]?.stdout).toBe("[还剩 2 步,建议 evaluate 或 finish]");
+  // 前两步真跑了动作 → 有读数；收工那一步没有。
+  expect(result.steps[1]?.stdout).toMatch(BUDGET_LINE);
   expect(result.steps[2]?.stdout).toBe("");
 });
 
-it("后缀在截断之后拼：顶到 16 KiB 上限的输出照样看得见「还剩 N 步」", async () => {
+it("读数在截断之后拼：顶到 stdout 上限的输出照样看得见剩余墙钟", async () => {
   // 先截断再缀（`observationOf` 头注里的那个判断）:反过来做的话,输出恰好顶满上限时后缀会
   // 连同尾部一起被吃掉——而那正是模型最需要看到它的一步。
   const huge = "x".repeat(40_000);
@@ -251,24 +380,32 @@ it("后缀在截断之后拼：顶到 16 KiB 上限的输出照样看得见「�
   );
   const first = result.steps[0]?.stdout ?? "";
   expect(first).toContain("[观测被截断]");
-  expect(first.endsWith("\n[还剩 12 步,建议 evaluate 或 finish]")).toBe(true);
+  expect(
+    first.endsWith("| 小改完先 check;这版明显强于上一版就立刻 evaluate,额度攒着不会变多]"),
+  ).toBe(true);
+  expect(BUDGET_LINE.test(first)).toBe(true);
 });
 
-it("被拒的那一步不缀「还剩 N 步」:它已经说了自己为什么被拒", async () => {
-  // 拒绝档走的是 `noActionObservation`（退出码 64），它自己的那句话才是下一步的处方；
-  // 再缀一句预算提醒会与那句抢注意力。
+it("连续被拒的步也带读数:白烧一步的那一步最需要看见预算（US15「每一步」）", async () => {
+  // 用户故事 15 说的是**每一步**都看得见预算。被拒那一步曾经不缀，理由是「纠正消息已经说了
+  // 这一步计入步数」——但那正是最需要看见预算的一步：模型在烧预算、什么都没产出，而那条理由
+  // 描述的正是 R48 的形状（最后 13 轮一直在动作、一次 evaluate 都没再发）。
   const model = stubClient([toolCall("bash", "{oops"), ACTION, toolCall("bash", "{oops"), ACTION]);
   const executor = fakeExecutor([OK, OK]);
   const result = await runAgentSession(
     requestOf({ model, executor: executor.executor, maxSteps: 4 }),
   );
-  // 被拒的第 1 步（解析失败，一条命令都没跑）→ 没有后缀，即使那时剩余步数已经够近了。
+  // 被拒的两步（第 1 / 第 3 步）都带读数，而且步数余得对（剩 3 / 1 步）。
   expect(result.steps[0]?.exitCode).toBe(ACTION_REJECT_EXIT_CODE);
-  expect(result.steps[0]?.stdout).toBe("");
-  expect(result.steps[0]?.stderr).not.toContain("还剩");
-  // 真跑了的第 2 步（剩余 2 步）→ 有后缀。
-  expect(result.steps[1]?.stdout).toBe("[还剩 2 步,建议 evaluate 或 finish]");
-  expect(result.steps[2]?.stderr).not.toContain("还剩");
+  expect(BUDGET_LINE.exec(result.steps[0]?.stdout ?? "")?.[3]).toBe("3");
+  expect(BUDGET_LINE.exec(result.steps[2]?.stdout ?? "")?.[3]).toBe("1");
+  // 读数只缀 stdout：纠正消息在 stderr 上原样留着，两路不混（读侧逐字节读得到）。
+  expect(result.steps[0]?.stderr).toContain("arguments 不能用");
+  expect(result.steps[0]?.stderr).not.toContain("剩余墙钟");
+  expect(result.steps[2]?.stderr).not.toContain("剩余墙钟");
+  // 真跑了的第 2 步同样带读数（剩 2 步）；最后一步（剩 0 步）也在——它是这一场最后一条回显。
+  expect(BUDGET_LINE.exec(result.steps[1]?.stdout ?? "")?.[3]).toBe("2");
+  expect(BUDGET_LINE.exec(result.steps[3]?.stdout ?? "")?.[3]).toBe("0");
 });
 
 it("总墙钟耗尽:下一步开始前就停下,不把已跑完的步算丢", async () => {
@@ -710,8 +847,8 @@ it("原文与发回去的字节同源:病态保护生效时两处仍是同一份
   expect(raw).toContain("病态保护上限");
   // 落盘的那一份与下一步发回去的那一份逐字节相同(不是「两份都各自 clamp 过」)。
   expect(calls[1]?.[2]?.content).toBe(raw);
-  // 观测仍是完整跑出来的输出,没有被原文的病态保护牵连。
-  expect(result.steps[0]?.stdout).toBe("");
+  // 观测仍是完整跑出来的输出,没有被原文的病态保护牵连（那一行只有预算读数本身）。
+  expect(result.steps[0]?.stdout).toMatch(BUDGET_LINE);
 });
 
 it("推理随消息带走但不落过程记录", async () => {

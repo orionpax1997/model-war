@@ -879,6 +879,7 @@
     "packages/gen/src/agent-prompt.test.ts": [
       "docs/rules-v2/README.md",
       "docs/rules-v2/api.md",
+      "docs/rules-v2/examples/minimal.ts",
       "docs/rules-v2/rules.md",
       "prompts/agent-system.md",
       "prompts/agent.md"

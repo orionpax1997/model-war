@@ -67,7 +67,17 @@ export { EVALUATE_CALL_LIMIT } from "./tool-channel.js";
 // 探针(`probe`)的三个数:覆盖几场 / 贴边阈值 / 会话上限。两个读者在两个包里(gen 执行与记录,
 // apps/cli 的入口与文案),所以只能住在这里——形状照 `EVALUATE_CALL_LIMIT` 的先例,理由写在
 // 那个文件头注里。
-export { PROBE_CALL_LIMIT, PROBE_MATCH_LIMIT, PROBE_NEAR_LIMIT_RATIO } from "./probe-limits.js";
+export {
+  PROBE_CALL_LIMIT,
+  PROBE_MATCH_LIMIT,
+  PROBE_NEAR_LIMIT_RATIO,
+  PROBE_TRIP_EVIDENCE_MISSED,
+  PROBE_TRIP_EVIDENCE_TOTAL,
+} from "./probe-limits.js";
+
+// 额度临期的那一句话:两个**进程**都要说(gen 的宿主服务、`apps/cli` 的探针成功档),
+// 所以只能住在这里。两处各写一份会漂,而漂的形状是「被拒那档说最后一次机会、成功那档不说」。
+export { quotaLastChanceNote } from "./quota-note.js";
 
 // 宿主工具的一次结果(dispatcher 交回、两个服务产出、执行器读)。它以前是那条通道的响应体,
 // 现在是一个宿主内的对象——不序列化,所以也没有键序与转义表要守。

@@ -79,8 +79,7 @@ const okEvaluate =
       exitCode: 0,
       // 桩只搬一段形状真实的 stdout：真文案归 `evaluate-service.test.ts` 与
       // `evaluate-declaration.test.ts`（这里钉的是分派判据，不是文案）。
-      stdout:
-        "evaluate: 本次总分 48（名次积分平均 1.50 / 32 场已知，第 1/3 次）；预算未触限（32/32 场）\n",
+      stdout: "evaluate:总分 48 (均 1.50/32场) 第 1/3 次；预算未触限（32/32 场）\n",
       stderr: "",
     };
   };
@@ -115,13 +114,19 @@ const callOf = (name: string, argumentsJson = "{}"): ToolCall => ({
  */
 const ask = (tools: SessionTools, call: ToolCall, step = 1) => tools.dispatch(step, call);
 
+/**
+ * 一个会话工具面。
+ *
+ * `remainingWallClockMs` 是**会话墙钟的剩余量**——宿主的到点判据与 loop 的读数读的就是它。
+ * 大多数用例给一段恒定的宽裕值;要判边界的用例注入一个可变闭包,于是「还剩 100 ms」与
+ * 「已经到点」是同一个会话的两个时刻,而不是两场会话。
+ */
 const session = (
   options: {
     readonly check?: CheckService;
     readonly evaluate?: EvaluateService;
     readonly probe?: ProbeService;
-    readonly deadlineAtMs?: number;
-    readonly now?: () => number;
+    readonly remainingWallClockMs?: () => number;
     readonly evaluateLimit?: number;
     readonly probeLimit?: number;
     /** 写通路的落点在它下面:要给真文件时就传一个真目录。 */
@@ -133,11 +138,10 @@ const session = (
   const probe = recorder();
   const tools = createSessionTools({
     workspaceDir: options.workspaceDir ?? "/tmp/ws",
-    deadlineAtMs: options.deadlineAtMs ?? 1_000_000,
+    remainingWallClockMs: options.remainingWallClockMs ?? (() => 1_000_000),
     check: options.check ?? okCheck(check),
     evaluate: options.evaluate ?? okEvaluate(evaluate),
     probe: options.probe ?? okProbe(probe),
-    now: options.now ?? (() => 0),
     ...(options.evaluateLimit === undefined ? {} : { evaluateLimit: options.evaluateLimit }),
     ...(options.probeLimit === undefined ? {} : { probeLimit: options.probeLimit }),
   });
@@ -278,10 +282,9 @@ describe("白名单", () => {
     // 那一步其实什么都没做。
     const bare = createSessionTools({
       workspaceDir: "/tmp/ws",
-      deadlineAtMs: 1_000_000,
+      remainingWallClockMs: () => 1_000_000,
       check: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
       evaluate: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
-      now: () => 0,
     });
     const outcome = await ask(bare, callOf("probe"));
     expect(outcome.exitCode).toBe(REFUSAL_EXIT_CODE);
@@ -361,10 +364,7 @@ describe("evaluate 的会话级配额", () => {
 
 describe("会话墙钟", () => {
   it("到点即拒:六个工具都零执行,`evaluate` 的计数也不消耗,`finish` 也不置位", async () => {
-    const { tools, check, evaluate, probe } = session({
-      deadlineAtMs: 1_000,
-      now: () => 1_000,
-    });
+    const { tools, check, evaluate, probe } = session({ remainingWallClockMs: () => 0 });
     expect(tools.expired()).toBe(true);
     expect(tools.remainingMs()).toBe(0);
     // 六个宿主工具一个都不例外:`write` / `edit` 也在这里,尽管它们只动宿主的工作区文件——
@@ -385,11 +385,12 @@ describe("会话墙钟", () => {
   });
 
   it("到点之前照跑;跨过那一刻之后当场转拒", async () => {
-    let clock = 900;
-    const { tools, check } = session({ deadlineAtMs: 1_000, now: () => clock });
+    let remaining = 100;
+    const { tools, check } = session({ remainingWallClockMs: () => remaining });
     expect(tools.remainingMs()).toBe(100);
+    expect(tools.expired()).toBe(false);
     expect((await ask(tools, callOf("check"))).exitCode).toBe(0);
-    clock = 1_001;
+    remaining = 0;
     const refused = await ask(tools, callOf("check"));
     expect(refused.exitCode).toBe(REFUSAL_EXIT_CODE);
     expect(refused.isError).toBe(true);
@@ -515,6 +516,10 @@ describe("probe 的会话级配额", () => {
   });
 
   it("服务抛错的那一次也算用掉了探针额度", async () => {
+    // ⚠️ 这条反例是**判据本身**,不是实现细节:计数发生在 `await probe(...)` 之前,
+    // 所以「让服务抛错」换不来一次免费额度。它与下面「编译不过不扣额度」共享同一道分界:
+    // 退额度只给**服务自己说出「这一发没真的探」**的那一档(`consumesQuota: false`),
+    // 而抛错的服务根本没机会说——它会直接上到 dispatcher 的 catch。
     const failing: ProbeService = async () => {
       throw new Error("网格起不来");
     };
@@ -524,6 +529,77 @@ describe("probe 的会话级配额", () => {
     expect(outcome.isError).toBe(true);
     expect(outcome.stderr).toContain("网格起不来");
     expect(tools.probeCalls()).toBe(1);
+  });
+
+  /**
+   * s17:一次**编译不过**的 probe 之后,额度读数仍是「第 1/5 次」。
+   *
+   * ── 这一条与上一条的分界是什么 ──
+   *
+   * 上一条是**基础设施异常**(服务抛错):它必须继续花掉额度,否则「让服务失败」就是一条
+   * 刷额度的路(`dispatcher.ts` 那格注释的理由)。这一条是**模型能自己修的产物失败**:
+   * 服务连子进程都没起就回了「编译不过」,额度不应该被它烧掉。
+   *
+   * ── 判据为什么落在「额度读数」而不是内部计数器 ──
+   *
+   * 模型能看见的只有两个数:`probeCalls()` 这个读数(它下一轮真探时收到的「第 N/5 次」)与
+   * 回执里的那句话。所以断言这两处:编译不过之后下一发真探仍然是 1,而不是 2。
+   */
+  it("一次编译不过的 probe 不扣额度:下一发真探仍是第 1/5 次(s17)", async () => {
+    const rec = recorder();
+    const ok = okProbe(rec);
+    // 第一发编译不过(服务自己声明「这一发没真的探」),之后的照旧。
+    let first = true;
+    const probe: ProbeService = async (request) => {
+      if (!first) return await ok(request);
+      first = false;
+      rec.calls += 1;
+      rec.requests.push({ workspaceDir: request.workspaceDir, call: request.call });
+      return {
+        exitCode: 1,
+        stdout: "",
+        stderr: "probe:提交的脚本编译不过,这一次不探;这一发不算。\n",
+        consumesQuota: false,
+      };
+    };
+    const { tools } = session({ probe });
+
+    expect((await ask(tools, callOf("probe"))).exitCode).toBe(1);
+    // 额度读数没动:编译不过那一次不算一次探针。
+    expect(tools.probeCalls()).toBe(0);
+
+    // 下一发真探拿到的是 1/5,不是 2/5——这就是模型读到的那一格。
+    expect((await ask(tools, callOf("probe"))).exitCode).toBe(0);
+    expect(rec.requests.map((request) => request.call)).toEqual([1, 1]);
+    expect(tools.probeCalls()).toBe(1);
+  });
+
+  it("编译不过不扣额度不会成为刷额度的路:连 6 发都编译不过之后额度的仍未消耗", async () => {
+    // 反方向:退额度只退**那一次真的没探的那一发**。编译不过本身确实什么也没跑(0.5s 的 tsc),
+    // 所以连着六发都是它时额度一格没动是**对的**——它不是一条能吃时间的路(探针 21.6 s 发生在
+    // 后面那一半,而那一半没跑),下面的断言同时钉住「服务确实被叫了 6 次」:不是「被拒 5 次之后
+    // 第 6 次没执行」那种假绿。
+    const rec = recorder();
+    const compileFails: ProbeService = async (request) => {
+      rec.calls += 1;
+      rec.requests.push({ workspaceDir: request.workspaceDir, call: request.call });
+      return {
+        exitCode: 1,
+        stdout: "",
+        stderr: "probe:提交的脚本编译不过,这一次不探。\n",
+        consumesQuota: false,
+      };
+    };
+    const { tools } = session({ probe: compileFails });
+    for (let index = 0; index < PROBE_CALL_LIMIT + 1; index += 1) {
+      // 每一次都被受理、都真的叫了服务(回 exitCode 1 而不是额度用完的 isError 拒绝)。
+      const outcome = await ask(tools, callOf("probe"));
+      expect(outcome.isError).toBeUndefined();
+    }
+    // 服务被叫了 6 次,而每一次拿到的都是同一个「第 1/5 次」。
+    expect(rec.calls).toBe(PROBE_CALL_LIMIT + 1);
+    expect(new Set(rec.requests.map((request) => request.call))).toEqual(new Set([1]));
+    expect(tools.probeCalls()).toBe(0);
   });
 });
 
@@ -586,6 +662,38 @@ describe("write / edit:写通路归宿主,落点在 workspaceDir/script.ts", () 
     expect(outcome.stdout).toContain("1 blocks");
   });
 
+  it("顶层摊开的 `{oldText, newText}` 经分派能落盘(少包一层不是「没有动作」)", async () => {
+    // 这一条是**外部可观察**的那一半:渠道把改法摊在顶层(`{oldText, newText}`,没有 `edits`),
+    // 而两个判据(动作层的形状、宿主侧的参数面)都不能在这一层把它判成「没有动作」——
+    // 归一只在服务里做,执行侧把这三格原样递下去,文件就该真的变。
+    const workspaceDir = workspaceOf("edit-flat");
+    const { tools } = session({ workspaceDir });
+    await ask(tools, writeCall("const a = 1;\nconst b = 2;\n"));
+    const outcome = await ask(tools, {
+      name: "edit",
+      argumentsJson: JSON.stringify({ oldText: "const b = 2;", newText: "const b = 42;" }),
+    });
+    expect(outcome.exitCode).toBe(0);
+    expect(outcome.isError).toBeUndefined();
+    expect(readFileSync(scriptOf(workspaceDir), "utf8")).toBe("const a = 1;\nconst b = 42;\n");
+    expect(outcome.stdout).toContain("1 blocks");
+  });
+
+  it("`newText` 是空串时那一段被删掉,文件其余字节一个不动", async () => {
+    // 纯删段(把一整段删掉)在这里必须是**一条正常落盘**的调用:声明里 `newText` 没有
+    // `minLength`,所以判据不许比声明严。
+    const workspaceDir = workspaceOf("edit-delete-block");
+    const { tools } = session({ workspaceDir });
+    const source = "keep\n// 整段不要了\nconst dead = 1;\nkeep2\n";
+    await ask(tools, writeCall(source));
+    const outcome = await ask(
+      tools,
+      editCall({ oldText: "// 整段不要了\nconst dead = 1;\n", newText: "" }),
+    );
+    expect(outcome.exitCode).toBe(0);
+    expect(readFileSync(scriptOf(workspaceDir), "utf8")).toBe("keep\nkeep2\n");
+  });
+
   it("`edit` 的**块级**失败经分派出来是一条 isError,并且点名第几块", async () => {
     // 这一条钉的是分工:块级失败不是 `malformed-arguments`(那不是「这一步被拒」,是「这次改写
     // 没成」),所以它必须作为一条**工具结果**回到模型手里,带着它唯一能用的信息——第几块。
@@ -645,7 +753,7 @@ describe("write / edit:写通路归宿主,落点在 workspaceDir/script.ts", () 
   });
 
   it("`edit` 的块有多余键时在执行侧就被点名(与声明面同一口径)", async () => {
-    // 票 02 曾写过「多余键不影响落盘」,而工具声明里那块写的是 `additionalProperties: false`:
+    // 曾经这里写过「多余键不影响落盘」,而工具声明里那块写的是 `additionalProperties: false`:
     // 同一个事实两个家。以声明面为准——多余键回一句可读的失败,不静默按两个键落盘。
     const workspaceDir = workspaceOf("edit-extra-key");
     const { tools } = session({ workspaceDir });
@@ -699,7 +807,7 @@ describe("write / edit:写通路归宿主,落点在 workspaceDir/script.ts", () 
     // 会话墙钟判在**名字与参数面之后、任何服务之前**:一个已经没时间继续的会话不该还在写盘。
     // 这一条与 `check` / `evaluate` 那一组同源,只是落点从「服务零调用」换成「文件不存在」。
     const workspaceDir = workspaceOf("write-expired");
-    const { tools } = session({ workspaceDir, deadlineAtMs: 1_000, now: () => 1_000 });
+    const { tools } = session({ workspaceDir, remainingWallClockMs: () => 0 });
     const outcome = await ask(tools, writeCall("const a = 1;\n"));
     expect(outcome.exitCode).toBe(REFUSAL_EXIT_CODE);
     expect(outcome.isError).toBe(true);

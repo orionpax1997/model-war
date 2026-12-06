@@ -182,12 +182,19 @@ it("真 bwrap 的一场会话:写出可装载的 v3 档案", { timeout: 180_000 
   expect(meta.steps?.[1]?.exitCode).toBe(0);
   expect(meta.steps?.[1]?.stderr).toBe("");
   expect(meta.steps?.[1]?.stdout).toContain("/contract/api.md");
-  expect(meta.steps?.[1]?.stdout.trim().split("\n")).toHaveLength(2);
+  // 命令自己的两行 `wc -l` 必须原样在前;其后可以跟着预算读数那一行(每一小步都由 loop 缀上,
+  // 它不是命令的输出,所以这里只钉「命令那两行还在最前」,不钉总行数。
+  const batchLines = meta.steps?.[1]?.stdout.trim().split("\n") ?? [];
+  expect(batchLines.slice(0, 2)).toEqual([
+    expect.stringMatching(/^\d+ \/contract\/api\.md$/u),
+    expect.stringMatching(/^\d+ \/contract\/rules\.md$/u),
+  ]);
   expect(meta.steps?.[2]?.stdout).toContain("类型检查通过");
   // 结果侧证据:check 那一步带着契约侧的规则标签(通过时是空集合)。
   expect(meta.steps?.[2]?.result).toBeUndefined();
-  // evaluate 那一步真的产出了观测出口。
-  expect(meta.steps?.[3]?.stdout).toContain("完整观测");
+  // evaluate 那一步真的产出了观测出口(紧凑对差表 + 一行路径)。
+  expect(meta.steps?.[3]?.stdout).toContain("座位/图");
+  expect(meta.steps?.[3]?.stdout).toContain("/workspace/.observations/1.md");
 
   // ── 候选的旁挂快照真的在盘上,哈希对得上 ──
   expect(meta.optimization).toMatchObject({ version: 3 });
@@ -330,7 +337,7 @@ it(
     ) as ArchiveMeta;
     // 那一步没被墙钟杀掉:退出码是命令自己的,输出是这次真评测的出口。
     expect(meta.steps?.[1]?.exitCode).toBe(0);
-    expect(meta.steps?.[1]?.stdout).toContain("完整观测");
+    expect(meta.steps?.[1]?.stdout).toContain("/workspace/.observations/1.md");
     expect(meta.steps?.[1]?.action).toEqual({ kind: "evaluate" });
     // 半个提交的反面:这一次评测的候选真的进了档案。
     const candidates = (meta.optimization as unknown as { candidates: { step: number }[] })
@@ -338,3 +345,75 @@ it(
     expect(candidates.map((candidate) => candidate.step)).toEqual([2]);
   },
 );
+
+/**
+ * 真 bwrap 下的**分段回显**:一条命令串里哪一处失败,模型读得到。
+ *
+ * ── 判据落在档案里那份 stderr 上 ──
+ *
+ * `meta.steps[n].stderr` 就是模型当时读到的那串字节(生成侧截断后原样落盘),所以断言它等于断言
+ * 「模型看得见」。整条链四站(命令 → 沙箱 → 回显 → 档案)都被走一遍。
+ *
+ * ── 为什么不与 `packages/gen/src/agent/sandbox/segment.test.ts` 合并 ──
+ *
+ * 那一半跑在宿主 `/bin/bash` 上(`unit` project),判的是 **shell 语义**;这一半在真 bwrap
+ * 里跑(`sandbox` project),判的是 **那两段文本真的被交付进了沙箱并且回得来**:argv 顺序、
+ * 两段位置参数、以及 fd 3 在 `--tmpfs /` 下仍然可写(分段行就是往那里写的)。任一环断了只有这一半会红。
+ */
+it("真 bwrap 的分段回显:洗白的失败被点名,尾链 grep 不冤前段", { timeout: 180_000 }, async () => {
+  const root = mkRoot();
+  const workspaceDir = join(root, "ws");
+  mkdirSync(workspaceDir, { recursive: true });
+
+  const model = stubClient([
+    // ① `;` 串:前一段失败、后一段成功 → 整串 0(被洗白),而前一段被点名。
+    bashOf("grep -q 不存在的针 /contract/README.md; echo 后段照跑"),
+    // ② `&&` 串:先把可编译的骨架放进 workspace(`evaluate` 要编译得过才有候选),再让尾链 grep 落空。
+    bashOf("cp /contract/examples/minimal.ts /workspace/script.ts"),
+    bashOf("printf 'y\\n' >> /workspace/note.txt && grep -n 不存在的针 /workspace/note.txt"),
+    // ③ heredoc:正文里的 `false` 只是文本,整段一个退出码,不产生分段行。
+    bashOf(
+      'cat > /workspace/out.txt <<"EOF"\nfalse\ngrep -q needle\nEOF\nwc -l < /workspace/out.txt',
+    ),
+    toolOf("evaluate"),
+    toolOf("finish"),
+  ]);
+
+  const outcome = await generateOneModel(
+    {
+      root,
+      runId: "r-segment",
+      agentPrompt: { user: "任务:在 /workspace 写 script.ts", system: "协议:每一步一个动作块" },
+      createClient: () => model,
+      workspaceDir,
+      now: () => new Date(),
+      trial: completeGridTrial(),
+      trialPlan: () => gridPlanFixture(),
+    },
+    configOf(),
+  );
+
+  expect(outcome.kind).toBe("frozen");
+  const meta = JSON.parse(
+    readFileSync(join(root, "archive/alpha/r-segment/meta.json"), "utf8"),
+  ) as ArchiveMeta;
+  const [washed, copy, tail, heredoc] = meta.steps ?? [];
+
+  // ① 整串 0(被洗白),而那一处失败照样在 stderr 里。
+  expect(washed?.exitCode).toBe(0);
+  expect(washed?.stdout).toContain("后段照跑");
+  expect(washed?.stderr).toContain("[分段] 第 1 处失败");
+  expect(washed?.stderr).toContain("退 1");
+  expect(washed?.stderr).toContain("整串退出码 0");
+
+  // ② 整串 1,点名的是链尾 grep;前一个 printf 不在失败名单里(它成了)。
+  expect(copy?.exitCode, "骨架拷贝是后面几步的前提").toBe(0);
+  expect(tail?.exitCode).toBe(1);
+  expect(tail?.stderr).toContain("(grep -n 不存在的针 /workspace/note.txt)");
+  expect(tail?.stderr).not.toContain("printf");
+
+  // ③ heredoc 整段跑完:退出码 0、两行在、没有分段行。
+  expect(heredoc?.exitCode).toBe(0);
+  expect(heredoc?.stdout.trim().split("\n")[0]).toBe("2");
+  expect(heredoc?.stderr).not.toContain("[分段]");
+});

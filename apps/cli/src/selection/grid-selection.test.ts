@@ -1,14 +1,14 @@
 /**
  * v2 选拔的执行与校验（CLI 侧）：全量复算、逐场逐字比对、复用只省「跑」不省「查」。
  *
- * 真对局由注入的 `runGrid` 替代（整张 32 场 × 三份候选是真引擎几十秒的量级，属于手工冒烟/
+ * 真对局由注入的 `runGrid` 替代（整张网格 × 三份候选是真引擎几十秒的量级，属于手工冒烟/
  * 慢速测试），注入的是**执行**而不是判据：比对、计分、定版全在 `@model-war/runner` 的纯函数里，
  * 谁跑出来的读数都要过那几关。夹具写的观测行用的是执行器同一个渲染器（`trialObservationLines`），
  * 所以「生成阶段的行」与「复算的行」是同一种东西。
  *
  * 真安装面（`archive/` 四份陪练档）跑一次真子进程 e2e：它跑的是同一份计划、真实引擎与
- * 真实协议，代价是 32 场复算。`archive/` 不入库，所以安装面由入库 fixture 拼（见
- * `sparring-fixture.ts`）：四份 `script.js` 的逐字节副本，`--plan` 那一条因此在干净克隆与 CI 上
+ * 真实协议，代价是整张网格复算。`archive/` 不入库，所以安装面由入库 fixture 拼（见
+ * `sparring-fixture.ts`）：三份 `script.js` 的逐字节副本，`--plan` 那一条因此在干净克隆与 CI 上
  * 也跑，而不是 `skipIf` 静默跳过。
  */
 
@@ -24,7 +24,6 @@ import {
   TRIAL_GRID_SEED_BASE,
   TRIAL_MATCHES_PER_CANDIDATE,
   TRIAL_SPARRING_LADDER,
-  TRIAL_SPARRING_SUBSTITUTE,
   type JsonValue,
   type TrialObservationLine,
   type TrialPlan,
@@ -56,21 +55,13 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sha256 = (bytes: string | Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
-/** 四份陪练的事实（与 `loadSparringPool` 交回的形状一致）。 */
-const sparringScripts: readonly TrialPlanScript[] = [
-  ...TRIAL_SPARRING_LADDER.map((identity) => ({
-    id: `${identity.role}:${identity.id}`,
-    role: identity.role,
-    source: `archive:${identity.id}/${identity.runId}`,
-    scriptSha256: identity.scriptSha256,
-  })),
-  {
-    id: `incumbent:${TRIAL_SPARRING_SUBSTITUTE.id}`,
-    role: "incumbent" as const,
-    source: `archive:${TRIAL_SPARRING_SUBSTITUTE.id}/${TRIAL_SPARRING_SUBSTITUTE.runId}#substitute`,
-    scriptSha256: TRIAL_SPARRING_SUBSTITUTE.scriptSha256,
-  },
-];
+/** 三份陪练的事实（与 `loadSparringPool` 交回的形状一致）。 */
+const sparringScripts: readonly TrialPlanScript[] = TRIAL_SPARRING_LADDER.map((identity) => ({
+  id: `${identity.role}:${identity.id}`,
+  role: identity.role,
+  source: `archive:${identity.id}/${identity.runId}`,
+  scriptSha256: identity.scriptSha256,
+}));
 
 const planOf = (): TrialPlan =>
   buildTrialPlan({
@@ -237,13 +228,12 @@ const runnerOf =
 const execute = (f: Fixture, expectedPlan: unknown = plan) =>
   executeGridSelection({
     root: f.root,
-    model: "alpha",
     candidates: f.candidates,
     expectedPlan,
     deps: { plan, runGrid: runnerOf(f) },
   });
 
-it("三份候选各跑一份 32 场网格：排序用生成阶段分数，逐场证据与逐场积分入档", async () => {
+it("三份候选各跑一份满网格：排序用生成阶段分数，逐场证据与逐场积分入档", async () => {
   const f = fixture();
   const selection = await execute(f);
   expect(selection.version).toBe(2);
@@ -251,7 +241,7 @@ it("三份候选各跑一份 32 场网格：排序用生成阶段分数，逐场
   expect(selection.selected.stage).toBe(0);
   expect(selection.reason).toBe("highest-average-points");
   for (const candidate of selection.candidates) {
-    expect(candidate.score.countedMatches).toBe(32);
+    expect(candidate.score.countedMatches).toBe(TRIAL_MATCHES_PER_CANDIDATE);
     expect(candidate.matches).toHaveLength(TRIAL_MATCHES_PER_CANDIDATE);
     expect(candidate.matches.map((match) => match.matchIndex)).toEqual(
       Array.from({ length: TRIAL_MATCHES_PER_CANDIDATE }, (_, index) => index),
@@ -287,11 +277,12 @@ it("字节相同的候选只复算一次，但每个阶段自己的那份证据�
   // 复用来源的证据被改：本阶段那份观测与来源不再逐场相同 → 拒。
   const tampered = fixture({ identical: true });
   const lines = readFileSync(tampered.candidates[1]!.observationsPath, "utf8").trim().split("\n");
-  const parsed = JSON.parse(lines[9]!) as Record<string, JsonValue>;
+  // 满网格 8 行，取中间那一行（原来取 32 场的第 10 行）。
+  const parsed = JSON.parse(lines[3]!) as Record<string, JsonValue>;
   parsed["delivered"] = 7;
-  lines[9] = JSON.stringify(parsed);
+  lines[3] = JSON.stringify(parsed);
   writeFileSync(tampered.candidates[1]!.observationsPath, `${lines.join("\n")}\n`);
-  await expect(execute(tampered)).rejects.toThrow(/第 9 场/);
+  await expect(execute(tampered)).rejects.toThrow(/第 3 场/);
 });
 
 it("复算与生成阶段不一致（某一场换了内容）即整次失败，不改分数也不会挑一份好看的", async () => {
@@ -309,7 +300,8 @@ it("分数被伪造（汇总总分与逐场观测不符）即拒", async () => {
     summaryPath,
     JSON.stringify({
       ...summary,
-      score: { ...summary.score, totalPoints: 48, averagePoints: 1.5 },
+      // 总分在形状域内（0..场数×3）但与均分、逐场观测都不自洽。
+      score: { ...summary.score, totalPoints: 13, averagePoints: 1.5 },
     }),
   );
   await expect(execute(f)).rejects.toThrow(/分数|逐场/);
@@ -328,13 +320,13 @@ it.each([
   };
   if (slot === 0) mutated.matches[5]!.seed = 999;
   if (slot === 1) mutated.maps[1]!.sha256 = "a".repeat(64);
-  if (slot === 2) mutated.scripts[3]!.scriptSha256 = "b".repeat(64);
+  if (slot === 2) mutated.scripts[2]!.scriptSha256 = "b".repeat(64);
   await expect(execute(f, mutated)).rejects.toThrow(
     slot === 0
       ? /matches\[5\]\.seed/
       : slot === 1
         ? /maps\[1\]\.sha256/
-        : /scripts\[3\]\.scriptSha256/,
+        : /scripts\[2\]\.scriptSha256/,
   );
 });
 
@@ -431,7 +423,7 @@ it("--validate 只校不跑：记录被改（逐场摘要 / 分数 / 胜者）�
   ).toThrow(/不同源/);
 });
 
-/** 装得起四份陪练的安装根：除 `archive/`（那里只有入库 fixture）之外全部指回仓库。 */
+/** 装得起三份陪练的安装根：除 `archive/`（那里只有入库 fixture）之外全部指回仓库。 */
 const fixtureRoot = sparringInstallRoot({ scratch, sparring: "fixture" });
 
 const MODEL = "gpt-6.1-sol";
@@ -456,9 +448,10 @@ it(
     expect(JSON.parse(valid.stdout)).toEqual(selection);
 
     const lines = readFileSync(f.candidates[2]!.observationsPath, "utf8").trim().split("\n");
-    const parsed = JSON.parse(lines[11]!) as Record<string, JsonValue>;
+    // 满网格 8 行：改中间那一行（原来取 32 场的第 12 行）。
+    const parsed = JSON.parse(lines[5]!) as Record<string, JsonValue>;
     parsed["captures"] = 4;
-    lines[11] = JSON.stringify(parsed);
+    lines[5] = JSON.stringify(parsed);
     writeFileSync(f.candidates[2]!.observationsPath, `${lines.join("\n")}\n`);
     const rejected = runSelectionEntry(payload, ["--validate"], f.root);
     expect(rejected.status).toBe(2);
@@ -468,7 +461,7 @@ it(
 );
 
 it(
-  "--plan 打印的是生成阶段那张网格（32 场、四份角色限定陪练、两张图、逐格种子）",
+  "--plan 打印的是生成阶段那张网格（满网格、三份角色限定陪练、两张图、逐格种子）",
   { timeout: 60_000 },
   () => {
     const printed = spawnSync(
@@ -493,31 +486,24 @@ it(
       ),
     );
     expect(printedPlan.maps.map((map) => map.name)).toEqual([...TRIAL_GRID_MAP_NAMES]);
-    expect(printedPlan.scripts.map((script) => script.role)).toEqual([
-      "top",
-      "mid",
-      "last",
-      "incumbent",
-    ]);
+    expect(printedPlan.scripts.map((script) => script.role)).toEqual(["top", "mid", "last"]);
     expect(printedPlan.scripts.every((script) => script.id.startsWith(`${script.role}:`))).toBe(
       true,
     );
-    // 来源与摘要逐份对上 fixture：三份榜单档按钉死身份，在位走代位（fixture 里**没有**候选模型
-    // 自己的档，所以这条分支在任何机器上都一样，不随本机 `archive/` 有无而变）。
-    expect(printedPlan.scripts.map((script) => script.source)).toEqual([
-      ...TRIAL_SPARRING_LADDER.map((identity) => `archive:${identity.id}/${identity.runId}`),
-      `archive:${TRIAL_SPARRING_SUBSTITUTE.id}/${TRIAL_SPARRING_SUBSTITUTE.runId}#substitute`,
-    ]);
-    expect(printedPlan.scripts.map((script) => script.scriptSha256)).toEqual([
-      ...TRIAL_SPARRING_LADDER.map((identity) => identity.scriptSha256),
-      TRIAL_SPARRING_SUBSTITUTE.scriptSha256,
-    ]);
+    // 来源与摘要逐份对上 fixture：三份榜单档按钉死身份（对手集合与候选模型自己的存档无关，
+    // 所以这条断言在任何机器上都一样，不随本机 `archive/` 有无而变）。
+    expect(printedPlan.scripts.map((script) => script.source)).toEqual(
+      TRIAL_SPARRING_LADDER.map((identity) => `archive:${identity.id}/${identity.runId}`),
+    );
+    expect(printedPlan.scripts.map((script) => script.scriptSha256)).toEqual(
+      TRIAL_SPARRING_LADDER.map((identity) => identity.scriptSha256),
+    );
     // 同一安装面两次构造的计划逐字相同（计划由事实派生，没有随机成分）。
-    expect(planForGridSelection(fixtureRoot, MODEL)).toEqual(printedPlan);
+    expect(planForGridSelection(fixtureRoot)).toEqual(printedPlan);
   },
 );
 
-it("安装面缺四份陪练档时 --plan --model 退出 2（不猜计划、不静默降级）", () => {
+it("安装面缺三份陪练档时 --plan --model 退出 2（不猜计划、不静默降级）", () => {
   const root = mkdtempSync(join(scratch, "empty-"));
   mkdirSync(join(root, "rulesets"), { recursive: true });
   copyFileSync(join(repoRoot, "rulesets", "v2.json"), join(root, "rulesets", "v2.json"));

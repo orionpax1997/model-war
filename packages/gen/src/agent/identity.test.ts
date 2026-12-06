@@ -58,7 +58,8 @@ it("清单里的数字取自真源,不是在本文件里抄的第二份", () => 
   // 清单记录的是 **dispatcher 执行的那个常量**:两处各写一个数时,「档案说三次、实际能调四次」
   // 这种漂移在读侧看不出来。
   expect(current.quotas.evaluate).toBe(EVALUATE_CALL_LIMIT);
-  // 探针的额度与 `evaluate` 各记各的(互不侵占),但同一条判据:计数发生在调用之前。
+  // 探针的额度与 `evaluate` 各记各的(互不侵占),计数发生在调用之前;编译不过那一档不花它
+  // 属于回显语义(`consumesQuota: false`),不进清单一格——清单记的是额度取值。
   expect(current.quotas.probe).toBe(PROBE_CALL_LIMIT);
   expect(current.quotas.check).toBe("counts-as-step");
   expect(current.observation.stdout.limitBytes).toBe(OBSERVATION_LIMITS.stdout.limitBytes);

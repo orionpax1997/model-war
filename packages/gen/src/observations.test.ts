@@ -27,8 +27,10 @@ import {
   observationsPathOf,
   readTrialObservations,
   renderObservationsNav,
+  renderReceiptScope,
   renderScoreHeadline,
   renderScoreSourceFeedback,
+  renderScoreSourceSummary,
   scoreHeadlineOf,
 } from "./observations.js";
 import { terminalSummaryFixture } from "./terminal-summary.fixture.js";
@@ -380,7 +382,12 @@ it("三层结构：对差表 8 格（座位 × 地图）+ 逐场一行 = 计划�
     gridPlan,
   );
 
-  expect(feedback).toContain("试跑观测：本候选实际完成的 32 个对局。");
+  expect(feedback).toContain("试跑观测：本候选实际完成的 8 个对局。");
+  // 首行还带一句**处方**:这份文件是逐局明细,判这一版好坏不必读它(票 14 的另一半)。
+  // 它必须与 `prompts/agent.md` 的「观测文件只在回显没告诉你那一件事时才打开」同义——
+  // 因为模型打开这份文件时,那句指引与 `evaluate` 的回执都已经不在视野里了。
+  expect(feedback.split("\n")[0]).toContain("逐局明细");
+  expect(feedback.split("\n")[0]).toContain("不必读这里");
   expect(feedback).toContain(SECTION_DIFF);
   expect(feedback).toContain(SECTION_MATCHES);
   expect(feedback).toContain(SECTION_WORST);
@@ -400,24 +407,20 @@ it("三层结构：对差表 8 格（座位 × 地图）+ 逐场一行 = 计划�
   ]);
   // 每格都带与上一次评测的对照列；第一次评测没有上一次就明写，而不是留空或按 0 算。
   for (const cell of cells) expect(cell).toContain("与上一次评测同一格：无上一次评测。");
-  // 每格的聚合事实：4 局一格的均值与末位局数（候选在 0 号位时领土分 93 居首）。
+  // 每格的聚合事实：每格 1 局的均值与末位局数（候选在 0 号位时领土分 93 居首）。
   expect(cells[0]).toContain(
-    "座位0 / corridor-split：4 局，平均名次 1.00，平均名次积分 3.00，平均领土分 93.00（第一名 93.00，分差 0.00），末位 0 局",
+    "座位0 / corridor-split：1 局，平均名次 1.00，平均名次积分 3.00，平均领土分 93.00（第一名 93.00，分差 0.00），末位 0 局",
   );
 
-  // 逐场一行：一行一场，行数 = 计划场数；每行都是「图、座位、组合、名次、四方领土分、结束原因」。
+  // 逐场一行：一行一场，行数 = 计划场数；每行都是「图、座位、名次、四方领土分、结束原因」。
   const rows = matchLines(feedback);
   expect(rows).toHaveLength(gridPlan.matches.length);
-  expect(rows[0]).toBe(
-    "  #00 | corridor-split | 座位0 | 组合0（轮空 top:alpha） | 1 | 93/58/14/10 | timeout",
-  );
-  expect(rows[31]).toBe(
-    "  #31 | open-clash | 座位1 | 组合3（轮空 incumbent:delta） | 2 | 93/58/14/10 | timeout",
-  );
+  expect(rows[0]).toBe("  #00 | corridor-split | 座位0 | 1 | 93/58/14/10 | timeout");
+  expect(rows[7]).toBe("  #07 | open-clash | 座位1 | 2 | 93/58/14/10 | timeout");
 
-  // 最差三场：候选在 3 号位（领土分 10）的场次最差，八场并列 → 按场次定序取前三。
+  // 最差三场：候选坐 2/3 号位（领土分 14/10）的四场更差 → 按场次定序取前三。
   expect(detailLines(feedback)).toHaveLength(3);
-  expect(detailIndexes(feedback)).toEqual([3, 4, 11]);
+  expect(detailIndexes(feedback)).toEqual([3, 4, 5]);
 
   // 缩小网格：对差表只铺计划里实际出现的格，不凭空补齐 4 × 2。
   const reduced: TrialPlan = {
@@ -470,7 +473,7 @@ it("最差三场顺序确定：先名次积分升序、再领土分升序、最�
   ];
   const readings = gridReadingsOf(gridPlan, (index) => variants[Math.floor(index / 8) % 4]!);
   const forward = renderScoreSourceFeedback(readings, gridPlan);
-  expect(detailIndexes(forward)).toEqual([3, 4, 19]);
+  expect(detailIndexes(forward)).toEqual([3, 4, 5]);
   // 输入顺序（读数数组的顺序）不影响任何一层：对差表、逐场行、最差三场都逐字相同。
   expect(renderScoreSourceFeedback([...readings].reverse(), gridPlan)).toBe(forward);
   expect(
@@ -489,20 +492,17 @@ it("覆盖缺失单独说明、不补零：缺终局的格不给平均，逐场�
     reading.matchIndex === 0 ? withoutTerminal(reading) : reading,
   );
   const feedback = renderScoreSourceFeedback(partial, gridPlan);
-  expect(cellLines(feedback)[0]).toContain(
-    "平均领土分 93.00（第一名 93.00，分差 0.00），末位 0 局（终局已知 3/4 局）",
-  );
-  expect(matchLines(feedback)[0]).toBe(
-    "  #00 | corridor-split | 座位0 | 组合0（轮空 top:alpha） | 未知 | 未知 | 未知",
-  );
+  // 这一格只有 1 局，且那一局缺终局：整格都不可用。
+  expect(cellLines(feedback)[0]).toContain("终局未知，未将缺失解释为零");
+  expect(matchLines(feedback)[0]).toBe("  #00 | corridor-split | 座位0 | 未知 | 未知 | 未知");
   // 终局未知的场次不进最差三场排序，也不当作零分。
-  expect(detailIndexes(feedback)).toEqual([3, 4, 11]);
+  expect(detailIndexes(feedback)).toEqual([3, 4, 5]);
 
   // 全部缺终局：每格都写明「终局未知、未将缺失解释为零」，没有任何平均数字。
   const stripped = full.map(withoutTerminal);
   const unknown = renderScoreSourceFeedback(stripped, gridPlan);
   expect(unknown).toContain(
-    "覆盖：计划 32 场，读数 32 场，终局可用 0 场；行动事实完整 0 场，缺失 32 场（#00 / #01 / #02 / #03 / #04 … 共 32 场），不完整 0 场；缺失一律不补零。",
+    "覆盖 8/8 场(终局可用 0) · 行动事实完整 0/8;行动事实缺失 8 场（#00 / #01 / #02 / #03 / #04 … 共 8 场）,不完整 0 场——一律不补零",
   );
   for (const cell of cellLines(unknown))
     expect(cell).toContain("终局未知，未将缺失解释为零，不报告平均名次与平均领土分");
@@ -517,57 +517,32 @@ it("覆盖缺失单独说明、不补零：缺终局的格不给平均，逐场�
     expect(text).not.toMatch(/请检查|建议|应该|坐标|策略诊断|因为|导致/);
 });
 
-// ── 陪练池身份、代位与镜像标注（spec：反馈必须写明跟谁打、代位、字节相同）─────────
+// ── 陪练池身份与镜像标注（spec：反馈必须写明跟谁打、字节相同）─────────
 
-it("反馈写明陪练池身份与代位：角色、role:slug、装载来源，代位时明写「本次评测以 X 代位」", () => {
-  // 生产口径的四份身份 + 在位代位（`source` 的 `#substitute` 后缀就是代位的唯一标记）。
-  const scripts = productionScripts.map((script, index) =>
-    index === 3 ? { ...script, source: `${script.source}#substitute` } : script,
-  );
-  const gridPlan = gridPlanFixture(scripts);
+it("反馈写明陪练池身份：角色、role:slug、装载来源", () => {
+  const gridPlan = gridPlanFixture(productionScripts);
   const feedback = renderScoreSourceFeedback(
     gridReadingsOf(gridPlan, () => [93, 58, 14, 10]),
     gridPlan,
   );
-  expect(feedback).toContain("陪练池（本次评测的对手；每个组合轮空其中一份）：");
-  // 四份身份都要能被读出来（角色、id、来源），不是只写「四个对手」。
+  expect(feedback).toContain("陪练池（本次评测的对手；三份每场都在座）：");
+  // 三份身份都要能被读出来（角色、id、来源），不是只写「三个对手」。
   expect(feedback).toContain("  榜首 top:claude-opus-5-5 ← archive:claude-opus-5-5/r1");
   expect(feedback).toContain("  中位 mid:minimax-m3.1-flash ← archive:minimax-m3.1-flash/r2");
   expect(feedback).toContain("  末位 last:glm-5.3-flash ← archive:glm-5.3-flash/r3");
-  // 代位是来源而不是另一个角色：反馈据此明写代位，而且只说一次。
-  expect(feedback).toContain(
-    "  在位 incumbent:muse-spark-1.3-contributor ← archive:muse-spark-1.3-contributor/r4#substitute；本次评测以 muse-spark-1.3-contributor 代位",
-  );
-  expect(feedback.match(/本次评测以 .* 代位/g)).toHaveLength(1);
-
-  // 没代位的计划（来源不带后缀）不写代位，其余身份照列。
-  const ownIncumbent = fixtureScripts.map((script) => ({
-    ...script,
-    source: script.source.replace("#substitute", ""),
-  }));
-  const ownPlan = gridPlanFixture(ownIncumbent);
-  const own = renderScoreSourceFeedback(
-    gridReadingsOf(ownPlan, () => [93, 58, 14, 10]),
-    ownPlan,
-  );
-  expect(own).toContain("  在位 incumbent:delta ← archive:delta/r4");
-  expect(own).not.toContain("代位");
+  // 对手集合不轮换，所以没有「谁轮空」这句话。
+  expect(feedback).not.toContain("轮空");
 });
 
-it("候选与某位陪练字节相同时逐场标注「本场对手与你字节相同」，轮空该份的场次不标", () => {
+it("候选与某位陪练字节相同时逐场标注「本场对手与你字节相同」", () => {
   const gridPlan = gridPlanFixture();
   const readings = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
   // 候选字节 = 夹具里 `last:gamma` 的摘要（`scripts[2]` 的摘要就是 "3" × 64）。
   const mirrored = fixtureScripts[2]!.scriptSha256;
   const feedback = renderScoreSourceFeedback(readings, gridPlan, undefined, mirrored);
   const marked = matchLines(feedback).filter((line) => line.includes("本场对手与你字节相同"));
-  // 每次轮空一份（comboIndex = 2 的那一组共 8 场），其余 24 场都有 gamma 在场。
-  expect(marked).toHaveLength(24);
-  expect(marked.every((line) => !line.includes("组合2（"))).toBe(true);
-  // 逐场可辨：轮空 gamma 的那八场逐字不带这一句，别的场都带。
-  for (const line of matchLines(feedback)) {
-    expect(line.includes("本场对手与你字节相同")).toBe(!line.includes("组合2（"));
-  }
+  // 三份每场都在座，所以每一场都带着 gamma。
+  expect(marked).toHaveLength(gridPlan.matches.length);
   // 表头解释这句话怎么读（镜像局是确定性重演，照跑）。
   expect(feedback).toContain(
     "「本场对手与你字节相同」= 候选编译产物与该场某位对手的脚本摘要相同，镜像局照跑",
@@ -604,25 +579,25 @@ it("行动事实覆盖按全网格声明：完整/缺失/不完整的场数与�
   });
   const feedback = renderScoreSourceFeedback(readings, gridPlan);
   expect(feedback).toContain(
-    "行动事实完整 30 场，缺失 1 场（#02），不完整 1 场（#05）；缺失一律不补零。",
+    "覆盖 8/8 场 · 行动事实完整 6/8;行动事实缺失 1 场（#02）,不完整 1 场（#05）——一律不补零",
   );
-  // 被点名的缺口不在最差三场里（#03/#04/#11），所以这不是「只说了最差三场」。
-  expect(detailIndexes(feedback)).toEqual([3, 4, 11]);
+  // 被点名的缺口不在最差三场里（#03/#04/#05），所以这不是「只说了最差三场」。
+  expect(detailIndexes(feedback)).toEqual([3, 4, 5]);
   // 缺失与不完整仍然照旧单独说明，不补零、不写成 0。
   expect(feedback).toContain("行动事实缺失，未将缺失解释为零。");
 
   // 缺口多时写数量 + 前几个：列表再长也不把反馈撑爆（体积上限另有用例）。
   const manyMissing = base.map((reading) =>
-    reading.matchIndex < 8
+    reading.matchIndex < 2
       ? reading
       : { ...reading, actionFacts: actionFactsAt(gridPlan.matches[reading.matchIndex]!) },
   );
   expect(renderScoreSourceFeedback(manyMissing, gridPlan)).toContain(
-    "行动事实完整 24 场，缺失 8 场（#00 / #01 / #02 / #03 / #04 … 共 8 场），不完整 0 场；缺失一律不补零。",
+    "覆盖 8/8 场 · 行动事实完整 6/8;行动事实缺失 2 场（#00 / #01）,不完整 0 场——一律不补零",
   );
 });
 
-/** 生产口径的四份陪练身份：role 限定的 slug 比夹具长，量体积要用接近真实的字串。 */
+/** 生产口径的三份陪练身份：role 限定的 slug 比夹具长，量体积要用接近真实的字串。 */
 const productionScripts: readonly TrialPlanScript[] = [
   {
     role: "top",
@@ -642,18 +617,12 @@ const productionScripts: readonly TrialPlanScript[] = [
     source: "archive:glm-5.3-flash/r3",
     scriptSha256: "3".repeat(64),
   },
-  {
-    role: "incumbent",
-    id: "incumbent:muse-spark-1.3-contributor",
-    source: "archive:muse-spark-1.3-contributor/r4",
-    scriptSha256: "4".repeat(64),
-  },
 ];
 
-/** 32 场反馈的体积上限：现有三场反馈实测 3 547 字符 × 2.5，向上取整到 9 000。 */
+/** 整张网格反馈的体积上限：8 行逐场 + 两格对差表 + 三场明细，按现有格式约 3 千字符。 */
 const FEEDBACK_CHAR_LIMIT = 9_000;
 
-it("体积守上限：32 场的反馈不超过现有 3 场（3 547 字符）的约 2.5 倍", () => {
+it("体积守上限：整张网格的反馈不超过 9 000 字符", () => {
   const gridPlan = gridPlanFixture(productionScripts);
   const readings = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
   const first = renderScoreSourceFeedback(readings, gridPlan);
@@ -669,10 +638,10 @@ it("体积守上限：32 场的反馈不超过现有 3 场（3 547 字符）的�
   expect(first.length).toBeLessThanOrEqual(FEEDBACK_CHAR_LIMIT);
   expect(second.length).toBeLessThanOrEqual(FEEDBACK_CHAR_LIMIT);
   expect(mirrored.length).toBeLessThanOrEqual(FEEDBACK_CHAR_LIMIT);
-  // 下界只防夹具退化成空文本：真跑出来的长度记在提交正文（7 103 / 7 247 / 7 511 字符）。
+  // 下界只防夹具退化成空文本：真跑出来的长度记在提交正文。
   expect(second.length).toBeGreaterThan(first.length);
   expect(mirrored.length).toBeGreaterThan(second.length);
-  expect(first.length).toBeGreaterThan(3_000);
+  expect(first.length).toBeGreaterThan(1_000);
 });
 
 // ── 用真实历史归档的观测重建一份反馈（人工核对用；CI 没有 archive/ 时整条跳过）──
@@ -693,7 +662,6 @@ const v1ArchivePlan = (): TrialPlan => ({
   matchesPerCandidate: 3,
   matches: [101, 202, 303].map((seed, matchIndex) => ({
     matchIndex,
-    comboIndex: 0,
     seed,
     seats: [...TRIAL_PLAYER_IDS] as unknown as [string, string, string, string],
     candidateSeat: 0 as const,
@@ -743,10 +711,7 @@ it("历史归档的观测（入库副本）重建三层反馈：事实可读、�
       "座位0 / corridor-split：3 局，平均名次 4.00，平均名次积分 0.00，平均领土分 0.00（第一名 58.00，分差 58.00），末位 3 局",
     ),
   ]);
-  // v1 没有轮空，组合列如实写「无轮空」而不是硬套网格的读法。
-  expect(matchLines(feedback)[0]).toBe(
-    "  #00 | corridor-split | 座位0 | 组合0（无轮空） | 4 | 0/58/0/4 | timeout",
-  );
+  expect(matchLines(feedback)[0]).toBe("  #00 | corridor-split | 座位0 | 4 | 0/58/0/4 | timeout");
   expect(detailLines(feedback)).toHaveLength(3);
   expect(feedback).toContain("终局事实：seed=101，已执行 tick=600，结束原因=timeout");
   expect(feedback).not.toMatch(/请检查|建议|应该|坐标|策略诊断/);
@@ -754,37 +719,45 @@ it("历史归档的观测（入库副本）重建三层反馈：事实可读、�
 
 // ── 头条：Σ 名次积分 / 均分 / 「第 N 次」 ───────────────────────────────────────
 //
-// 这一块的判据是**口径**而不是算术细节：分母取「终局可用的场数」（与 `coverageLine` 同一套账），
-// 缺失不补零；一场都不可用时只报「未知」，不写成 0 分。
+// 这一块的判据是**口径**而不是算术细节：Σ 只累加终局可用的场次（缺失不补零），而均分的
+// **分母恒为计划场数**——它与档案里的 `TrialGridScore.averagePoints` 必须是同一个数，
+// 否则模型读到的「我的分数」和最终成绩不是一件事。一场都不可用时只报「未知」，不写成 0 分。
 
-it("头条：Σ 逐场候选名次积分，均分的分母是终局可用场数（缺场不补零）", () => {
+it("头条：Σ 只累加终局可用场次，均分的分母是计划场数（与档案同源）", () => {
   const gridPlan = gridPlanFixture();
-  // 网格按场轮转候选座位，所以 93 分居首的那一方不总是候选：整张 32 场下来均分 1.50。
+  // 网格按场轮转候选座位，所以 93 分居首的那一方不总是候选：整张 8 场下来均分 1.50。
   const full = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
   const whole = scoreHeadlineOf(full, gridPlan);
-  expect(whole.countedMatches).toBe(32);
-  expect(whole.totalPoints).toBe(48);
+  expect(whole.knownMatches).toBe(8);
+  expect(whole.countedMatches).toBe(gridPlan.matches.length);
+  expect(whole.totalPoints).toBe(12);
   expect(whole.averagePoints).toBe(1.5);
-  // 数学自洽：均分 = 总分 / 分母（分母不缩、不补零）。
+  // 数学自洽：均分 = 总分 / 分母。
   expect(whole.averagePoints * whole.countedMatches).toBe(whole.totalPoints);
 
-  // 缺 4 场：Σ 只累加已知的 28 场，分母也是 28 —— 不把没跑到的 4 场当零分摊进去。
-  const partial = scoreHeadlineOf(full.slice(0, 28), gridPlan);
-  expect(partial.countedMatches).toBe(28);
-  expect(partial.averagePoints * partial.countedMatches).toBe(partial.totalPoints);
-  // 分母真的变了（不是恒等于计划场数）：这一条盯的就是「缺失不补零」的口径。
-  expect(partial.countedMatches).not.toBe(gridPlan.matches.length);
+  // 缺 4 场：分母**不变**（仍是 8 —— 那就是档案里的那个数），「终局可用几场」单独记一格。
+  const partial = scoreHeadlineOf(full.slice(0, 4), gridPlan);
+  expect(partial.knownMatches).toBe(4);
+  expect(partial.countedMatches).toBe(gridPlan.matches.length);
+  expect(partial.countedMatches * partial.averagePoints).toBe(partial.totalPoints);
+  // 分母恒等于计划场数：缩分母这件事在这里就写不出来（缺场时均分因此**变低**，不是变好看）。
+  expect(partial.averagePoints).toBeLessThan(whole.averagePoints);
 });
 
-it("头条文案带「第 N/3 次」与分母；一场都不可用时写未知而不是 0 分", () => {
+it("头条文案紧凑：总分 / 均分与分母 / 第 N 次三格；缺场时把「终局可用几场」并进括号", () => {
   const gridPlan = gridPlanFixture();
   const full = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
-  expect(renderScoreHeadline(full, gridPlan, 2, 3)).toBe(
-    "本次总分 48（名次积分平均 1.50 / 32 场已知，第 2/3 次）",
-  );
-  // 终局全缺：不补零、不给一个"0 分"的假成绩。
+  expect(renderScoreHeadline(full, gridPlan, 2, 3)).toBe("总分 12 (均 1.50/8场) 第 2/3 次");
+  // 缺 4 场：分母仍是 8（与档案同源），缺的那几场并进同一个括号——两个事实都要在，
+  // 而缩分母不许隐形。
+  const partial = renderScoreHeadline(full.slice(0, 4), gridPlan, 2, 3);
+  expect(partial).toContain("均 0.75/8场");
+  expect(partial).not.toContain("均 0.75/4场");
+  expect(partial).toContain("终局可用 4 场");
+  // 终局全缺：不补零、不给一个"0 分"的假成绩，而且那句「不将缺失解释为零」逐字留着。
   const noTerminal = full.map(withoutTerminal);
-  expect(renderScoreHeadline(noTerminal, gridPlan, 1, 3)).toContain("本次总分未知");
+  expect(renderScoreHeadline(noTerminal, gridPlan, 1, 3)).toContain("总分未知");
+  expect(renderScoreHeadline(noTerminal, gridPlan, 1, 3)).toContain("未将缺失解释为零");
   expect(renderScoreHeadline(noTerminal, gridPlan, 1, 3)).toContain("第 1/3 次");
 });
 
@@ -793,8 +766,8 @@ it("总分的写法:整数原样、半数一位(`47.5` 不是 `47.50`),均分才
   // 格里没有信息量。头注一直这么写,而实现曾经是 `toFixed(2)`,于是 47.5 印成 47.50。
   const gridPlan = gridPlanFixture();
   const full = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
-  // 32 场四方并列第一 → 每场 (3+2+1+0)/4 = 1.5 分,总分 48(整数)。
-  expect(renderScoreHeadline(full, gridPlan, 1, 3)).toContain("本次总分 48（");
+  // 整张网格下来均分 1.5,总分 12(整数)。
+  expect(renderScoreHeadline(full, gridPlan, 1, 3)).toContain("总分 12 (");
   // 四方全并列的那一场:每方 1.5 分(区间均分),所以那一场的 Σ 就是 1.5 —— 半数,
   // 印 `1.5` 而不是 `1.50`。
   const first = gridPlan.matches[0]!;
@@ -809,20 +782,78 @@ it("总分的写法:整数原样、半数一位(`47.5` 不是 `47.50`),均分才
   ];
   expect(scoreHeadlineOf(tied, gridPlan).totalPoints).toBe(1.5);
   const half = renderScoreHeadline(tied, gridPlan, 1, 3);
-  expect(half).toContain("本次总分 1.5（");
-  expect(half).not.toContain("1.50（");
-  // 均分仍走两位小数:它才是 `1.4583` 那一种,不是半数能表达的。
-  expect(half).toContain("名次积分平均 1.50");
+  expect(half).toContain("总分 1.5 (");
+  expect(half).not.toContain("1.50 (");
+  // 均分仍走两位小数:它才是 `1.4583` 那一种,不是半数能表达的(1.5 / 8 = 0.1875 → 0.19)。
+  expect(half).toContain("均 0.19/8场");
 });
 
-it("导航行说清落在哪个文件、分哪几节、怎么取某一节", () => {
+it("导航行是简短的一行:落在哪个文件、文件里只剩哪一节、怎么取到它", () => {
   const nav = renderObservationsNav("/workspace/.observations/2.md");
-  expect(nav).toContain("完整观测:/workspace/.observations/2.md");
-  for (const section of ["一、对差表", "二、逐场一行", "三、最差三场", "尾注"]) {
-    expect(nav).toContain(section);
-  }
-  // 尾注没有节标题（它是文件最后一段），导航说清这一点，不假装它是第四节。
-  expect(nav).toContain("末段是口径尾注");
-  expect(nav).toContain("tail");
+  expect(nav).toContain("/workspace/.observations/2.md");
+  // 回执已经含对差表与逐场一行，所以文件里只剩第三节与尾注——导航必须说这件事（说反了
+  // 模型就会去找一节已经不在文件里的东西）。
+  expect(nav).toContain(SECTION_WORST);
+  expect(nav).toContain("尾注");
+  expect(nav).toContain("grep -n");
   expect(nav).toContain("sed -n");
+  // 它是**简短**的一行:旧导航把 `sed -n '/^二、/,/^三、/p'` 整句写进常驻上下文，
+  // 而每一轮都要重付。体量守一条上限（含路径与两条命令）。
+  expect(nav.length).toBeLessThan(160);
+  expect(nav).not.toContain("完整观测");
+});
+
+it("回执范围声明说的是真的:回执含对差表与逐场一行，文件只剩最差三场", () => {
+  const scope = renderReceiptScope();
+  // 三样**真的在**回执里的东西必须被点名。
+  expect(scope).toContain("总分");
+  expect(scope).toContain(SECTION_DIFF);
+  expect(scope).toContain(SECTION_MATCHES);
+  // 而文件那一侧的账也要说对:只剩第三节。
+  expect(scope).toContain(SECTION_WORST);
+  // 反证:不许再说「逐场一行在文件里」——那句在逐场一行进了回执之后就是假话。
+  expect(scope).not.toContain("二、逐场一行与三、最差三场是逐局明细");
+});
+
+/**
+ * 「峰值 → 终局（丢掉 X）」那一格是**守不住**的唯一现身读法：淘汰时点位全部回归中立，
+ * 只看终局时「一个点没占到」与「占到又丢光」都是 0。所以这一格必须有断言，
+ * 否则改坏了没人发现——它读错了，模型就会把「没动过」当成「动过但守不住」，或反过来。
+ */
+it("回执报「峰值领土 → 终局（丢掉）」，让「占到又丢光」与「没占到」分开", () => {
+  // 候选中期握 3 个基地 5 个资源(4×3+5=17 分),终局全部归零:典型的「占到又丢光」。
+  const terminalSummary = summaryFixture();
+  const reading = {
+    ...completeActionReading(),
+    terminalSummary,
+    territoryPeak: {
+      bases: 4,
+      resources: 6,
+      baseGain: 3,
+      resourceGain: 5,
+      units: 2,
+      territoryScore: 17,
+      tick: 40,
+    },
+  };
+  const path = join(actionScratch, "peak-lost.jsonl");
+  writeFileSync(path, JSON.stringify(reading) + "\n");
+  const readings = readTrialObservations(path, candidateHash, plan);
+  const summary = renderScoreSourceSummary(readings ?? [], plan);
+  // fixture 的候选终局领土分是 6(四方并列),峰值 17 → 丢掉 11。
+  expect(summary).toContain("峰值领土 17.00 → 终局 6.00");
+  expect(summary).toContain("丢掉 11.00");
+  // 净增那一栏必须同时在场:丢掉 >0 且净增 >0 才是「占到过」,光看丢掉分不出这两种失败。
+  expect(summary).toContain("峰值净增");
+});
+
+it("没有峰值栏的旧读数明说缺席，不把缺失写成 0 或「丢掉 0」", () => {
+  const reading = { ...completeActionReading(), terminalSummary: summaryFixture() };
+  const path = join(actionScratch, "peak-absent.jsonl");
+  writeFileSync(path, JSON.stringify(reading) + "\n");
+  const readings = readTrialObservations(path, candidateHash, plan);
+  const summary = renderScoreSourceSummary(readings ?? [], plan);
+  // 不许编一个「丢掉 0」——那会把「没采到」说成「守住了」。
+  expect(summary).toContain("没有峰值栏");
+  expect(summary).not.toContain("丢掉 0.00");
 });

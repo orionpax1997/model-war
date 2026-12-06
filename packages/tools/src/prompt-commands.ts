@@ -233,35 +233,174 @@ export const commandListFindings = (
 };
 
 /**
- * 第二类判据:**清单旁边要说清没有哪几件,以及等价写法**。
+ * 第二类判据:**清单是闭集,这件事本身要说出来**。
  *
- * `awk` / `sleep` 是被裁掉的两件(理由见票与 ADR),而它们恰恰是模型最常用的两件:`sleep` 不写出来,
- * 模型就会写它,然后拿 127 换一条纠正;`awk` 不写出来,模型会把「读不到中间段」归因成文件坏了。
- * 所以判据不是「散文提过这两个词」,而是「模板里有一句说它们**没有**,并且给出了替代写法」。
+ * ── 为什么不点名「缺哪几个」 ──
+ *
+ * 从前这里要求散文点名 `awk` 与 `sleep` 不存在。那是**把不可枚举的东西写成枚举**:模型顺手
+ * 会敲的清单外命令远不止这两个(`cut` / `sort` / `tr` / `find` / `xargs` 都在真档里出现过),
+ * 而每漏一个就多一次 `command not found`。点名两个反而教会了它「缺项是一份可数的差集」——
+ * 于是它接着猜第三个。
+ *
+ * 现在要的是那句**闭集声明**(清单外一律 `command not found`,别试)与 `read -t` 那条等价写法,
+ * 并且反向判一条:**不许点名某个具体命令「没有」**(那正是上面那种写法的痕迹)。
+ *
+ * 替代写法那一条仍然要:只声明「清单外都没有」而不给 `sleep` 的等价写法,模型仍然会去等一会儿
+ * ——而沙箱里没有别的时间工具。
  */
-export const absentToolFindings = (template: string): readonly PromptCommandFinding[] => {
-  const lines = template.split("\n");
+export const CLOSED_WORLD_PHRASE = "command not found";
+
+/** 散文里「某个具体命令不存在」那一种写法的形状:点名一个反引号名字说它没有。 */
+const NAMED_ABSENCE = /没有\s*`([^`]+)`/gu;
+
+export const closedWorldFindings = (template: string): readonly PromptCommandFinding[] => {
   const findings: PromptCommandFinding[] = [];
-  for (const name of ["awk", "sleep"]) {
-    const said = lines.some(
-      (line) => line.includes(name) && /没有|不存在|not available/u.test(line),
-    );
-    if (!said) {
-      findings.push({
-        where: AGENT_TEMPLATE_PATH,
-        detail:
-          `首条消息没有说清 \`${name}\` 不存在。它是模型最会顺手写的命令之一:不说,` +
-          "模型就会写它、拿一次 `command not found`,再花一步改正。",
-      });
-    }
+  if (!template.includes(CLOSED_WORLD_PHRASE)) {
+    findings.push({
+      where: AGENT_TEMPLATE_PATH,
+      detail:
+        `首条消息没有那句闭集声明(\`${CLOSED_WORLD_PHRASE}\`)。清单是**闭集**,而模型很容易把` +
+        "「我只看见了这几个」读成「别的也有,只是没列」。不说清,它就会拿一次 `command not found`" +
+        "换一条纠正,再花一步改。",
+    });
   }
   if (!template.includes("read -t")) {
     findings.push({
       where: AGENT_TEMPLATE_PATH,
       detail:
-        "首条消息没有给出 `sleep` 的等价写法(`read -t 1 </dev/null`)。只说「没有 sleep」" +
-        "等于把一条必败的指令留下,模型仍然会去等一会儿——而沙箱里没有别的时间工具。",
+        "首条消息没有给出等一会儿的等价写法(`read -t 1 </dev/null`)。只声明清单外都没有," +
+        "模型仍然会去等一会儿——而沙箱里没有别的时间工具。",
     });
   }
+  for (const matched of template.matchAll(NAMED_ABSENCE)) {
+    const name = (matched[1] ?? "").trim();
+    findings.push({
+      where: AGENT_TEMPLATE_PATH,
+      detail:
+        `首条消息点名了 \`${name}\` 缺这一件。别点名「缺哪几个」:模型顺手会敲的清单外命令不可枚举,` +
+        "点名两个等于教会它「缺项是一份可数的差集」,于是它接着猜第三个。改成一句闭集声明" +
+        `(清单外一律 \`${CLOSED_WORLD_PHRASE}\`,别试)。`,
+    });
+  }
+  return findings;
+};
+
+/**
+ * 分段回显前缀的**真源路径**(相对仓库根)。
+ *
+ * 前缀行不行由模型认:它看到的是 `[分段] …` 那一行字节,而生成那行字节的是 `segmentWrapper()`。
+ * 所以判据不能把前缀抄一份(改名就静默放过),要像 `gate:rootfs` 读 `SANDBOX_ROOTFS_FILES`
+ * 那样读**源码文本**。零构建纪律下工具包不能 import `@model-war/gen`(hld §2.2.8),
+ * 所以这一处路径字面量不得不写:写错就读不到文件,而读不到即红(`read-fail = red`),
+ * 与 `AGENT_TEMPLATE_PATH` 同一形态。
+ */
+export const SEGMENT_PREFIX_SOURCE = "packages/gen/src/agent/sandbox/argv.ts";
+
+/**
+ * 从 `segmentWrapper()` 的源码文本里取出回显前缀。
+ *
+ * 取不到(`undefined`)由调用方当作红:那时候「散文里的前缀对不对」这件事根本没被判定,
+ * 而一条没判定的绿比一条红更贵。
+ */
+export const segmentPrefixOf = (source: string): string | undefined => {
+  const matched = /export const SEGMENT_REPORT_PREFIX = "([^"]+)"/u.exec(source);
+  return matched?.[1];
+};
+
+/**
+ * 第三类判据:**复合命令的退出码与分段回显,首条消息要把那三件事说清**。
+ *
+ * ── 它守的是什么 ──
+ *
+ * 一步就是一次 `bash -c`(`sandbox/argv.ts`),`SandboxStepResult` 只有一个 `exitCode`
+ * (`sandbox/execute.ts`):`sed -i … && grep -n 新 /workspace/script.ts` 在 `grep` 没命中时
+ * 回 `1`——与前半个重写失败长得一模一样。真档 s60 因此多花了两步去确认自己的重写到底成没成。
+ *
+ * 沙箱侧已经补上了**分段回显**(`sandbox/argv.ts` 的 `segmentWrapper`):stderr 里会带
+ * `<前缀> 第 k 处失败 (那段命令) 退 N`。但模型读不到那段代码——它只能从首条消息里学到
+ * 「这行是什么、k 是什么」与「整串退出码仍取最后一条」。**散文与回显不同步,等于回显不存在**:
+ * 模型会把一行叫自己不认识的 `<前缀>` 当成别的程序的错。
+ *
+ * 所以判据落在**模型能读到的那段文本**上,三件事各自一句:
+ *
+ * 1. 分段行的形状与 `k` 的含义(「第几处失败」,不是行号);
+ * 2. 整串退出码仍取自**最后一条**命令(`a && b` 是 `b` 的);
+ * 3. 尾链 `grep` 退 1 **不代表**前面的重写失败。
+ *
+ * ── 为什么按句判,不按整行共现 ──
+ *
+ * 模板里那条 `bash` 清单项是一整行(几百字):在那一行上查「同时出现两个词」,删掉任意一句
+ * 都还是绿——那些词在邻近句子里。所以先把文本按句号与换行拆成句,再在**单句**上查。
+ * 一句只能靠说清那一件事才命中。
+ *
+ * ── 为什么前缀从源码读 ──
+ *
+ * 散文里写的必须是**真前缀**。手抄一份就会在改名后静默分叉(散文说 `[分段]`、回显打别的),
+ * 而模型认的就是那一串字节。真源是 `SEGMENT_REPORT_PREFIX`,取法与 `gate:rootfs` 同款。
+ */
+export const compositeExitFindings = (
+  template: string,
+  segmentPrefix: string | undefined,
+): readonly PromptCommandFinding[] => {
+  const findings: PromptCommandFinding[] = [];
+  // 按句号 / 换行拆句:模板那条 `bash` 清单项是一整行,整行查词太松(见头注)。
+  const sentences = template.split(/[。\n]/u);
+
+  if (segmentPrefix === undefined) {
+    findings.push({
+      where: SEGMENT_PREFIX_SOURCE,
+      detail:
+        "读不到 `SEGMENT_REPORT_PREFIX`。首条消息要与回显同形,而回显的前缀就是那个常量:" +
+        "取不到它,「散文里的前缀对不对」这件事就没被判定(没判定的绿比红更贵)。",
+    });
+  } else {
+    // ① 分段回显的**形状**:前缀 + 「处失败」得在同一句里,而且要说清 k 不是行号。
+    // 前缀只按裸字面量查(不要求它单独占一对反引号):模板把它写进一整段代码片段里,
+    // 要求反引号恰好包住前缀会把「写对了但引号位置不同」误判成没写。
+    const shapeSaid = sentences.some(
+      (sentence) =>
+        sentence.includes(segmentPrefix) &&
+        sentence.includes("处失败") &&
+        (sentence.includes("第几处失败") || sentence.includes("不是原文行号")),
+    );
+    if (!shapeSaid) {
+      findings.push({
+        where: AGENT_TEMPLATE_PATH,
+        detail:
+          `首条消息没有说清沙箱回显里的 \`${segmentPrefix}\` 那几行(真前缀是 ` +
+          `\`${segmentPrefix}\`,散文里得逐字出现它)。模型每一步都可能在 stderr 里读到 ` +
+          `\`${segmentPrefix} 第 k 处失败 (…) 退 N\`,而它读不到生成那段文字的代码——` +
+          "不说清前缀与 `k` 的读法(这一步里第几处失败,不是原文行号),它会把那行当成别人的错。",
+      });
+    }
+  }
+
+  // ② 「退出码取自最后一条」:同一句里既有「退出码」又有「最后」。
+  const lastSegmentSaid = sentences.some(
+    (sentence) => sentence.includes("退出码") && sentence.includes("最后"),
+  );
+  if (!lastSegmentSaid) {
+    findings.push({
+      where: AGENT_TEMPLATE_PATH,
+      detail:
+        "首条消息没有说清「整串退出码仍取自**最后一条**命令」。一步是一次 `bash -c`,所以 " +
+        "`a && b` 的退出码是 `b` 的(`a` 失败就不跑 `b`)、`a; b` 的是 `b` 的。分段行不改变" +
+        "这个事实——不说清,模型会把「有两个退出码」当两件事,或者拿分段行的 `退 1` 当成整串失败。",
+    });
+  }
+
+  // ③ 「尾链 grep 退 1 不代表前面的重写失败」:那句否定必须写出来。
+  const grepNotFailureSaid = sentences.some(
+    (sentence) => sentence.includes("grep") && /不代表|不等于|并不说明/u.test(sentence),
+  );
+  if (!grepNotFailureSaid) {
+    findings.push({
+      where: AGENT_TEMPLATE_PATH,
+      detail:
+        "首条消息没有说清「链尾 `grep` 退 1 不代表前面的重写失败」。那是真档里最贵的一个误读" +
+        "(s60 多花两步确认):分段行点的是 `grep`、不是它前面那半重写,而模型很容易反过来读。",
+    });
+  }
+
   return findings;
 };

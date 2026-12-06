@@ -7,7 +7,10 @@
  */
 
 import { once } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ModelConfig } from "../config.js";
 import { generationParams, generationRequestEvidence } from "../generation-policy.js";
@@ -17,6 +20,7 @@ import type { ChatMessage, ModelClient } from "../model-client.js";
 import { AGENT_TOOLS } from "../agent/tools.js";
 import { TransportError } from "../transport-error.js";
 import { createHttpModelClient } from "./client.js";
+import { createRequestDumper } from "./request-dump.js";
 
 const TEST_KEY_ENV = "TEST_HTTP_KEY";
 const TEST_KEY_VALUE = "test-secret-key";
@@ -161,8 +165,14 @@ beforeEach(() => {
   process.env[TEST_KEY_ENV] = TEST_KEY_VALUE;
 });
 
+/** 旁录用例建出来的临时目录:逐个清掉,免得 100 多个用例把 `/tmp` 攒满。 */
+const dumps: string[] = [];
+
 afterEach(async () => {
   vi.unstubAllGlobals();
+  for (const dir of dumps.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
   await Promise.all(endpoints.splice(0).map((created) => created.close()));
 });
 
@@ -886,4 +896,67 @@ it("generate-content:关了连接却没读到停止标记 → 仍判网关截断
 
   expect(error.retryable).toBe(true);
   expect(error.message).toContain("收尾之前结束");
+});
+
+// ── 出站请求旁录(`MODELWAR_DUMP_REQUESTS`) ──
+//
+// 钉住三件事:开了就逐条落下**发出去的那一份**,连失败那次也落;关着时一个字节都不写。
+// 旁录不改变请求本身——这一点由「同一份 body 既进了假端点、又进了记录」两处断言共同钉住。
+
+it("旁录:开启后每次发送落一条,body 与真正发出去的逐字同源", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "modelwar-dump-"));
+  dumps.push(dir);
+  const ep = await endpoint((_captured, res) =>
+    json(res, 200, { choices: [{ message: { content: "好了" }, finish_reason: "stop" }] }),
+  );
+  const dumper = createRequestDumper({ dir, runId: "run-1", slug: "model-x" });
+
+  await createHttpModelClient(config("chat-completions", ep.baseUrl), { dumper }).send(
+    [user("hi")],
+    { temperature: 0.3 },
+  );
+
+  const lines = readFileSync(join(dir, "run-1", "model-x", "request-1.jsonl"), "utf8")
+    .trim()
+    .split("\n");
+  expect(lines).toHaveLength(1);
+  const record = JSON.parse(lines[0] ?? "") as Record<string, unknown>;
+  expect(record["attempt"]).toBe(1);
+  expect(record["url"]).toBe(`${ep.baseUrl}/chat/completions`);
+  // 记录里的 body 与假端点实际收到的 body 相等:旁录录的是「发出去的」,不是「打算发的」。
+  expect(record["body"]).toEqual(ep.requests[0]?.body);
+  // 凭证在头里,不在记录里。
+  expect(lines[0]).not.toContain(TEST_KEY_VALUE);
+});
+
+it("旁录:请求失败那一次也留下记录(排查最想要的那条)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "modelwar-dump-"));
+  dumps.push(dir);
+  const ep = await endpoint((_captured, res) => json(res, 400, { error: "bad" }));
+  const dumper = createRequestDumper({ dir, runId: "run-2", slug: "model-x" });
+
+  await expectTransportError(
+    createHttpModelClient(config("chat-completions", ep.baseUrl), { dumper }).send(
+      [user("hi")],
+      {},
+    ),
+  );
+
+  const record = JSON.parse(
+    readFileSync(join(dir, "run-2", "model-x", "request-1.jsonl"), "utf8").trim(),
+  ) as Record<string, unknown>;
+  expect(record["attempt"]).toBe(1);
+  expect(record["url"]).toBe(`${ep.baseUrl}/chat/completions`);
+});
+
+it("旁录:没接录制器就一个文件都不建(默认关)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "modelwar-dump-"));
+  dumps.push(dir);
+  const ep = await endpoint((_captured, res) =>
+    json(res, 200, { choices: [{ message: { content: "好了" }, finish_reason: "stop" }] }),
+  );
+
+  await createHttpModelClient(config("chat-completions", ep.baseUrl)).send([user("hi")], {});
+
+  expect(existsSync(join(dir, "run-3"))).toBe(false);
 });

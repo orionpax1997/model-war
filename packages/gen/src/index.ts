@@ -61,6 +61,12 @@ export {
 } from "./stub-client.js";
 export { createHttpModelClient } from "./http/client.js";
 export {
+  createRequestDumper,
+  dumpDirFrom,
+  type RequestDumper,
+  type RequestDumpRecord,
+} from "./http/request-dump.js";
+export {
   HARNESS_DIGEST,
   HARNESS_VERSION,
   harnessIdentity,

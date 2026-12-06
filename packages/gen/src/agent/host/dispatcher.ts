@@ -9,6 +9,14 @@
  *
  * 三条任一不成立,就回一份 `isError: true` 的结果且**真执行函数一次都不调**。
  *
+ * ── 计数在调用之前,但「编译不过」这一档会退回来 ──
+ *
+ * 两个计数都在 `await` 服务**之前** +1:一次**尝试**就是一次调用,否则「让服务失败」就成了一条
+ * 刷额度的路。但「服务跑过了没」与「它会成不会成」是两件事:探针的**编译不过**那一档连子进程
+ * 都没起,它是模型下一轮能用 `check` 改掉的**产物**失败。所以服务可以回一句
+ * `consumesQuota: false`,计数当场退回;抛错的服务没有这个机会(它会直接上到本文件的 catch),
+ * 于是「让服务抛错换免费额度」这条路照旧是死的。
+ *
  * ── 模型没有那条路径,而不是「敲不到别的路径」 ──
  *
  * 旧世界靠「沙箱里只有薄壳 + 薄壳只能打宿主」保住这条前提:模型能用 `sh` 语法绕过 PATH,能往
@@ -28,6 +36,9 @@
  * 单步墙钟(`sandbox.run` 的 `wallClockMs`)防的是「这一步挂住」,它的语义是**杀进程**,不是
  * deadline。会话墙钟在这里:到点即拒,连执行都不开始——一个已经没时间跑 tsc 的会话,让 tsc
  * 跑起来再被杀掉,只会把「预算耗尽」写成一次莫名其妙的工具失败。
+ *
+ * 这只表的**表盘不在本模块**:它读调用方递进来的剩余量(`remainingWallClockMs`),与 loop
+ * 那句「剩余墙钟 N 分」是同一个数。自算一个绝对 deadline 的话,两个读数会在退避之后分岔。
  *
  * ── 为什么是工厂函数而不是模块级状态 ──
  * `evaluate` 的「三次」是**会话级**的。写成模块级全局,第二个会话会继承第一个会话的计数,而且
@@ -103,18 +114,22 @@ export const TOOL_USAGE = {
   probe:
     `用法:probe(不接受参数)——把当前 /workspace/script.ts 跑完整计划的前 ${String(PROBE_MATCH_LIMIT)} 场,` +
     "回每一条预算轨的最坏占用读数,每条带「占上限的 X%」与判定档(未越线 / 贴边)," +
-    `带「第 N/${String(PROBE_CALL_LIMIT)} 次」,计一步、占用一次探针额度。`,
+    `带「第 N/${String(PROBE_CALL_LIMIT)} 次」,计一步、占用一次探针额度` +
+    "(编译不过那一次除外:那一发不扣)。",
   evaluate:
     "用法:evaluate(不接受参数)——把当前 /workspace/script.ts 送去跑一次完整评测," +
-    "回本次总分与名次积分平均的头条、聚合对差表,以及一行指向完整观测里逐场一行与最差三场的导航," +
-    "计一步、占用一次配额。",
+    "回本次总分与名次积分平均的头条、一句范围声明(这份回执已含总分、对差表与逐场一行,不必回读观测文件)、" +
+    "紧凑对差表、每场一行的逐场,以及一行指向观测文件里最差三场与尾注的导航" +
+    "(某一场的三栏明细,只在要查具体某一局时取一小段),计一步、占用一次配额。",
   write:
     "用法:write——把当前工作区的 /workspace/script.ts **整份覆盖**。" +
-    '只收 {"content": "<整份新内容>"},不传路径,计一步。',
+    '只收 {"content": "<整份新内容>"},不传路径,计一步。' +
+    "首写与整段重发用它;已有脚本里只改几行请用 edit。",
   edit:
     "用法:edit——在当前的 /workspace/script.ts 上做多块替换。" +
-    '只收 {"edits": [{"oldText": "…", "newText": "…"}, …]},不传路径,计一步;' +
-    "同一份快照上全部块命中才落盘,任一块对不上则零改写。",
+    '收 {"edits": [{"oldText": "…", "newText": "…"}, …]}(顶层摊开的 ' +
+    '{"oldText": "…", "newText": "…"} 也认,那是同一块少包一层),不传路径,计一步;' +
+    "同一份快照上全部块命中才落盘,任一块对不上则零改写。改已有脚本默认用它,不要用 sed -i。",
   finish:
     "用法:finish(不接受参数)——收工。调用它之后不会有下一轮:会话在这一步结束," +
     "成绩取你最后一次 evaluate 评的那一版。计一步。",
@@ -178,8 +193,20 @@ const hasNoArguments = (argumentsJson: string): boolean => {
 export type SessionToolsOptions = {
   /** 这一步 bind 成 `/workspace` 的宿主目录:服务读的就是它里面的 `script.ts`。 */
   readonly workspaceDir: string;
-  /** 会话墙钟的**绝对**到点时刻(epoch ms)。宿主的唯一 deadline 判据。 */
-  readonly deadlineAtMs: number;
+  /**
+   * 会话墙钟**还剩多少毫秒**:宿主到点判据的唯一输入。
+   *
+   * ── 为什么是剩余量,不是绝对 deadline ──
+   *
+   * 会话墙钟是**active 口径**:退避等待期间停表(那是重试层的口径——退避是测量条件的抗噪
+   * 设置,不是模型的耗时)。一个绝对到点时刻表达不了停表,于是同一个会话里会有两把尺:loop
+   * 的回显说「还剩 5 分」(它读停过表的剩余量),而这里按绝对时刻判「已到点」把工具拒掉。
+   * 模型只看得见回显,那种矛盾它没有任何办法看出来——这正是「回显撒谎」里最坏的一类。
+   *
+   * 所以本模块**不自己算时钟**:调用方把它的那只表的剩余量递进来,两处读的是同一个数
+   * (`pipeline.ts` 传的是 `budget.remainingMs()`,与 loop 的 `activeElapsedMs` 同源)。
+   */
+  readonly remainingWallClockMs: () => number;
   readonly check: CheckService;
   readonly evaluate: EvaluateService;
   /**
@@ -200,8 +227,6 @@ export type SessionToolsOptions = {
   readonly evaluateLimit?: number;
   /** `probe` 的会话上限;缺省 `PROBE_CALL_LIMIT`(5)。与 `evaluate` 的额度互不侵占。 */
   readonly probeLimit?: number;
-  /** 时钟注入缝(单测用)。缺省 `Date.now`。 */
-  readonly now?: () => number;
 };
 
 /**
@@ -227,7 +252,7 @@ export type SessionTools = {
   readonly finishRequested: () => boolean;
   /** 会话墙钟是否已到点。 */
   readonly expired: () => boolean;
-  /** 距到点还剩多少毫秒(已过期时为 0)。 */
+  /** 会话墙钟还剩多少毫秒(已到点时为 0)。与 `expired()` 读同一个数。 */
   readonly remainingMs: () => number;
 };
 
@@ -242,21 +267,22 @@ const refusal = (exitCode: number, stderr: string): ToolOutcome => ({
 /**
  * 造一个会话的工具面。
  *
- * `deadlineAtMs` 由调用方算(会话起点 + 总墙钟预算);本模块只比对,不定义那个预算的取值——
- * 它是会话级预算的键,真源不在这一票。
+ * 会话墙钟的**读数与到点判据是同一个函数**(`options.remainingWallClockMs`):本模块不拥有那只
+ * 表,也不定义那个预算的取值——它只回答「现在该拒了吗」。
  */
 export const createSessionTools = (options: SessionToolsOptions): SessionTools => {
   const limit = options.evaluateLimit ?? EVALUATE_CALL_LIMIT;
   const probeLimit = options.probeLimit ?? PROBE_CALL_LIMIT;
   // 写通路的缺省实现:它们只读 `workspaceDir`,所以“不传就用真的”在这里不是直觉而是事实。
   const file = options.file ?? { write: writeScript, edit: editScript };
-  const now = options.now ?? Date.now;
   let evaluateCalls = 0;
   let probeCalls = 0;
   let finish = false;
 
-  const expired = (): boolean => now() >= options.deadlineAtMs;
-  const remainingMs = (): number => Math.max(0, options.deadlineAtMs - now());
+  // 两个读数读的是**同一个数**:`expired()` 就是「剩余为 0」。它们说两个口径的话会造出
+  // 「回显说还有 5 分、工具已经被拒」那一类模型看不见的矛盾(见 `remainingWallClockMs` 的头注)。
+  const remainingMs = (): number => Math.max(0, options.remainingWallClockMs());
+  const expired = (): boolean => remainingMs() <= 0;
 
   const dispatch = async (step: number, call: ToolCall): Promise<ToolOutcome> => {
     // 白名单 = 声明减 `bash`(`find` 而不是 `includes`,因为它同时完成类型窄化)。
@@ -301,7 +327,7 @@ export const createSessionTools = (options: SessionToolsOptions): SessionTools =
         // 摊开把**模型的键**放到了宿主键后面:模型给 `{"edits": […], "workspaceDir": "/x"}`
         // 时,后者覆盖宿主的工作区路径,于是「入参里没有路径这一格」这条防护在执行侧被自己
         // 绕过(`write` 那条只取 `content`,一直是对的)。所以三格逐字点名:`edits` 与摊在顶层
-        // 的 `oldText` / `newText`——票 02 的异形归一仍然在服务里做,只是它拿到的**只有这三格**,
+        // 的 `oldText` / `newText`——异形归一仍然在服务里做,只是它拿到的**只有这三格**,
         // 再也拿不到路径。三格都可以缺席(undefined),服务侧的 `normalizeEdits` 会回一条可读的失败。
         return await file.edit({
           workspaceDir: options.workspaceDir,
@@ -321,16 +347,25 @@ export const createSessionTools = (options: SessionToolsOptions): SessionTools =
         if (probeCalls >= probeLimit) {
           return refusal(REFUSAL_EXIT_CODE, PROBE_QUOTA_EXHAUSTED_MESSAGE);
         }
-        // 计数发生在调用之前,理由与 `evaluate` 逐字相同(见下一格):一次**尝试**就是一次调用,
-        // 否则「让服务失败」就成了一条刷额度的路。
+        // 计数先 +1,理由与 `evaluate` 逐字相同(见下一格):一次**尝试**就是一次调用,否则
+        // 「让服务失败」就成了一条刷额度的路。退回来的那一条就在下面(只有 `consumesQuota: false`)。
         probeCalls += 1;
         // 第几次与上限交给服务:成功回显要带「第 N/5 次」,否则模型只有在被拒的那一刻才知道
         // 自己还剩几次(额度用完之前它全程看不见)。
-        return await probe({
+        const outcome = await probe({
           workspaceDir: options.workspaceDir,
           call: probeCalls,
           limit: probeLimit,
         });
+        // ── 唯一的退额度出口:服务说「这一发没真的探」──
+        //
+        // 编译不过那一档在服务内部返回(`probe-service.ts`),它连子进程都没起,而它是模型下一轮
+        // 用 `check` 就能改掉的**产物**失败。先扣后退与「不扣」在回显上等价,但在判据上不等价:
+        // 「让服务抛错」仍然花掉一次额度(那条反例在下面的用例里),而「编译不过」不花。
+        // 两者的分界线是**服务有没有真的跑过一次探针**,判据的载体是 `consumesQuota: false`——
+        // 它不是一枚开关,是服务在唯一一个说得清的档上写的一次单向声明(缺席 = 算)。
+        if (outcome.consumesQuota === false) probeCalls -= 1;
+        return outcome;
       }
       case "evaluate": {
         if (evaluateCalls >= limit) {
@@ -339,13 +374,16 @@ export const createSessionTools = (options: SessionToolsOptions): SessionTools =
         // 计数发生在调用之前:一次**尝试**就是一次调用。服务自己抛错也一样算用掉了额度,
         // 否则「让服务失败」就成了一条刷额度的路。
         evaluateCalls += 1;
-        return await options.evaluate({
+        const outcome = await options.evaluate({
           workspaceDir: options.workspaceDir,
           call: evaluateCalls,
           // 上限**交给服务**,不是让它自己读常量:回显里的 M 必须就是这里执行的那个数。
           limit,
           step,
         });
+        if (outcome.consumesQuota === false) evaluateCalls -= 1;
+        else if (evaluateCalls >= limit) finish = true;
+        return outcome;
       }
       case "finish":
         // 收工是**这一步的请求**:模型调它,会话在这一步结束后停。新世界里一次调用就是一个

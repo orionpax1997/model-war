@@ -99,6 +99,13 @@ export const parseTrialGridSummary = (options: {
     );
   if (!same(summary.matches, projectMatches(expectedPlan)))
     throw new Error(`评测网格汇总的逐场身份与计划不一致：${path}`);
+  // 分母必须等于本档计划声明的场数：形状层只要求正整数（历史档留在自己那张网格上），
+  // 所以「不缩分母」这条判据落在读入端——与 runner 的 `trial-score.ts` 同一口径。
+  if (summary.score.countedMatches !== expectedPlan.matchesPerCandidate)
+    throw new Error(
+      `评测网格汇总的分数分母是 ${String(summary.score.countedMatches)}，` +
+        `而计划声明 ${String(expectedPlan.matchesPerCandidate)} 场（不缩分母）：${path}`,
+    );
   return summary;
 };
 

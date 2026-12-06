@@ -7,21 +7,20 @@
  * ── 为什么它必须在 `quick` 里,而生成物漂移检查不在 ──
  *
  * 漂移检查(`gate:drift`)要 `packages/schema/dist`,只能挂在全量门禁末尾(快门禁
- * 零构建)。本道门禁判的东西恰好**一个构建都不需要**:读两份文本、抽一个围栏块、比对、
- * 再查两条正则。而它守的是本次唯一新增的、最容易被当成普通文件手改的那份生成物
- * (`examples/minimal.ts` 没有生成头注释——它必须逐字节等于 API 文档 §6,多一行注释就不再相等)。
+ * 零构建)。本道门禁判的东西恰好**一个构建都不需要**:读几份文本、切一节、查几条正则。
+ * 而它守的是模型最先摸到的那批字节——契约四条与它们之间的指针关系。
  * 日常入口是 `pnpm run verify`,抓不到它等于没有。
  *
  * ── 判据分三块,报告合在一处列 ──
  *
- * - **字节**:骨架 == `api.md` §6 那一块。抽不出来(小节标题被改写 / 骨架被移走)、抽出两块
- *   (又贴了一段完整脚本),都按失败报——抽取器不替人猜「哪个才是骨架」。
+ * - **骨架**:它自己就是真源。`api.md` §6 必须指向它(且只指向它),并且不再复述它的字节
+ *   ——小节里出现含顶层入口的围栏块就报。这条是撤掉「逐字节相等」之后唯一的防回退。
  * - **身份**:那四条的整树 sha256 == `packages/schema/src/contract-identity.ts` 的入库常量
  *   (口径与算法都在同包的 `contract-tree.ts`)。它守的是「档案里记的身份还指不指得到眼前的
  *   字节」——改契约字节、改挂载清单都会让它红,而它红是**对的**。它读真源包的**源码文本**而不是
  *   import 它:快门禁零构建(`@model-war/schema` 的 exports 指向 `dist`)。
  * - **散文**:详见 `contract-package.ts` 头注的三条。它们守的是「模型读到的目录说明」,
- *   而它同时是首条消息的全部内容,档案里只存这一条。
+ *   而它与 `rules.md` / `api.md` 一起逐字内联进首条消息。
  *
  * **防假绿**:契约目录读到 0 个文件、目录说明为空、挂载清单为空、入库身份常量读不出来,四条都按
  * 失败处理——此时报「干净」什么也没断言(空转检测的共享件在 `gate/vacuous.ts`)。
@@ -49,8 +48,10 @@ import {
 import {
   SKELETON_API_DOC,
   SKELETON_ARTIFACT_PATH,
-  skeletonFromApiDoc,
-} from "../generate/minimal-skeleton.ts";
+  skeletonNoBytesCopyFindings,
+  skeletonPointerFindings,
+  skeletonSection,
+} from "../contract-skeleton.ts";
 import { vacuousReason } from "./vacuous.ts";
 
 /** 本文件在 `<repo>/packages/tools/src/gate/` 下,上溯四层是仓库根。 */
@@ -84,35 +85,54 @@ const contractFilesPresent = (): readonly string[] => {
   return found.sort();
 };
 
-/** 判据「字节」:骨架与 API 文档 §6 是同一份。抽不出来按失败报,不折算成一致。 */
+/**
+ * 判据「骨架」:它自己就是真源,`api.md` §6 指向它、不复述它的字节。
+ *
+ * 这条判据从前是「骨架 == §6 那一块」(逐字节)。撤掉它的理由见 `contract-skeleton.ts`
+ * 头注:**一份骨架存两份、靠相等钉住**,代价是改骨架得先改散文再跑生成,而模型读的又是生成的那份。
+ * 现在判三件,都在文本层,一个构建都不需要:
+ *
+ * 1. **脚本在盘上**——文件缺席时后面两条无可判(空转检测)。
+ * 2. **§6 指向它**——小节里得出现 `/contract/examples/minimal.ts` 这个路径。指错了名字与没指
+ *    一样坏,而「指了但指错」比「没指」更难发现。
+ * 3. **§6 不再复制它的字节**——小节里不许再有含顶层入口的围栏块。这一条是撤掉那条老判据之后
+ *    唯一的防回退:重新贴一份完整脚本进来,两份就又分叉了。
+ */
 const skeletonFindings = (): readonly ContractFinding[] => {
   const target = resolve(repoRoot, SKELETON_ARTIFACT_PATH);
   if (!existsSync(target)) {
     return [
       {
         where: SKELETON_ARTIFACT_PATH,
-        detail: "骨架不在盘上。跑 `pnpm run generate` 生成它并提交。",
+        detail:
+          "起手骨架不在盘上。它是 `/contract` 的四条之一,也是 API 文档 §6 指向的那份真源——" +
+          "缺了它,模型只能凭空写第一版。",
       },
     ];
   }
-  let expected: string;
-  try {
-    expected = skeletonFromApiDoc(read(SKELETON_API_DOC));
-  } catch (error) {
-    return [{ where: SKELETON_API_DOC, detail: (error as Error).message }];
+  const apiDoc = existsSync(resolve(repoRoot, SKELETON_API_DOC)) ? read(SKELETON_API_DOC) : "";
+  const section = skeletonSection(apiDoc);
+  if (section === undefined) {
+    return [
+      {
+        where: SKELETON_API_DOC,
+        detail:
+          `找不到 §6 的小节标题(行首的 "## 6.")。小节编号是指针的定位锚:` +
+          `它被改写时判据按失败处理,不去猜「大概是哪一节」。`,
+      },
+    ];
   }
-  return readFileSync(target, "utf8") === expected
-    ? []
-    : [
-        {
-          where: SKELETON_ARTIFACT_PATH,
-          detail:
-            `骨架与 ${SKELETON_API_DOC} §6 那一块不是同一份字节。这份文件是**抽出来的**:` +
-            "改它等于手改生成物(下一次生成会覆盖),要改骨架该改 §6。" +
-            "跑 `pnpm run generate` 后提交。",
-        },
-      ];
+  return [
+    ...skeletonPointerFindings(section).map(pointed),
+    ...skeletonNoBytesCopyFindings(section).map(pointed),
+  ];
 };
+
+/** 把指针判据的原生描述折成契约门禁的违规形状。 */
+const pointed = (detail: string): ContractFinding => ({
+  where: SKELETON_API_DOC,
+  detail,
+});
 
 /**
  * 那四条在盘上的字节。任一条读不到就返回 `undefined`——不是抛错:读不到文件是「身份无从计算」,
@@ -188,7 +208,7 @@ const main = (): number => {
   const scale = `${String(CONTRACT_FILES.length)} 条挂载、目录 ${String(present.length)} 个文件`;
   const summary =
     findings.length === 0
-      ? `契约挂载门禁:${scale},骨架与 §6 逐字节相同、整树身份与入库常量一致,无违规。`
+      ? `契约挂载门禁:${scale},§6 指向骨架且未复述其字节、整树身份与入库常量一致,无违规。`
       : `契约挂载门禁:${scale},${String(findings.length)} 处违规。`;
   process.stdout.write(`${summary}\n`);
   return findings.length === 0 ? 0 : 1;

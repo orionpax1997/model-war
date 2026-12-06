@@ -78,8 +78,8 @@ it("计划的单份 JSON 形状：闭合、必填齐全、版本与场数是常�
     minItems: TRIAL_SPARRING_ROLE_ORDER.length,
     maxItems: TRIAL_SPARRING_ROLE_ORDER.length,
   });
-  // 网格的维度：32 = 4 组合 × 4 座位 × 2 图。
-  expect(TRIAL_MATCHES_PER_CANDIDATE).toBe(32);
+  // 网格的维度：8 = 1 组对手 × 4 座位 × 2 图（三份陪练每场都在座，不轮换）。
+  expect(TRIAL_MATCHES_PER_CANDIDATE).toBe(8);
   expect(TRIAL_GRID_MAP_NAMES).toHaveLength(2);
 });
 
@@ -115,9 +115,14 @@ it("网格汇总的形状：版本与计划同步、计划内联、逐场身份�
   const score = TRIAL_GRID_SUMMARY_JSON_SCHEMA.properties.score;
   expect(score.additionalProperties).toBe(false);
   expect(score.required).toEqual(Object.keys(score.properties));
-  expect(score.properties.totalPoints).toMatchObject({ maximum: 96 });
+  expect(score.properties.totalPoints).toMatchObject({ maximum: 3 * TRIAL_MATCHES_PER_CANDIDATE });
   expect(score.properties.averagePoints).toMatchObject({ minimum: 0, maximum: 3 });
-  expect(score.properties.countedMatches).toEqual({ const: TRIAL_MATCHES_PER_CANDIDATE });
+  // 分母归**计划**：形状层给正整数域。钉成 `const TRIAL_MATCHES_PER_CANDIDATE` 会把冻结在
+  // 32 场网格上的入库样张读死（`packages/runner/src/fixtures/archive/v3-glyph-cluster/` 与
+  // `v4-tool-call/`：候选写着 32，而它们的 `meta` 里没有 `plan`）；真关系由装载期断言判——
+  // `.grid.json` 那条在 `packages/gen/src/trial-grid.ts` 的 `parseTrialGridSummary`，档案那条
+  // 在 runner 的 `checkGridRelations`。这一条就是那个决定的机器半边。
+  expect(score.properties.countedMatches).toEqual({ type: "integer", minimum: 1 });
   expect(TRIAL_GRID_SUMMARY_JSON_SCHEMA.properties.matches).toMatchObject({
     minItems: TRIAL_MATCHES_PER_CANDIDATE,
     maxItems: TRIAL_MATCHES_PER_CANDIDATE,

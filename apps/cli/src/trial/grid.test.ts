@@ -1,15 +1,15 @@
 /**
- * 评测网格的执行器（真引擎，**缩小网格**）：1 组合 × 2 座位 × 1 图 = 2 场。
+ * 评测网格的执行器（真引擎，**缩小网格**）：2 座位 × 1 图 = 2 场。
  *
  * ── 为什么这里只跑 2 场 ──
  *
- * 整张网格是 32 场（3 份候选 × 32 = 96 场，实测约 90 秒/32 场），那是门禁/慢速测试的量级。
+ * 整张网格是 8 场（3 份候选 × 8 = 24 场），那是门禁/慢速测试的量级。
  * 单元测试要钉的是**执行器形状**：按计划逐格建四个真 VM、每格一行观测、种子/座位/摘要取自
  * 计划、作废重跑、不早停、汇总与计划逐字一致。2 场足够覆盖这些，且耗时可忽略。
  *
  * ── 为什么手写计划而不是 `buildTrialPlan` ──
  *
- * `buildTrialPlan` 只会造 32 场的整张网格（那是生产语义）。缩小网格是测试用的夹具，所以这里
+ * `buildTrialPlan` 只会造满网格的计划（那是生产语义）。缩小网格是测试用的夹具，所以这里
  * 直接给一份 2 场的计划；执行器不重建计划（重建归入口的 `--expected-plan`）。
  */
 
@@ -58,14 +58,13 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const sha256 = (bytes: Buffer | string): string => createHash("sha256").update(bytes).digest("hex");
 const readJson = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8")) as T;
 
-/** 四份夹具陪练：id 是角色限定写法，脚本取自仓库里的真基准（真策略，不是空壳）。 */
+/** 三份夹具陪练：id 是角色限定写法，脚本取自仓库里的真基准（真策略，不是空壳）。 */
 const fixtureOpponents = (): readonly LoadedTrialOpponent[] => {
-  const roles = ["top", "mid", "last", "incumbent"] as const;
+  const roles = ["top", "mid", "last"] as const;
   const benchmarks = [
     "cell-a-melee-pressure",
     "cell-b-expansion-economy",
     "cell-c-claim-no-harvest",
-    "cell-a-melee-pressure",
   ] as const;
   return roles.map((role, index) => {
     const name = benchmarks[index]!;
@@ -74,7 +73,7 @@ const fixtureOpponents = (): readonly LoadedTrialOpponent[] => {
       script: {
         id: `${role}:fixture-${name}`,
         role,
-        source: `archive:fixture-${name}/r${String(index)}${role === "incumbent" ? "#substitute" : ""}`,
+        source: `archive:fixture-${name}/r${String(index)}`,
         scriptSha256: sha256(bytes),
       },
       code: bytes.toString("utf8"),
@@ -82,7 +81,7 @@ const fixtureOpponents = (): readonly LoadedTrialOpponent[] => {
   });
 };
 
-/** 缩小网格的装载面：单图 corridor-split + 四份陪练 + 真 runtime/wasm。 */
+/** 缩小网格的装载面：单图 corridor-split + 三份陪练 + 真 runtime/wasm。 */
 const fixtureLoaded = (options: {
   readonly candidateCode: string;
   readonly ruleset?: Partial<Ruleset>;
@@ -109,17 +108,15 @@ const fixtureLoaded = (options: {
   };
 };
 
-/** 缩小网格（1 组合 × 2 座位 × 1 图）：组合 0 轮空第四份陪练，候选坐 0 与 3 号位。 */
+/** 缩小网格（2 座位 × 1 图）：三份陪练每场都在座，候选坐 0 与 3 号位。 */
 const reducedPlan = (loaded: LoadedTrial): TrialPlan => {
   const scripts: readonly TrialPlanScript[] = loaded.opponents.map((entry) => entry.script);
-  const present = scripts.slice(0, 3);
-  const base = [TRIAL_CANDIDATE_ID, present[0]!.id, present[1]!.id, present[2]!.id] as const;
+  const base = [TRIAL_CANDIDATE_ID, scripts[0]!.id, scripts[1]!.id, scripts[2]!.id] as const;
   const map = loaded.maps[0]!;
   const matches: TrialPlanMatch[] = [0, 1].map((rotation) => {
     const seats = rotateSeats(base, rotation);
     return {
       matchIndex: rotation,
-      comboIndex: 0,
       seed: TRIAL_GRID_SEED_BASE + rotation,
       seats,
       candidateSeat: seats.indexOf(TRIAL_CANDIDATE_ID) as 0 | 1 | 2 | 3,
@@ -231,7 +228,7 @@ it("预算触限也跑满：不早停，后场照样有观测，判定仍按零�
 });
 
 /**
- * 探针那条路的探针形状：**1 组合 × 4 座位 × 2 图 = 8 场**（就是 `PROBE_MATCH_LIMIT` 覆盖的那一组）。
+ * 探针那条路的探针形状：一份恰好 `PROBE_MATCH_LIMIT` 场的缩小计划（单图、座位轮转）。
  *
  * 只跑 4 个 tick：断言的是"跑了几场"，不是对局长度。
  */
@@ -249,7 +246,6 @@ const probeShapedPlan = (loaded: LoadedTrial): TrialPlan => {
     const seats = rotateSeats(base, rotation);
     return {
       matchIndex: index,
-      comboIndex: 0,
       seed: TRIAL_GRID_SEED_BASE + index,
       seats,
       candidateSeat: seats.indexOf(TRIAL_CANDIDATE_ID) as 0 | 1 | 2 | 3,
@@ -270,7 +266,7 @@ const probeShapedPlan = (loaded: LoadedTrial): TrialPlan => {
   };
 };
 
-it("判据 6（不早停）：第 1 场就触限，探针那条路仍跑满 8 场", { timeout: 120_000 }, async () => {
+it("判据 6（不早停）：第 1 场就触限，探针那条路仍跑满整张网格", { timeout: 120_000 }, async () => {
   const loaded = fixtureLoaded({
     // 每 tick 801 次 API 调用（上限 800）：候选座位在第 1 场第 1 个非空 tick 就触限。
     candidateCode: "function loop() { for (var i = 0; i < 801; i++) move(999999, 1, 0); }\n",
@@ -278,13 +274,13 @@ it("判据 6（不早停）：第 1 场就触限，探针那条路仍跑满 8 �
   });
   const plan = probeShapedPlan(loaded);
   expect(plan.matches).toHaveLength(PROBE_MATCH_LIMIT);
-  const ran = await runTrialGridSubset(loaded, plan, PROBE_MATCH_LIMIT, false);
+  const ran = await runTrialGridSubset(loaded, plan, plan.matches.length, false);
   // 首场就有触限——早停会在这里停下。
   expect(ran.trips.some((trip) => trip.matchIndex === 0)).toBe(true);
-  // 但探针要的是跑完前缀的峰值：8 场一场不少。
-  expect(ran.matchesRun).toBe(PROBE_MATCH_LIMIT);
+  // 但探针要的是跑完前缀的峰值：计划里每一场都跑。
+  expect(ran.matchesRun).toBe(plan.matches.length);
   expect(ran.readings.map((reading) => reading.matchIndex)).toEqual(
-    Array.from({ length: PROBE_MATCH_LIMIT }, (_, index) => index),
+    Array.from({ length: plan.matches.length }, (_, index) => index),
   );
 });
 

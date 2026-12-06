@@ -38,7 +38,7 @@ const baseMeta = () => ({
 const sparringOf = (): readonly unknown[] =>
   plan.scripts.map(({ id, role, source, scriptSha256 }) => ({ id, role, source, scriptSha256 }));
 
-/** 一份候选记录的 v2 形状（分数与场数必写）；分数用 48/32 = 1.5 这一组自洽值。 */
+/** 一份候选记录的 v2 形状（分数与场数必写）；分数用「整张网格每场 1.5 分」这一组自洽值。 */
 type CandidateFixture = {
   readonly stage: 0 | 1 | 2;
   readonly protocolRound: number;
@@ -63,8 +63,12 @@ const candidateOf = (
   scriptFile: `observed-r1-round-${String(stage + 1)}.jsonl.candidate.js`,
   observationsFile: `observed-r1-round-${String(stage + 1)}.jsonl`,
   scriptSha256,
-  score: { totalPoints: 48, averagePoints: 1.5, countedMatches: 32 },
-  matchCount: 32,
+  score: {
+    totalPoints: 1.5 * plan.matchesPerCandidate,
+    averagePoints: 1.5,
+    countedMatches: plan.matchesPerCandidate,
+  },
+  matchCount: plan.matchesPerCandidate,
 });
 
 /** v2 档：`scriptSha256` 认最后一个候选（没有选拔时最终 hash 的那条判据）。 */
@@ -89,7 +93,7 @@ const gridMetaOf = (
   };
 };
 
-it("v2 档：网格计划、四份陪练身份、每候选分数与场数一致即通过", () => {
+it("v2 档：网格计划、三份陪练身份、每候选分数与场数一致即通过", () => {
   const meta = optimizationMetaOf(gridMetaOf());
   expect(meta?.optimization?.version).toBe(2);
   expect(validateArchiveCandidateRelations(meta!)).toBeUndefined();
@@ -167,20 +171,22 @@ it("v2 档：计划被改过（种子动了而摘要没重算）即被拒", () =
 
 it("v2 档：陪练身份与计划不同序或被换掉即被拒", () => {
   const sparring = sparringOf();
-  const swapped = [sparring[1], sparring[0], sparring[2], sparring[3]];
+  const swapped = [sparring[1], sparring[0], sparring[2]];
   expect(() => optimizationMetaOf(gridMetaOf({ sparring: swapped }))).toThrow(
     /陪练身份与网格计划不一致/,
   );
 });
 
 it("v2 档：候考场数与计划不符、均分与总分不自洽即被拒", () => {
-  const wrongCount = { ...candidateOf(0), matchCount: 31 };
+  // 场数归**计划**（形状层只要求正整数），所以「与计划不符」由关系判据指出来，而不是形状拒。
+  const wrongCount = { ...candidateOf(0), matchCount: plan.matchesPerCandidate - 1 };
   expect(() =>
     optimizationMetaOf(gridMetaOf({ candidates: [wrongCount, candidateOf(1), candidateOf(2)] })),
-  ).toThrow(/优化存档元数据形状不合法/);
+  ).toThrow(/候考场次与网格计划不一致/);
 
   const good = candidateOf(0);
-  const wrongAverage = { ...good, score: { ...good.score, totalPoints: 47 } };
+  // 总分在形状域内（0..场数×3）但与均分不自洽：avg 仍写 1.5，而 13/8 ≠ 1.5。
+  const wrongAverage = { ...good, score: { ...good.score, totalPoints: 13 } };
   expect(() =>
     optimizationMetaOf(gridMetaOf({ candidates: [wrongAverage, candidateOf(1), candidateOf(2)] })),
   ).toThrow(/均分与总分不一致/);
@@ -220,9 +226,14 @@ it("v2 档：同字节必须复用，复用来源必须是更早的同字节阶�
   ).toThrow(/复用来源必须指向更早的同字节候选/);
 
   // 复用但分数与来源不同 → 拒（复用阶段不许另有一份成绩）。
+  const divergentPoints = 1.5 * plan.matchesPerCandidate + 2;
   const divergent = {
     ...reused,
-    score: { totalPoints: 50, averagePoints: 50 / 32, countedMatches: 32 },
+    score: {
+      totalPoints: divergentPoints,
+      averagePoints: divergentPoints / plan.matchesPerCandidate,
+      countedMatches: plan.matchesPerCandidate,
+    },
   };
   expect(() =>
     optimizationMetaOf(gridMetaOf({ candidates: [source, divergent, candidateOf(2)] })),

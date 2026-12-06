@@ -118,14 +118,10 @@ const configOf = (overrides: Partial<ModelConfig> = {}): ModelConfig => ({
  *
  * `executor` 是假执行器(`pipeline` 正常会用真 bwrap,测试换掉它):这样「动作 → 观测」这一段
  * 可以在毫秒级钉住,而 `check` / `evaluate` 仍然走真的宿主服务(它们只读工作区与规则集)。
- */
-/**
- * 一句请求。
  *
- * 时钟取**固定值**,于是档案的 `generatedAt` 可断言、`atMs` 是确定的。但「固定」不是「停在
- * 过去」:它必须是一个**当下**的时刻,否则宿主 dispatcher 的会话墙钟(`deadlineAtMs` =
- * 起点 + 1800s)在第一次工具调用时就已经到点,而那种失败会以「evaluate 被拒」的面目出现,
- * 与被测的行为毫无关系。
+ * 时钟取**固定值**,于是档案的 `generatedAt` 可断言、`atMs` 是确定的。固定值在这里是安全的:
+ * 会话墙钟是**剩余量**口径(`BudgetClock` 从额度起算,退避期间停表),不靠「现在」与「起点」
+ * 的差——固定钟下剩余量永远等于总额度,不会把工具拒掉。
  */
 const FIXED_NOW = new Date();
 
@@ -403,7 +399,8 @@ it("截断重试并入同一步:第二次成功就照常执行,attempts 记 2,�
   expect(outcome.kind).toBe("failed");
   if (outcome.kind !== "failed") return;
   expect(outcome.agent.steps).toHaveLength(1);
-  expect(outcome.agent.steps[0]?.stdout).toBe("README.md\n");
+  // 回显 = 真跑出来的输出 + 末尾那行预算读数（每一步都有，见 `loop.ts` 的 `budgetHint`）。
+  expect(outcome.agent.steps[0]?.stdout).toMatch(/^README\.md\n\n\[剩余墙钟 \d+ 分 \d{2} 秒 · /u);
   const log = JSON.parse(outcome.failure.generationLog[0]!) as {
     attempts: number;
     round: number;
@@ -540,6 +537,63 @@ it("总墙钟耗尽:已跑完的步留着,不判失败(终止与落档正交)", 
   // 墙钟用完与步数用完同一格:会话预算耗尽。
   expect(outcome.failure.classification).toBe("budget");
 });
+
+it("退避之后墙钟只有一把尺:loop 的读数与宿主「到点即拒」读同一个剩余量", async () => {
+  // 会话额度 60 s,而第一步那一次 429 退避吃掉了 **120 s 绝对时间**。退避不进 active 墙钟
+  // (`BudgetClock` 在退避期间停表),所以两件事必须同时成立:
+  // 1. loop 的回显说「还剩将近 60 s」;
+  // 2. 宿主工具面的到点判据读**同一个**剩余量,于是这一步的 `write` 照常执行。
+  //
+  // 曾经宿主持一个绝对 deadline(起点 + 额度),于是同一刻会给出互相矛盾的两个结论:
+  // 回显说「还剩 1 分」,而工具已经被「会话墙钟已到点」拒掉。模型只看得见回显,那种矛盾
+  // 它没有任何办法看出来——那正是「回显撒谎」里最坏的一类。
+  const root = mkRoot();
+  const workspaceDir = join(root, "ws");
+  mkdirSync(workspaceDir, { recursive: true });
+  const start = FIXED_NOW.getTime();
+  let clock = start;
+  const model = stubClient([
+    fail(new TransportError("被限流", { retryable: true, status: 429 })),
+    toolCall("write", JSON.stringify({ content: SCRIPT })),
+    toolOf("finish"),
+  ]);
+  const outcome = await withHostBash(
+    () => stepOk(),
+    () =>
+      generateOneModel(
+        requestWith(root, {
+          createClient: () => model,
+          workspaceDir,
+          maxSteps: 3,
+          totalWallClockMs: 60_000,
+          now: () => new Date(clock),
+          // 退避「等」了两分钟:绝对时间跨过额度,而预算那只表在停着。
+          sleep: async () => {
+            clock += 120_000;
+          },
+        }),
+        configOf(),
+      ),
+  );
+
+  expect(outcome.kind).toBe("failed");
+  if (outcome.kind !== "failed") return;
+  const [write, finish] = outcome.agent.steps;
+  expect(outcome.agent.steps).toHaveLength(2);
+  // ① 宿主没有把它当成「会话到点」拒掉:文件真的落下来了,而拒绝文案一个字都没有。
+  expect(write?.exitCode).toBe(0);
+  expect(write?.stderr ?? "").not.toContain("会话墙钟");
+  expect(readFileSync(join(workspaceDir, "script.ts"), "utf8")).toBe(SCRIPT);
+  // ② 回显的读数与那条判据同源:退避的那两分钟一格没进账。
+  const reading = /剩余墙钟 (\d+) 分 (\d{2}) 秒/u.exec(write?.stdout ?? "");
+  expect(reading).not.toBeNull();
+  const remainingSeconds = Number(reading?.[1]) * 60 + Number(reading?.[2]);
+  expect(remainingSeconds).toBeGreaterThanOrEqual(58);
+  expect(remainingSeconds).toBeLessThanOrEqual(60);
+  // ③ 而它确实是**退避之后**的读数:绝对时间已经跨过额度(否则 ② 只是「一开始就没走表」)。
+  expect(clock - start).toBeGreaterThan(60_000);
+  expect(finish?.exitCode).toBe(0);
+}, 30_000);
 
 it("总墙钟在调用**进行中**就能收口:慢调用被 abort,终止原因 wall-clock", async () => {
   // :预算是一项硬约束,而「等到步与步之间才发现」等于让一次调用随便超支
@@ -977,7 +1031,7 @@ it("候选一到三条:1 次 / 2 次 / 3 次评测各产出同等条数,下标�
   }
 }, 60_000);
 
-it("第 4 次 evaluate 被宿主配额拒掉、不执行:候选仍是三条", async () => {
+it("第三次完整评测自动结束，不发送第四次评测或 finish 请求", async () => {
   const root = mkRoot();
   const scripts = [
     "var a = 0;\nfunction loop() {}\n",
@@ -997,13 +1051,10 @@ it("第 4 次 evaluate 被宿主配额拒掉、不执行:候选仍是三条", as
 
   expect(outcome.kind).toBe("frozen");
   if (outcome.kind !== "frozen") return;
-  // 三次评测是**上限**:第四次被拒,所以候选仍是三条(不是四条)。
   expect(candidatesOf(outcome.meta)).toHaveLength(3);
-  // 被拒的那一步记成 evaluate(动作种类归解析层,配额拒绝是宿主侧的结论),且模型看得见原因。
-  const rejected = outcome.meta.steps?.filter((step) => step.action.kind === "evaluate") ?? [];
-  expect(rejected).toHaveLength(4);
-  expect(rejected[3]?.exitCode).not.toBe(0);
-  expect(rejected[3]?.stderr).toContain("评测额度已用完");
+  expect(outcome.meta.termination).toBe("done");
+  expect(outcome.meta.steps?.at(-1)?.action.kind).toBe("evaluate");
+  expect(model.calls).toHaveLength(6);
   // 被拒那一步没有产出任何证据族文件(不执行 = 不落盘)。
   expect(existsSync(join(root, "archive/alpha", "observed-r1-round-8.jsonl"))).toBe(false);
 }, 60_000);
@@ -1019,8 +1070,8 @@ it("观测不完整不产候选:缺场的那一次不产出成绩,档落成失�
         createClient: () => model,
         workspaceDir,
         maxSteps: 3,
-        // 只写 28 行:缺的 4 场不许补零,也不许产出候选。
-        trial: completeGridTrial({ matches: 28 }),
+        // 少写 4 行:缺的那几场不许补零,也不许产出候选。
+        trial: completeGridTrial({ matches: TRIAL_MATCHES_PER_CANDIDATE - 4 }),
       }),
       configOf(),
     ),
@@ -1208,7 +1259,7 @@ it("本族未声明工具能力就在**起跑前**拒跑:零次模型调用,零�
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 票 05:一次 write → edit → check 的会话，在档案里读得出来
+// 一次 write → edit → check 的会话，在档案里读得出来
 //
 // 这一组用例压在 `pipeline.test.ts` 而不在 `loop.test.ts`，因为被测对象是**落档形态**：
 // `meta.steps[]` 里的动作档名、工具调用的逐字字节、观测原文、以及那几步在盘上留下的字节。
@@ -1292,7 +1343,7 @@ it("写→改→检查→评测→收工:五步的动作档、逐字调用、观
   const meta = metaOf(root);
   const steps = meta.steps ?? [];
 
-  // ① 五步落得下来，档名就是票 03 正名的那两档：`write` / `edit` 出现，说明**真的写了文件**，
+  // ① 五步落得下来，档名就是档案里那两档的正名（`write` / `edit` 出现，说明**真的写了文件**），
   //    而 `finish` 在档案里读作 `done`（工具名与档案枚举名不同的那一对）。
   expect(steps).toHaveLength(5);
   expect(meta.protocolRounds).toBe(5);
@@ -1327,12 +1378,12 @@ it("写→改→检查→评测→收工:五步的动作档、逐字调用、观
   // `check` 那一步是**真跑**的 tsc（不是替身）：版本号只可能来自现场那一次调用。
   expect(steps[2]?.exitCode).toBe(0);
   expect(steps[2]?.stdout).toContain("类型检查通过(tsc ");
-  // `evaluate` 那一步的回显是**头条**（票 06 换掉了旧的 `通过(N/M 场)`）：本次总分、名次积分
+  // `evaluate` 那一步的回显是**头条**（旧的「通过(N/M 场)」已经换掉）：本次总分、名次积分
   // 平均、分母与「第 N/M 次」，再有「预算未触限」。这里的 `1/3` 是**调用次数**（本会话第一次
   // 评测），不是步号——步号是 5 步里的第 4 步，两者在档案里是两格。
   const evaluateLine = steps[3]?.stdout?.split("\n")[0] ?? "";
-  expect(evaluateLine).toContain("本次总分");
-  expect(evaluateLine).toContain("名次积分平均");
+  expect(evaluateLine).toContain("总分");
+  expect(evaluateLine).toContain("均 ");
   expect(evaluateLine).toContain("第 1/3 次");
   expect(evaluateLine).toContain("预算未触限");
   // 结果侧证据只在**有问题**时才有：干净的一步不写 `result`（`check-service` 的判据）。
@@ -1455,7 +1506,8 @@ it("旗梯:整份写入远超单步观测上限也不被拒,回显仍是短句(�
   // 「`write` 回显短、不会被截」这条假设有一个**反面**：如果哪天有人给 `write` 加一条
   // 「单步观测上限之外的内容不许写」的锁，或者让它把整份内容回显出来，这条用例必须亮红，
   // 而不是因为「反正截断了看不出来」而静默通过。所以这里喂一份 21 KiB 的 content：
-  // 它**超过** 16 KiB 的单步观测上限，却仍在上限 32 KiB 的脚本体积之内（不触发冻结期拦截）。
+  // 它**超过**（而且是数倍于）单步观测上限，却仍在上限 32 KiB 的脚本体积之内（不触发冻结期拦截）。
+  // 上限的量级不写进这句注释：判断按 `OBSERVATION_LIMITS` 现算，写死一个数就会与它分叉。
   const root = mkRoot();
   const workspaceDir = join(root, "ws");
   mkdirSync(workspaceDir, { recursive: true });
@@ -1463,9 +1515,10 @@ it("旗梯:整份写入远超单步观测上限也不被拒,回显仍是短句(�
   expect(Buffer.byteLength(content, "utf8")).toBeGreaterThan(OBSERVATION_LIMITS.stdout.limitBytes);
   const args = `{ "content" : ${JSON.stringify(content)} }`;
   const model = stubClient([toolCall("write", args), toolOf("finish")]);
-  // `maxSteps` 故意给宽（20）：这一条要证明的是「大文件写入不被拒 + 回显是短句」，而不是
-  // 「剩余步数提示不存在」。压在 2 步会让「还剩 1 步」那句后缀落进 `stdout`，于是 ② 的等式
-  // 断言变成在测那句提示。桩只有两步（`write` → `finish`），剩下的步数到不了。
+  // `maxSteps` 故意给宽（20）：这一条要证明的是「大文件写入不被拒 + 回显是短句」，而
+  // **不是**「步数余得对不对」。压在 2 步会让处方落进压力档（`步数余 1 步` → 「现在就把手上
+  // 这版送去 evaluate」），于是 ② 的断言变成在测那句处方。桩只有两步（`write` → `finish`），
+  // 剩下的步数到不了——但读数本身**每一步都在**，所以 ② 只断言首行的形状，把末尾那行当事实。
   const outcome = await withHostBash(
     () => stepOk(),
     () =>
@@ -1484,16 +1537,19 @@ it("旗梯:整份写入远超单步观测上限也不被拒,回显仍是短句(�
   expect(step?.exitCode).toBe(0);
   expect(step?.toolCall).toEqual({ name: "write", argumentsJson: args });
   expect(readFileSync(join(workspaceDir, "script.ts"), "utf8")).toBe(content);
-  // ② 回显是**读数**：两行（读数 + 版本指纹），字节数远小于上限，因此这一步**没有**触发截断告示。
+  // ② 回显是**读数**：读数 + 版本指纹 + 预算读数，字节数远小于上限，因此这一步**没有**触发截断告示。
   const stdout = step?.stdout ?? "";
-  expect(stdout.split("\n")).toHaveLength(3);
-  expect(stdout.split("\n")[0]).toBe(
+  // 回显首行是 `write` 的读数,第二行是版本指纹(首版:明说无上一版可 diff,而不是谎报 0 差异),
+  // 末行是**预算读数**(每一步都有,见 `loop.ts` 的 `budgetHint`);文件形状与内容的那两条断言
+  // 在下面与上面,它们才是这一条用例要钉的东西。
+  const lines = stdout.split("\n");
+  expect(lines[0]).toBe(
     `Successfully wrote /workspace/script.ts (${String(content.length)} chars, ${String(
       content.split("\n").length,
     )} lines).`,
   );
-  // 首版（工作区里还没有 `script.ts`）：第二行明说无上一版可 diff，而不是谎报 0 差异。
-  expect(stdout).toContain("无上一版可 diff");
+  expect(lines[1]).toContain("无上一版可 diff");
+  expect(lines.at(-1)).toMatch(/^\[剩余墙钟 \d+ 分 \d{2} 秒 · 步数余 \d+ 步 \| /u);
   expect(Buffer.byteLength(stdout, "utf8")).toBeLessThan(OBSERVATION_LIMITS.stdout.limitBytes);
   expect(stdout).not.toContain("观测被截断");
   // ③ 拿真的截断函数再判一次：这一串字节「本身就在上限之内」，所以落盘的 == 截断后的。

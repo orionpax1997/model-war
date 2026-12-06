@@ -74,7 +74,6 @@ import {
 import { EVALUATE_CALL_LIMIT } from "./tool-channel.js";
 import { TRIAL_GRID_SCORE_JSON_SCHEMA, type TrialGridScore } from "./trial-grid-summary.js";
 import {
-  TRIAL_MATCHES_PER_CANDIDATE,
   TRIAL_PLAN_JSON_SHAPE,
   TRIAL_PLAN_SCRIPT_JSON_SCHEMA,
   TRIAL_SEEDS,
@@ -91,7 +90,7 @@ import type { JsonValue } from "./index.js";
  *
  * `OPTIMIZATION_VERSION`（v1）= 三场单图试跑：种子是三个固定值，没有计划、没有陪练清单，
  * 候选也没有分数。`OPTIMIZATION_GRID_VERSION`（v2）= 评测网格（每候选整张网格）：计划、
- * 四份陪练身份、每个候选的网格分数与场数、同字节复用的来源都进档。
+ * 三份陪练身份、每个候选的网格分数与场数、同字节复用的来源都进档。
  *
  * v1 是**历史档的形状**，不是「待迁走的旧东西」：`archive/` 里已冻结的档不迁移、不回填，
  * 读入端按 `version` 分派（见 runner 的 `validateArchiveCandidateRelations` 与
@@ -182,7 +181,7 @@ export type ArchiveOptimizationCandidate = {
    */
   readonly score?: TrialGridScore;
   /**
-   * v2 起必填：这张网格的场数（= 计划声明的场数，当前 32）。
+   * v2 起必填：这张网格的场数（= 计划声明的场数）。
    * 与 `score.countedMatches` 双存，装载期断言两者相等——「少跑几场凑个好看的均分」在形状层就写不出来。
    */
   readonly matchCount?: number;
@@ -193,7 +192,7 @@ export type ArchiveOptimizationCandidate = {
   readonly reusedFromStage?: (typeof OPTIMIZATION_STAGES)[number];
 };
 
-/** 计划里的一份陪练身份（四份陪练写进存档时原样搬过来）。 */
+/** 计划里的一份陪练身份（三份陪练写进存档时原样搬过来）。 */
 export type ArchiveOptimizationSparring = Pick<
   TrialPlanScript,
   "id" | "role" | "source" | "scriptSha256"
@@ -219,7 +218,7 @@ export type ArchiveOptimizationGrid = {
   readonly feedbackRounds: typeof OPTIMIZATION_FEEDBACK_ROUNDS;
   /** 完整试跑计划（含 `planSha256`）：这批候选跑的是哪张网格，只由它回答。 */
   readonly plan: TrialPlan;
-  /** 四份陪练身份（与 `plan.scripts` 同形，装载期逐项比对）。 */
+  /** 陪练身份（与 `plan.scripts` 同形，装载期逐项比对）。 */
   readonly sparring: readonly ArchiveOptimizationSparring[];
   readonly candidates: readonly ArchiveOptimizationCandidate[];
 };
@@ -600,8 +599,30 @@ const OPTIMIZATION_CANDIDATE_PROPERTIES = {
   },
   // v2 起必填（见 `OPTIMIZATION_CANDIDATE_GRID_JSON_SCHEMA`）：分数逐字来自该轮 `.grid.json`。
   score: TRIAL_GRID_SCORE_JSON_SCHEMA,
-  // v2 起必填：这张网格的场数（= 计划声明的场数）。
-  matchCount: { type: "integer", const: TRIAL_MATCHES_PER_CANDIDATE },
+  // v2 起必填：这张网格跑了多少场。
+  //
+  // ── 为什么这里是正整数域，不是 `const TRIAL_MATCHES_PER_CANDIDATE` ──
+  //
+  // 因为**有入库档会被读死**，这不是推论而是可验的事实：`fixtures/archive/v3-glyph-cluster/`
+  // 与 `v4-tool-call/` 冻结在 32 场的网格上、候选写着 `matchCount: 32`，而它们的 `meta` 里
+  // **没有 `plan`**（v3 起计划搬到候选旁挂的 `.grid.json`）。钉成当前常量（8 场）之后，
+  // 这两份档在形状层就被拒，`archive-shape-versions.test.ts` 的「v3/v4 照旧读得出来」当场红。
+  // `archive/` 的纪律是「新档写、老档不迁移、照旧可读」，所以形状这一格只管**类型**。
+  //
+  // ── 那真关系在哪判 ──
+  //
+  // 不在形状层，在**装载期**，而且分两条路：
+  // - `plan` 在档里那一版（v2 网格档）：`runner` 的 `checkGridRelations` 逐候选核
+  //   `matchCount === plan.matchesPerCandidate`，不一致就指名拒。
+  // - `plan` 不在档里那一版（v3 起）：计划搬到了候选旁挂的 `.grid.json`，写入端由
+  //   `packages/gen/src/trial-grid.ts` 的 `parseTrialGridSummary` 拿它与 expected plan 逐字比，
+  //   连 `countedMatches` 一起核（不缩分母）；档案这一格由 `checkAgentCandidateRelations`
+  //   核步号、独占文件与末位 hash——它**不**比场数，因为 v3 起那件事已经不在 `meta` 里了。
+  //
+  // 另有一条**不相干**的路：计划**自身**的形状（`trial-plan.ts` 的 `TRIAL_PLAN_JSON_SCHEMA`）
+  // 用 `const TRIAL_PLAN_VERSION` 与「能否由事实重建」把异代计划明着拒掉——那是为了在报告里
+  // 指名「这份档属于另一条规则」，与候选这一格的可读性无关，别把两件事读成一件。
+  matchCount: { type: "integer", minimum: 1 },
   // v2：同字节复用的来源阶段；缺席 = 本轮自己跑了网格。
   reusedFromStage: { type: "integer", enum: OPTIMIZATION_STAGES },
 } as const;
@@ -651,7 +672,7 @@ const OPTIMIZATION_V1_JSON_SCHEMA = {
   },
 } as const;
 
-/** v2 的优化旁证：评测网格（计划 + 四份陪练身份 + 每候选的分数与场次 + 复用来源）。 */
+/** v2 的优化旁证：评测网格（计划 + 陪练身份 + 每候选的分数与场次 + 复用来源）。 */
 const OPTIMIZATION_GRID_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -831,7 +852,10 @@ export const ARCHIVE_OPTIMIZATION_CANDIDATE_AGENT_JSON_SCHEMA = {
       description: "这一次 `evaluate` 时实际发出的生成参数（端点原生形状，原样落档）。",
     },
     score: TRIAL_GRID_SCORE_JSON_SCHEMA,
-    matchCount: { type: "integer", const: TRIAL_MATCHES_PER_CANDIDATE },
+    // 同 v2：场数归计划，不钉形状（历史档留在旧网格上，形状必须跨规则修订稳定）。
+    // 这一条**是承重的**：v3 / v4 的入库档冻结在 32 场、且 `meta` 里没有 `plan`，钉成当前常量
+    // 就会把它们读死；理由与真关系在哪判，见上面 `OPTIMIZATION_CANDIDATE_PROPERTIES.matchCount`。
+    matchCount: { type: "integer", minimum: 1 },
   },
 } as const;
 

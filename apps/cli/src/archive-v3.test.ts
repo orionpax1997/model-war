@@ -637,25 +637,17 @@ it("v1 成功档（优化 v1 + 选拔 v1）：照旧装载，照旧出报告", (
   expect(scriptStatesOf(report)).toEqual(["verified"]);
 });
 
-it("v2 成功档（网格 + 网格选拔）：照旧装载，照旧出报告", () => {
+it("v2 旧网格档（四陪练 × 32 场）：装载期明着拒，不静默当「差不多对」", () => {
+  // 这份副本冻在**四陪练 × 32 场**的网格规则上（含在位那一席与 `comboIndex`）。计划形状升到
+  // 三陪练 × 8 场之后，它的 `plan` 按当前口径重建不出来：`readTrialPlan` 在形状层就拒。
+  // 拒读是**可定位的事实**（这份档属于另一条规则），不是丢数据。
   const root = copyFixture("legacy-v2-grid-selection");
   const slug = "fixture-v2-grid";
   const runId = "2026-01-01T00-00-00-002Z";
   const stored = storedMetaOf(root, slug, runId);
   const meta = stored as unknown as ArchiveMeta;
-  const loaded = validateArchiveMeta(stored, provenanceOf(root, slug, runId, meta));
-  expect(loaded.ok).toBe(true);
-  const read = optimizationMetaOf(stored) as ArchiveMeta;
-  expect(read.optimization?.version).toBe(2);
-  expect(read.selection?.version).toBe(2);
-
-  const reports = readArchiveReports(root);
-  const report = reports[0]!;
-  expect(report.kind).toBe("success");
-  expect(report.plan?.kind).toBe("grid");
-  expect(report.selection?.version).toBe(2);
-  expect(report.scores).toHaveLength(3);
-  expect(scriptStatesOf(report)).toEqual(["verified"]);
+  expect(validateArchiveMeta(stored, provenanceOf(root, slug, runId, meta)).ok).toBe(false);
+  expect(() => optimizationMetaOf(stored)).toThrow(/形状不合法/);
 });
 
 it("最早的 11 键纯 one-shot 档（无优化段、无选拔段）：照旧装载，照旧出报告", () => {

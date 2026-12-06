@@ -7,8 +7,8 @@
  */
 
 import { expect, it } from "vitest";
-import type { ReasoningEcho } from "../model-client.js";
-import { buildHistory, renderObservation } from "./history.js";
+import type { ChatMessage, ReasoningEcho } from "../model-client.js";
+import { buildHistory, renderObservation, type HistoryTurn } from "./history.js";
 
 const seed = { system: "协议:每一步一个动作块", firstUser: "任务:/workspace 里写 script.ts" };
 
@@ -52,6 +52,10 @@ it("每步一对:assistant 原文 + tool 观测,顺序与步号一致,`toolCallI
 it("工具调用那一轮:assistant 的 `toolCalls` 原样搭车,`argumentsJson` 逐字不改写(不重编码)", () => {
   // 渠道给的是原始 JSON 文本,含它自己的空格与转义写法。`JSON.parse` 再 `stringify` 会改掉它,
   // 而发回下一轮用的就是这串字节——重编码等于「发回去的 ≠ 落盘的」。
+  //
+  // 这条判据的**意图**是「历史是纯函数、字节可复现」,且历史永不改写:废版占位已在 r4 被撤了——
+  // 它每次都把已发过的前缀改断,导致三次缓存翻车(r14/r21/r40 把 cached 打到 23,040/23,040/28,928)。
+  // 所以提示:无论 `write` 写出多少版,历史里每一版都逐字保留,字节一个都不动。
   const argumentsJson = '{ "command" : "ls -la /contract" }';
   const history = buildHistory(seed, [
     {
@@ -64,6 +68,77 @@ it("工具调用那一轮:assistant 的 `toolCalls` 原样搭车,`argumentsJson`
   expect(history[2]?.content).toBe("");
   expect(history[2]?.toolCalls).toEqual([{ name: "bash", argumentsJson }]);
   expect(history[3]?.toolCallId).toBe("call-1");
+});
+
+/** 一次 `write` 的 `argumentsJson`:与渠道同形(原始 JSON 文本),内容是要写下的整份脚本。 */
+const writeCall = (content: string): { name: string; argumentsJson: string } => ({
+  name: "write",
+  argumentsJson: JSON.stringify({ content }),
+});
+
+/** 一次 `write` 一步(工具调用轮次里 `raw` 常是空串)。 */
+const writeTurn = (content: string): HistoryTurn => ({
+  raw: "",
+  toolCalls: [writeCall(content)],
+  observation: { stdout: "Successfully wrote /workspace/script.ts.\n", stderr: "", exitCode: 0 },
+});
+
+/** 从一条 assistant 消息里取出 `write` 那一格的 `content`(历史里它就是逐字的全文)。 */
+const contentOfWrite = (message: ChatMessage | undefined): string => {
+  const call = message?.toolCalls?.find((each) => each.name === "write");
+  expect(call, "这一轮里没有 write 调用").toBeDefined();
+  const parsed: unknown = JSON.parse(call?.argumentsJson ?? "{}");
+  expect(typeof (parsed as { content?: unknown }).content).toBe("string");
+  return (parsed as { content: string }).content;
+};
+
+it("任何一版 write 都逐字进历史:已发过的消息不改写,缓存前缀永不被我们改断", () => {
+  // 废版占位已撤(r4 三轮翻车是实证):一次 70 步的真档有 13 次 `write`,旧版的全文加起来确实很大,
+  // 但改写已发的前缀会把 `cached` 从 45,056 打到 28,928——省字节、亏命中率,亏得更多。
+  // 本条钉的就是这个新契约:所有版都逐字,字节不改。
+  const first = "const a = 1;\nconst b = 2;\n";
+  const second = "const a = 1;\nconst b = 3;\nconst c = 4;\n";
+  const history = buildHistory(seed, [writeTurn(first), writeTurn(second)]);
+
+  expect(contentOfWrite(history[2])).toBe(first);
+  expect(history[2]?.toolCalls?.[0]?.argumentsJson).toBe(JSON.stringify({ content: first }));
+  expect(contentOfWrite(history[4])).toBe(second);
+  expect(history[4]?.toolCalls?.[0]?.argumentsJson).toBe(JSON.stringify({ content: second }));
+});
+
+it("一条 `write` 都不缺、也一条 `bash` 都不动(纯函数,字节不改)", () => {
+  const bash = { name: "bash", argumentsJson: '{ "command" : "ls /contract" }' };
+  const turns: HistoryTurn[] = [
+    {
+      raw: "",
+      toolCalls: [bash, writeCall("x\ny\n")],
+      observation: { stdout: "", stderr: "", exitCode: 0 },
+    },
+    writeTurn("x\nz\n"),
+  ];
+  const history = buildHistory(seed, turns);
+  // 同一轮里还有其他调用时,那些调用仍是原字节。
+  expect(history[2]?.toolCalls?.[0]).toEqual(bash);
+  // 仍叫 `write`、仍只有 `content` 一格(形状没变)。
+  const written = history[2]?.toolCalls?.[1];
+  expect(written?.name).toBe("write");
+  expect(Object.keys(JSON.parse(written?.argumentsJson ?? "{}"))).toEqual(["content"]);
+  expect(contentOfWrite(history[2])).toBe("x\ny\n");
+  expect(history[2]?.toolCallId).toBe("call-1");
+  expect(history[3]?.toolCallId).toBe("call-1");
+  expect(history[4]?.toolCallId).toBe("call-2");
+  // 同一份输入两次产出同一份字节:纯函数。
+  expect(JSON.stringify(buildHistory(seed, turns))).toBe(JSON.stringify(buildHistory(seed, turns)));
+});
+
+it("`write` 的参数读不懂也不改:不解析,不占位,原文逐字留着", () => {
+  const broken = { name: "write", argumentsJson: '{"content": 12' };
+  const history = buildHistory(seed, [
+    { raw: "", toolCalls: [broken], observation: { stdout: "", stderr: "", exitCode: 1 } },
+    writeTurn("x\n"),
+  ]);
+  expect(history[2]?.toolCalls?.[0]).toEqual(broken);
+  expect(contentOfWrite(history[4])).toBe("x\n");
 });
 
 it("观测逐字节包住落盘的两路输出:模型看到的字节就是档案里的字节", () => {

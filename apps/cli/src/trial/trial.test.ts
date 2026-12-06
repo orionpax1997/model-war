@@ -18,9 +18,12 @@ import {
   PROBE_CALL_LIMIT,
   PROBE_MATCH_LIMIT,
   PROBE_NEAR_LIMIT_RATIO,
+  PROBE_TRIP_EVIDENCE_MISSED,
+  PROBE_TRIP_EVIDENCE_TOTAL,
   TRIAL_CANDIDATE_ID,
   TRIAL_GRID_MAP_NAMES,
   TRIAL_GRID_SEED_BASE,
+  TRIAL_MATCHES_PER_CANDIDATE,
 } from "@model-war/schema";
 
 import {
@@ -44,12 +47,6 @@ const facts: BuildTrialPlanInput = {
     { role: "top", id: "top:alpha", source: "archive:alpha/r1", scriptSha256: "1".repeat(64) },
     { role: "mid", id: "mid:beta", source: "archive:beta/r2", scriptSha256: "2".repeat(64) },
     { role: "last", id: "last:gamma", source: "archive:gamma/r3", scriptSha256: "3".repeat(64) },
-    {
-      role: "incumbent",
-      id: "incumbent:delta",
-      source: "archive:delta/r4#substitute",
-      scriptSha256: "4".repeat(64),
-    },
   ],
   maps: [
     { name: TRIAL_GRID_MAP_NAMES[0], sha256: "f".repeat(64) },
@@ -72,19 +69,14 @@ const trip = (
   ...partial,
 });
 
-it("网格计划：32 场、每格一个种子、两张图、四份角色限定陪练、候选四座位轮转", () => {
-  expect(plan.matches).toHaveLength(32);
+it("网格计划：满场、每格一个种子、两张图、三份角色限定陪练、候选四座位轮转", () => {
+  expect(plan.matches).toHaveLength(TRIAL_MATCHES_PER_CANDIDATE);
   expect(plan.matches.map((match) => match.seed)).toEqual(
-    Array.from({ length: 32 }, (_, index) => TRIAL_GRID_SEED_BASE + index),
+    Array.from({ length: TRIAL_MATCHES_PER_CANDIDATE }, (_, index) => TRIAL_GRID_SEED_BASE + index),
   );
-  expect(new Set(plan.matches.map((match) => match.seed)).size).toBe(32);
+  expect(new Set(plan.matches.map((match) => match.seed)).size).toBe(TRIAL_MATCHES_PER_CANDIDATE);
   expect(plan.maps.map((map) => map.name)).toEqual([...TRIAL_GRID_MAP_NAMES]);
-  expect(plan.scripts.map((script) => script.id)).toEqual([
-    "top:alpha",
-    "mid:beta",
-    "last:gamma",
-    "incumbent:delta",
-  ]);
+  expect(plan.scripts.map((script) => script.id)).toEqual(["top:alpha", "mid:beta", "last:gamma"]);
   expect(new Set(plan.matches.map((match) => match.candidateSeat))).toEqual(new Set([0, 1, 2, 3]));
   for (const match of plan.matches) {
     expect(match.seats[match.candidateSeat]).toBe(TRIAL_CANDIDATE_ID);
@@ -104,11 +96,11 @@ it("无触限 → 通过，反馈写明场数、地图与种子（05 会重写�
   expect(verdict.passed).toBe(true);
   const feedback = renderTrialFeedback(verdict, plan);
   expect(feedback).toContain("试跑通过");
-  expect(feedback).toContain("32 场");
+  expect(feedback).toContain(`${String(TRIAL_MATCHES_PER_CANDIDATE)} 场`);
   expect(feedback).toContain(TRIAL_GRID_MAP_NAMES[0]);
   expect(feedback).toContain(TRIAL_GRID_MAP_NAMES[1]);
   expect(feedback).toContain(String(TRIAL_GRID_SEED_BASE));
-  expect(feedback).toContain(String(TRIAL_GRID_SEED_BASE + 31));
+  expect(feedback).toContain(String(TRIAL_GRID_SEED_BASE + TRIAL_MATCHES_PER_CANDIDATE - 1));
 });
 
 it("候选座事件计数超限 → 拦，反馈写明第几场、第几 tick、哪项预算、读数/上限/超出", () => {
@@ -228,8 +220,10 @@ it("无得分来源观测：命中给留痕文案（写明第几场、注明不�
 /** 探针的上限:计划里那三条轨都启用着(与 `budgetOf(ruleset)` 同一形状)。 */
 const PROBE_LIMITS = { eventTickLimit: 50000, apiCallTickLimit: 800, memoryTickCeiling: 524288 };
 
-it("N=8 与 80% 这两个常量的来历在 schema 里,且与文案用的数一致", () => {
-  expect(PROBE_MATCH_LIMIT).toBe(8);
+it("探针场数、贴边阈值与会话上限的取值都在 schema 里,且与文案用的数一致", () => {
+  // 场数必须**小于整张网格**：相等时探针就是一次更慢、不产出候选的 evaluate。
+  expect(PROBE_MATCH_LIMIT).toBeLessThan(TRIAL_MATCHES_PER_CANDIDATE);
+  expect(TRIAL_MATCHES_PER_CANDIDATE % PROBE_MATCH_LIMIT).toBe(0);
   expect(PROBE_NEAR_LIMIT_RATIO).toBe(0.8);
   expect(PROBE_CALL_LIMIT).toBe(5);
 });
@@ -245,9 +239,9 @@ it("判据 1（地基）：只用约 60% 预算 → 「充裕」档，三条轨�
   expect(report.verdict.passed).toBe(true);
   expect(report.nearLimit).toBe(false);
   const text = report.text;
-  // 前 8 场 = 1 个组合 × 4 个座位 × 2 张地图（形状取自计划，不手写）。
+  // 前 PROBE_MATCH_LIMIT 场（形状取自计划，不手写）。
   // 三档的开头都是同一个 `head`（形状那句话也在里面），充裕档不再另写一遍。
-  expect(text).toContain("前 8 场");
+  expect(text).toContain(`前 ${String(PROBE_MATCH_LIMIT)} 场`);
   expect(text).toContain("最坏读数");
   // 三条轨的最坏读数都在，且带「占上限的 X%」与**判定档**。
   // 判定档不是只在 ≥80% 才出现的那句提醒：每一条读数都写自己「未越线 / 贴边」。
@@ -258,15 +252,17 @@ it("判据 1（地基）：只用约 60% 预算 → 「充裕」档，三条轨�
   expect(text).not.toContain("事件 0/");
   expect(text).not.toContain("API 0/");
   // 充裕档必须自带两句免责。
-  expect(text).toContain("这不等于整张 32 场通过");
-  // 漏检率那句：场数派生自 `PROBE_MATCH_LIMIT`，而四个场号只写在 `probe-limits.ts`
-  // （那组读数的唯一一份）——文案里**不逐场列号**，这一条盯的就是那个边界。
-  expect(text).toContain("漏检率：真档四例预算触限里");
-  expect(text).toContain("2/4");
+  expect(text).toContain(`这不等于整张 ${String(TRIAL_MATCHES_PER_CANDIDATE)} 场通过`);
+  // 漏检率那句：场数与其他例数都从 `probe-limits.ts` 的常量**派生**（那组读数的唯一一份），
+  // 文案里**不逐场列号**，这一条盯的就是那个边界。
+  expect(text).toContain(`漏检率：真档 ${String(PROBE_TRIP_EVIDENCE_TOTAL)} 例预算触限里`);
+  expect(text).toContain(
+    `${String(PROBE_TRIP_EVIDENCE_TOTAL - PROBE_TRIP_EVIDENCE_MISSED)}/${String(PROBE_TRIP_EVIDENCE_TOTAL)}`,
+  );
   expect(text).not.toContain("第 1、8、25、11 场");
 });
 
-it("充裕档与贴边档都催复测：改过脚本就得重新 probe，否则读数对不上被评的那一版", () => {
+it("充裕档与贴边档提醒读数只对应旧版本，但 probe 只在可能推高预算时复测", () => {
   // 真档（mimo 2026-11-20）第 18 步读到充裕就把脚本整份重写、第 22 步直接 evaluate，
   // 白烧一次（总共三次）。充裕档原本没有这句话，贴边档原本只有「先降下来再 evaluate」。
   const ample = probeReportOf({
@@ -278,7 +274,7 @@ it("充裕档与贴边档都催复测：改过脚本就得重新 probe，否则�
   });
   expect(ample.nearLimit).toBe(false);
   expect(ample.text).toContain("重新 probe");
-  expect(ample.text).toContain("改过脚本之后");
+  expect(ample.text).toContain("只对应这版脚本");
 
   const nearLimit = probeReportOf({
     plan,
@@ -332,11 +328,12 @@ it("判据 2（已越线）：一位候选在第 1 场某 tick 越线 → 「已
   expect(text).toContain(renderTrialFeedback(report.verdict, plan));
 });
 
-it("判据 3（假绿反例，不许删）：前 8 场不越线、第 25 场越线 → 「充裕」/「贴边」+ 两句免责", () => {
-  // 这一份就是真档漏检的那一例：触限发生在第 25 场（matchIndex 24），前 8 场抓不到。
-  const seat = candidateSeatOfPlan(plan)(24);
+it("判据 3（假绿反例，不许删）：窗口内不越线、窗口外越线 → 「充裕」/「贴边」+ 两句免责", () => {
+  // 同一条坑：触限落在探针窗口**之外**，窗口内抓不到。
+  const outside = TRIAL_MATCHES_PER_CANDIDATE - 1;
+  const seat = candidateSeatOfPlan(plan)(outside);
   const trips: readonly RecordedTrip[] = [
-    { matchIndex: 24, tick: 73, seat, track: "apiCallTickLimit", value: 900, limit: 800 },
+    { matchIndex: outside, tick: 73, seat, track: "apiCallTickLimit", value: 900, limit: 800 },
   ];
   const report = probeReportOf({
     plan,
@@ -345,43 +342,51 @@ it("判据 3（假绿反例，不许删）：前 8 场不越线、第 25 场越�
     peakUsage: { eventCount: 12000, apiCalls: 200 },
     limits: PROBE_LIMITS,
   });
-  // 探针只看前 8 场 → 那一条不在窗口里，判"没越线"。
+  // 探针只看前缀 → 那一条不在窗口里，判"没越线"。
   expect(report.verdict.passed).toBe(true);
-  // 但文案必须写出「这不等于整张 32 场通过」，否则模型会把绿色读成"整张过了"。
-  expect(report.text).toContain("这不等于整张 32 场通过");
-  expect(report.text).toContain("另 24 场若越线");
+  // 但文案必须写出「这不等于整张网格通过」，否则模型会把绿色读成"整张过了"。
+  expect(report.text).toContain(`这不等于整张 ${String(TRIAL_MATCHES_PER_CANDIDATE)} 场通过`);
+  expect(report.text).toContain(
+    `另 ${String(TRIAL_MATCHES_PER_CANDIDATE - PROBE_MATCH_LIMIT)} 场若越线`,
+  );
 });
 
 it("判据 3 的另一半：候选座位判据用的是**完整计划**（裁剪计划这条会挂）", () => {
-  // 第 25 场的候选坐哪个座位由计划给（网格里逐场轮转，不恒 0）。
-  const seatOf25 = candidateSeatOfPlan(plan)(24);
-  const trip25: RecordedTrip = {
-    matchIndex: 24,
+  // 窗口外那一场的候选坐哪个座位由计划给（网格里逐场轮转，不恒 0）。
+  const outside = TRIAL_MATCHES_PER_CANDIDATE - 1;
+  const seatOutside = candidateSeatOfPlan(plan)(outside);
+  const tripOutside: RecordedTrip = {
+    matchIndex: outside,
     tick: 73,
-    seat: seatOf25,
+    seat: seatOutside,
     track: "apiCallTickLimit",
     value: 900,
     limit: 800,
   };
 
   // ① 完整计划 + 全部 trips：拦下（真判定）。
-  expect(verdictOfTrips([trip25], candidateSeatOfPlan(plan)).passed).toBe(false);
+  expect(verdictOfTrips([tripOutside], candidateSeatOfPlan(plan)).passed).toBe(false);
 
-  // ② 这一份 trips 在**裁剪过的计划**下会静默假绿：`matches[24]` 缺席 → 兜底座位 0 →
-  //    座位 `seatOf25` 的触限对不上 → 判成通过。这正是坑①，一句断言钉住它。
+  // ② 这一份 trips 在**裁剪过的计划**下会静默假绿：`matches[outside]` 缺席 → 兜底座位 0 →
+  //    座位 `seatOutside` 的触限对不上 → 判成通过。这正是坑①，一句断言钉住它。
   const cropped: typeof plan = {
     ...plan,
     matches: plan.matches.slice(0, PROBE_MATCH_LIMIT),
     matchesPerCandidate: PROBE_MATCH_LIMIT,
   };
-  const lenient = verdictOfTrips([trip25], (index) => cropped.matches[index]?.candidateSeat ?? 0);
+  const lenient = verdictOfTrips(
+    [tripOutside],
+    (index) => cropped.matches[index]?.candidateSeat ?? 0,
+  );
   // 只有候选真的不坐 0 号位时这条反例才「绿成假的」。
-  if (seatOf25 !== 0) {
+  if (seatOutside !== 0) {
     expect(lenient.passed).toBe(true);
   }
   // ③ 而按完整计划查座位**不会**给出那个兜底：它要么是计划里的座位，要么大声失败。
-  expect(candidateSeatOfPlan(plan)(24)).toBe(seatOf25);
-  expect(() => candidateSeatOfPlan(cropped)(24)).toThrow(/计划里没有第 24 场/);
+  expect(candidateSeatOfPlan(plan)(outside)).toBe(seatOutside);
+  expect(() => candidateSeatOfPlan(cropped)(outside)).toThrow(
+    new RegExp(`计划里没有第 ${String(outside)} 场`),
+  );
 });
 
 it("贴边档：任一条轨 ≥ 80% 即切档，且带「已经贴边」与那句改法提示", () => {
@@ -396,12 +401,14 @@ it("贴边档：任一条轨 ≥ 80% 即切档，且带「已经贴边」与那�
   expect(report.nearLimit).toBe(true);
   expect(report.text).toContain("已经贴边");
   expect(report.text).toContain("48000/50000（上限的 96%，贴边）");
-  // 贴边档报出这一轮的覆盖形状（1 组组合 × 4 座位 × 2 地图 = 前 8 场，由计划派生）。
-  expect(report.text).toContain("1 组组合 × 4 座位 × 2 地图");
+  // 贴边档报出这一轮的覆盖形状（座位数 × 地图数，由计划派生）。
+  expect(report.text).toContain(
+    `前 ${String(PROBE_MATCH_LIMIT)} 场（${String(2)} 座位 × ${String(TRIAL_GRID_MAP_NAMES.length)} 地图）`,
+  );
   // 充裕档的那句"最坏读数全表"不出现（贴边档只点贴边的那几条）。
   expect(report.text).not.toContain("API 100/800");
   // 免责两句照样在：贴边也不是"整张通过"。
-  expect(report.text).toContain("这不等于整张 32 场通过");
+  expect(report.text).toContain(`这不等于整张 ${String(TRIAL_MATCHES_PER_CANDIDATE)} 场通过`);
   // 催复测那句也在这档（充裕档见上一条用例）。
   expect(report.text).toContain("重新 probe");
 });
@@ -483,6 +490,32 @@ it("配额：给了「第 N/5 次」就写进 head，不给就照旧（入口自
   expect(without.text).not.toContain("次探针");
 });
 
+it("探针成功那一路也带临期那句：只剩最后一次时 head 里直说「现在不用就作废」", () => {
+  // 探针成功那一段文案跑在**子进程**里（`--probe-call` / `--probe-limit` 由 gen 的 dispatcher
+  // 带下来），所以它与 gen 侧两个服务的拒绝档必须读同一句话——两处各写一份会漂，而漂的形状是
+  // 「被拒那档说最后一次机会、成功那档不说」，也就是模型最可能看见的那一版没有临期提示。
+  const report = probeReportOf({
+    plan,
+    matchCount: PROBE_MATCH_LIMIT,
+    trips: [],
+    peakUsage: { eventCount: 25000, apiCalls: 400 },
+    limits: PROBE_LIMITS,
+    quota: { call: 4, limit: PROBE_CALL_LIMIT },
+  });
+  expect(report.text.split("。")[0]).toContain("最后一次机会");
+  expect(report.text).toContain("现在不用就作废");
+  // 这一发就是最后一次：换一句「用完就作废」。
+  const final = probeReportOf({
+    plan,
+    matchCount: PROBE_MATCH_LIMIT,
+    trips: [],
+    peakUsage: { eventCount: 25000, apiCalls: 400 },
+    limits: PROBE_LIMITS,
+    quota: { call: 5, limit: PROBE_CALL_LIMIT },
+  });
+  expect(final.text).toContain("再调会被直接拒");
+});
+
 it("没采到读数时不假装全 0：缺席就写「没采到」，不写 0/50000", () => {
   const report = probeReportOf({
     plan,
@@ -492,7 +525,7 @@ it("没采到读数时不假装全 0：缺席就写「没采到」，不写 0/50
   });
   expect(report.text).toContain("没采到任何占用读数");
   expect(report.text).not.toContain("0/");
-  expect(report.text).toContain("这不等于整张 32 场通过");
+  expect(report.text).toContain(`这不等于整张 ${String(TRIAL_MATCHES_PER_CANDIDATE)} 场通过`);
 });
 
 it("未启用的轨不显示（预算键缺席 → 那一栏不出现，而不是 `0/0`）", () => {

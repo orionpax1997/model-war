@@ -289,8 +289,8 @@ export type ProseScanTarget = {
  * 为什么是清单而不是「扫到谁算谁」:这几份是**模型真读的**散文面,少列一份就是少一个家;
  * 新增一份同类的散文面时,改这一处即可。
  *
- * 目录说明为什么在清单里:它讲的是「四份文档各管什么」,而它同时是首条消息的全部内容
- * 。它不生成、也不在漂移检查的覆盖里,所以本清单是它唯一能挂上的判据。
+ * 目录说明为什么在清单里:它讲的是「四份文档各管什么」,而它逐字内联进首条消息(与 `rules.md` /
+ * `api.md` 一起)。它不生成、也不在漂移检查的覆盖里,所以本清单是它唯一能挂上的判据。
  */
 export const PROSE_SCANNED_DOCS: readonly ProseScanTarget[] = [
   { label: "docs/rules-v1/rules.md", path: "docs/rules-v1/rules.md" },

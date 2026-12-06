@@ -78,24 +78,23 @@ export type GridSelectionArtifact = SelectionCandidateFiles & {
  */
 export type GridRunner = (options: {
   readonly root: string;
-  readonly model: string;
   readonly scriptPath: string;
   readonly plan: TrialPlan;
 }) => Promise<readonly TrialObservationLine[]>;
 
 /** 执行与校验共用的一组可注入点（只给测试用；生产路径用默认值）。 */
 export type GridSelectionDeps = {
-  /** 由安装面重建的计划（缺省 = `planForGridSelection(root, model)`，读盘算摘要）。 */
+  /** 由安装面重建的计划（缺省 = `planForGridSelection(root)`，读盘算摘要）。 */
   readonly plan?: TrialPlan;
   readonly runGrid?: GridRunner;
 };
 
-const realRunner: GridRunner = async ({ root, model, scriptPath, plan }) =>
-  (await runTrialGrid(loadTrialGrid(root, model, scriptPath), plan)).readings;
+const realRunner: GridRunner = async ({ root, scriptPath, plan }) =>
+  (await runTrialGrid(loadTrialGrid(root, scriptPath), plan)).readings;
 
-/** 由安装面（root + 模型）重建生成阶段那张网格计划；与试跑入口 `--plan` 同一套读盘。 */
-export const planForGridSelection = (root: string, model: string): TrialPlan => {
-  const plan = buildTrialPlan(trialPlanFactsOf(loadTrialGridInputs(root, model)));
+/** 由安装面重建生成阶段那张网格计划；与试跑入口 `--plan` 同一套读盘。 */
+export const planForGridSelection = (root: string): TrialPlan => {
+  const plan = buildTrialPlan(trialPlanFactsOf(loadTrialGridInputs(root)));
   checkTrialPlan(plan);
   return plan;
 };
@@ -239,11 +238,10 @@ const identityOf = ({
  */
 const planOf = (options: {
   readonly root: string;
-  readonly model: string;
   readonly expectedPlan: unknown;
   readonly deps?: GridSelectionDeps | undefined;
 }): TrialPlan => {
-  const actual = options.deps?.plan ?? planForGridSelection(options.root, options.model);
+  const actual = options.deps?.plan ?? planForGridSelection(options.root);
   const mismatch = trialPlanMismatch(actual, options.expectedPlan as TrialPlan);
   if (mismatch !== null) throw new Error(`选拔计划与生成阶段的网格不同源：${mismatch}`);
   return actual;
@@ -257,7 +255,6 @@ const planOf = (options: {
  */
 export const executeGridSelection = async (options: {
   readonly root: string;
-  readonly model: string;
   readonly candidates: unknown;
   readonly expectedPlan: unknown;
   readonly deps?: GridSelectionDeps | undefined;
@@ -292,7 +289,6 @@ export const executeGridSelection = async (options: {
     }
     const readings = await runGrid({
       root: options.root,
-      model: options.model,
       scriptPath: artifact.scriptPath,
       plan,
     });

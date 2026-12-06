@@ -28,9 +28,48 @@
  * - `block 2: overlaps block 3` —— 两块在原文件里的区间相交或嵌套;
  * - `block 2: oldText 是空串…` —— 空串在文件里匹配每一处,无从定位。
  *
+ * 四条各自还带一段**定位提示**(见《两条判据:先逐字,再按行尾空白归一》与
+ * 《歧义点名行号,不取第一处》)。理由是实测:只回 `not found` 时模型手里的事实只有「我没对上」,
+ * 它下一步最省事的写法是回 `bash` 拿 `sed -i` 试一遍(`s///` 不命中只是安静地什么都不做,然后
+ * 它得再读一次文件确认)——一次改两遍、两遍都不确定。提示给的是行号,下一步一条 `grep -n` 就收口。
+ *
  * 第四条与那三种不在同一层(前三条都是「定位/重叠」的结果,它是「这一块根本不能拿去定位」),
  * 但读侧看到的是同一种形状:哪个块、为什么。所以它走同一个归口(`blocksFailure`),而不是
  * 单独一句散文——否则「块上的失败都点名」这条在四种里有一种不成立。
+ *
+ * ── `newText` 可以是空串:那是纯删段 ──
+ *
+ * 块的两格里只有 `oldText` 要求非空(就是上面第四条);`newText` 是**替换上去的内容**,空串是一个
+ * 完整的意思:把这一段整个删掉。声明那一格写的是 `type: "string"`、没有 `minLength`,所以判据
+ * 不在这儿加一层(`action.ts` 的 `isEditBlock` 同一口径)。落盘的效果就是那块区间被换成空字节,
+ * **文件里其余字节一个不动**——这也是它比 `sed -i '473,484d'` 好的地方:后者连行尾那一口都靠
+ * 行号猜,而这一块是按原文定位的。
+ *
+ * ── 两条判据:先逐字,再按行尾空白归一 ──
+ *
+ * 第二轮实测:工具面接上了,`edit` 只用 2 次,行级改走了 `bash sed -i` **11 次**(两次把文件改坏)。
+ * 根因不是模型不知道 `edit`,是它**第一下容易对不上**——旧判据要求 `oldText` 与文件逐字相同,
+ * 而模型抄一段多行块时常带上它看不见的行尾空白、或前后多带一个空行。对不上一次,它就退回肌肉
+ * 记忆(`sed -i` 不命中也是「成功」,不需要对上)。
+ *
+ * 所以定位分两级,**每一级都要求恰好一处**:
+ *
+ * 1. **逐字命中**——旧的判据,零容差,先跑;
+ * 2. **行尾空白归一后命中**——只把每行**末尾**的空格/制表,以及块**两端**的空行去掉,再找一次。
+ *    缩进(行首空白)一个不归一:一份 TS 脚本里 `    continue;` 与 `  continue;` 是两个块,归一
+ *    缩进会让「模型写错缩进」变成「改到了相邻那一层」,把一种错换成另一种。
+ *
+ * 容错只发生在「找到哪里」这一步,不发生在「写什么」这一步:落盘贴的是模型给的 `newText` 逐字,
+ * 归一视图只用来比较,命中区间剪回**原文**坐标(见 `canonicalView`)。走第二级命中时回显第二行
+ * 点名它(`note: 块 N 的行尾空白或两端空行与你给的 oldText 不完全一致…`)——模型据此知道文件里落下的不是
+ * 它写的那几个字节;逐字命中时不出现这一行,平常的成功回显一个字不变。
+ *
+ * ── 歧义点名行号,不取第一处 ──
+ *
+ * 放宽之后「多处命中」这一档仍在,而且**更重要**:它是唯一挡住「静默改第一处」的判据,而
+ * `sed -i 's/x/y/'` 正是静默改第一处的那条路。所以这一档不是把第一处用掉,是报**每一处在第几行**
+ * (`第 2 行、第 5 行各有一处;把上下文扩到能区分这几处,或一次只改一处`)——模型下一步只补最少的
+ * 那点上下文,同一次调用里两块也可以各改一处(它们的上下文不同,于是各自唯一)。
  *
  * ── 相邻允许,交叉/嵌套拒绝 ──
  *
@@ -51,8 +90,8 @@
  * 回显的全部作用是让模型**不必再查一次**就敢发下一轮。`write` 回两句:第一句是读数
  * (`Successfully wrote … (N chars, M lines).`),第二句是**版本指纹**与**相对上一版的差异量**
  * ——这一版的行数与 sha 短码、上一版的行数与 sha 短码、两次之间变了多少行(`+A/-R`),以及它
- * 落在「局部改动 / 部分重写 / 整份重写」哪一档。`edit` 仍只多一个块数(它的入参本身就是改动
- * 清单,见下)。
+ * 落在「局部改动 / 部分重写 / 整份重写」哪一档。`edit` 只多一个块数(它的入参本身就是改动
+ * 清单),外加——**只在容错真的发生时**——一行说哪几块是靠行尾归一命中的。
  *
  * 为什么 `write` 需要这一句而 `edit` 不需要:`edit` 的入参本身就是「改了哪几处」的清单,它
  * 落完盘之后模型缺的只是「块数与新读数」;而 `write` 的入参是整份新内容,模型**唯一读不到**的
@@ -76,9 +115,11 @@
  *
  * ── 三条明确的「不做」 ──
  *
- * 1. **不模糊匹配、不归一 CRLF**:本工作区的脚本由 `write`/`edit` 自己写(LF),匹配就是逐字
- *    找子串。模糊匹配会让「回显说改成了」与「文件里实际是什么」出现第三种可能,而模型只能
- *    看见回显。
+ * 1. **不模糊匹配、不用相似度、不归一缩进**:判据里没有编辑距离、没有正则、没有「最像的那一
+ *    行」,行首空白一个不改。模糊匹配会让「回显说改成了」与「文件里实际是什么」出现第三种可能,
+ *    而模型只能看见回显。唯一被容忍的是《两条判据》里那第二级——行尾空白与块两端的空行:它们
+ *    是模型**写不出来也看不见**的字符,删掉它们不改变任何可见字符的判据。CRLF 仍然不归一:
+ *    本服务的两条写路都写 LF,换行符的差异在这里不存在。
  * 2. **不做 `tmp` + `rename`**:宿主是工作区里唯一的写者(模型的另一条写路 `bash` 与本服务
  *    在同一步的先后之外不并发),所以「读到写了一半的字节」没有读者;而 `tmp` + `rename` 会在
  *    工作区里多出一个模型 `ls` 得着的中间名,那是拿一个不存在的并发问题去换一个真实的可写面
@@ -93,7 +134,8 @@ import { dirname, join } from "node:path";
 
 import type { ToolOutcome } from "@model-war/schema";
 
-import { SCRIPT_SOURCE_NAME, sha256Hex } from "../../archive.js";
+import { SCRIPT_SOURCE_NAME } from "../../archive.js";
+import { measureContent, versionReportOf } from "../script-version.js";
 import { isRecord } from "../../record.js";
 import { WORKSPACE_SCRIPT_PATH } from "./check-service.js";
 
@@ -125,115 +167,24 @@ const targetOf = (request: FileServiceRequest): string =>
   join(request.workspaceDir, SCRIPT_SOURCE_NAME);
 
 /**
- * 回显里的 `(N chars, M lines)` 那一对数,两个口径都在这里定死。
+ * 回显里的读数与指纹口径归 `../script-version.ts`,不在这里再写一份。
  *
- * 这两个数从**模型给的那一串**算,不从落盘后的文件重读一遍算:同一次调用里没有别人能改这份
- * 文件,重读只会多一次可以失败的系统调用,而它失败时该报什么并没有说法。(`write` 确实会读一次
- * 文件,但那一次读的是**写之前**的旧版,用来算差异量,与这两个数无关。)
+ * ── 为什么这组数必须离开本文件 ──
  *
- * - `chars` = `content.length`,即 UTF-16 码元数,也就是 JS 字符串长度,**不是字节数**。模型
- *   数的是自己写下的字符;换成字节会让一份中文注释很多的脚本报出「比看见的多两倍」的数。
- * - `lines` = `content.split("\n").length`,所以**末尾换行多算一行**:`"a\nb\n"` 是 3 行。
- *   它与 `wc -l` 不同(`wc -l` 数行终止符,给 2),选它的理由是它与 `split` 逐字同源:模型
- *   回读文件时用同一条式子就能对上号,不用记第二种口径。
+ * 「这一版是什么、比上一版变了多少」有两个读者:`write` 的**回显**(本文件,写完之后当场回)与
+ * 历史的**占位**(`../history.ts`,被后续版本取代的那几版不再逐字回传,留在历史里的只剩这组数)。
+ * 两处对同一个版本必须说同一个 sha 短码与同一个行数——否则模型在回显里读到一个,下一轮在历史里
+ * 读到另一个,而它没有任何办法分辨哪一个是它写的那一版。所以口径只有一个家,本文件只负责把
+ * 它接在读数那一行后面。
+ *
+ * 为什么是**量化指纹**而不是 diff:这组数的大小与文件长度无关(行数是十进制数、sha 取 8 个
+ * 十六进制字符),一份 700 行的脚本落进来仍然是一行读数;而 diff 与「改了多少」成正比,它会随
+ * 观测逐字进历史、在之后每一次请求里重付一遍。模型缺的从来不是「哪几行变了」的原文(原文就在
+ * 它上一条 assistant 消息里),而是「变了多少、值不值得再 check 一次」这个判决依据。
+ *
+ * 本文件因此**只调 `versionReportOf`**,不在这里包一层同名的转发:多一层不起任何作用,却让
+ * 「这个口径住哪里」在阅读时多绕一跳。
  */
-const measure = (content: string): { readonly chars: number; readonly lines: number } => ({
-  chars: content.length,
-  lines: content.split("\n").length,
-});
-
-/** 指纹里 sha 的短码长度(十六进制字符数)。8 字符已经远大于一次会话里可能出现的版本数,而它
- * 与行数一起只占十几个字节:这是「O(1)」这个说法的具体形状。 */
-const SHA_SHORT_LENGTH = 8;
-
-/**
- * 一版的指纹:`4 chars, 3 lines, sha 1a2b3c4d`。读数与 sha 同一个口径(`measure` 的 `chars` /
- * `lines`),sha 是对**落盘的那串 UTF-8 字节**取一次 sha256 后取前 8 位——与档案里
- * `sourceSha256`(`archive.ts` 的 `sha256Hex`)同一函数,所以模型看到的短码是长码的前缀,不是
- * 另一种哈希。
- */
-const fingerprint = (content: string): string => {
-  const { chars, lines } = measure(content);
-  return `${String(chars)} chars, ${String(lines)} lines, sha ${sha256Hex(content).slice(0, SHA_SHORT_LENGTH)}`;
-};
-
-/**
- * 两份内容之间「变了多少行」:`+A/-R` 里那两个数。
- *
- * 口径是**行级最长公共子序列**:`新增 = 新版行数 − 公共行数`、`删除 = 旧版行数 − 公共行数`。
- * 选它是因为它只给数、不给内容。行序不变而一行改一个字,它报 `+1/-1`(而不是「整份都变了」),
- * 于是报告里那个分档(`局部改动 / 部分重写 / 整份重写`)对得上模型的直觉。
- *
- * 滚动一维表而不是二维:同一条式子,内存从 `O(n·m)` 降成 `O(m)`。行数是脚本尺度(典型几十到
- * 千余行),这一步没有进入 pipe 输入量级——它省下的是**历史**的字节,不是 CPU 的字节。
- *
- * 「改一行」报 `+1/-1` 而不是 `+0/-0`:`added` 是「新版里有、旧版里没」的行数,不是行数差。
- */
-const lineDiff = (
-  previous: string,
-  next: string,
-): { readonly added: number; readonly removed: number } => {
-  const before = previous.split("\n");
-  const after = next.split("\n");
-  const row = new Int32Array(after.length + 1);
-  for (let i = 1; i <= before.length; i += 1) {
-    let diagonal = 0;
-    for (let j = 1; j <= after.length; j += 1) {
-      const carried = row[j] ?? 0;
-      const up = row[j - 1] ?? 0;
-      row[j] = before[i - 1] === after[j - 1] ? diagonal + 1 : Math.max(carried, up);
-      diagonal = carried;
-    }
-  }
-  const common = row[after.length] ?? 0;
-  return { added: after.length - common, removed: before.length - common };
-};
-
-/**
- * 差异量的大类。三档的词是给模型看的判决依据,阈值在这里定死(改它就是换 harness 的回显口径)。
- *
- * 判据是「**受影响的那一侧被换掉了多少**」——取两个比例的最大值:
- * `removed / 旧版行数` 与 `added / 新版行数`。为什么要两侧都算而不只看一个:只看旧侧时
- * 「42 行整份重写成 2 行」会被算成小幅(新侧只 2 行);只看新侧时「删得只剩一行」同理。取最大
- * 值就是取「哪一侧被换得更彻底」,于是那一对真的报**整份重写**。
- *
- * 不看绝对行数而看比例:在 60 行的脚本里改 40 行是重写,在 600 行的脚本里改 40 行只是改了一
- * 小块。`<= 1/4` 算局部改动,`<= 3/4` 算部分重写,再往上就是整份重写。
- */
-const FULL_REWRITE_RATIO = 3 / 4;
-const LOCAL_EDIT_RATIO = 1 / 4;
-
-const differenceBand = (previous: string, next: string, added: number, removed: number): string => {
-  const ratio = Math.max(
-    removed / Math.max(1, previous.split("\n").length),
-    added / Math.max(1, next.split("\n").length),
-  );
-  if (ratio <= LOCAL_EDIT_RATIO) return "局部改动";
-  if (ratio <= FULL_REWRITE_RATIO) return "部分重写";
-  return "整份重写";
-};
-
-/**
- * `write` 回显的第二句:**新版本的指纹 + 相对上一版的差异量**,或(首版)「无上一版」。
- *
- * 三条输出对应三种状态,不重叠也不遗漏:
- * 1. `无上一版可 diff(这是首版)` —— 写前读不到旧文件(首轮冷启动),这是最正常的一态;
- * 2. `与上一版逐字相同` —— 旧内容与新内容完全相等,回显就说这次一个字节都没改;
- * 3. `上一版 (… sha …) → 这次 +A/-R 行(…),<分档>` —— 两个指纹 + 一个数 + 一个大类。
- *
- * 为什么第 2 条不回 `+0/-0 行`:它技术上正确但读起来像「改了一点点」;模型需要知道的是**白写了**。
- */
-const versionReport = (previous: string | undefined, content: string): string => {
-  const current = fingerprint(content);
-  if (previous === undefined) return `version: ${current}(无上一版可 diff,这是首版)。`;
-  if (previous === content)
-    return `version: ${current}(与上一版逐字相同:这次 write 没改任何字节)。`;
-  const { added, removed } = lineDiff(previous, content);
-  return (
-    `version: ${current};上一版 (${fingerprint(previous)}) → ` +
-    `这次 +${String(added)}/-${String(removed)} 行(${differenceBand(previous, content, added, removed)})。`
-  );
-};
 
 /** 一条失败结果:`isError: true` + 退出码 1,文案进 `stderr`(与 dispatcher 的拒绝同形)。 */
 const failure = (stderr: string): ToolOutcome => ({
@@ -351,22 +302,353 @@ const normalizeEdits = (value: unknown): readonly EditBlock[] | string => {
   return `edit:参数不是 ${SHAPE_HINT} 的形状(收到:${excerpt(value)})。`;
 };
 
-/** `text` 在 `source` 里出现几次。空串不给数(它匹配每一处,没有意义)。 */
-const occurrencesOf = (source: string, text: string): number => {
-  let count = 0;
-  let index = source.indexOf(text);
+/** `text` 在 `haystack` 里的所有起点(升序)。空串不给数(它匹配每一处,没有意义)。 */
+const startsOf = (haystack: string, text: string): readonly number[] => {
+  if (text === "") return [];
+  const starts: number[] = [];
+  let index = haystack.indexOf(text);
   while (index !== -1) {
-    count += 1;
-    index = source.indexOf(text, index + 1);
+    starts.push(index);
+    index = haystack.indexOf(text, index + 1);
   }
-  return count;
+  return starts;
 };
 
-/** 一块在原文件里的落点。块号从 1 起,是**请求里的顺序**,不是文件里的顺序。 */
+/** 行尾空白:**空格与制表**。它是本判据唯一容忍的那一类字符,理由见头注第 1 条。 */
+const TRAILING_BLANK = /[ \t]+$/u;
+
+/** 一行去掉行尾空白。行首与行内的空白一个不动(缩进是结构)。 */
+const stripTrailingBlank = (line: string): string => line.replace(TRAILING_BLANK, "");
+
+/** 纯空白的行(空行,或只有空格/制表的行)。块**两端**的这种行按「抄写时多带少带」处理。 */
+const isBlankLine = (line: string): boolean => line.trim() === "";
+
+/**
+ * 去掉块的**两端**空行:只剥两端,内部空行一个不剥(内部空行是结构,它决定命中落在哪一段)。
+ *
+ * 为什么两端要剥:模型抄一段多行块时,开头/结尾常各自多带或少带一个空行——它是按行选择嵌入的,
+ * 而那一个空行不携带任何「改哪一处」的信息。不剥的代价很具体:块命中时会连带吃掉原文的那一个
+ * 换行,替换之后相邻两行被拼成一行,那是**把文件改坏**,比 `not found` 糟得多。
+ */
+const withoutEdgeBlankLines = (text: string): string => {
+  const lines = text.split("\n");
+  let head = 0;
+  let tail = lines.length;
+  while (head < tail && isBlankLine(lines[head] ?? "")) head += 1;
+  while (tail > head && isBlankLine(lines[tail - 1] ?? "")) tail -= 1;
+  return lines.slice(head, tail).join("\n");
+};
+
+/** 规范化视图里的一段文本:每行去掉行尾空白,换行与行首/行内空白原样保留。 */
+const canonicalOf = (text: string): string => text.split("\n").map(stripTrailingBlank).join("\n");
+
+/**
+ * 一份「行尾空白已归一」的视图,以及**视图里每个字符在原文里的下标**。
+ *
+ * 为什么要这张映射而不是「直接对归一后的串下手」:替换区间必须落在**原文**上(文件是真源)。
+ * 视图只用来做比较,`origin[i]` 把「视图第 i 个字符」翻回原文下标,于是命中区间仍然剪在原字节
+ * 上,文件里没被块覆盖的字节一个不动。
+ *
+ * 被删掉的行尾空白不占视图里的一格(它在两边都被删掉,永远不需要被匹配到);它们在原文里占的
+ * 位子只影响 `origin` 的取值。
+ */
+const canonicalView = (
+  source: string,
+): { readonly view: string; readonly origin: readonly number[] } => {
+  const chars: string[] = [];
+  const origin: number[] = [];
+  const lines = source.split("\n");
+  let offset = 0;
+  lines.forEach((line, index) => {
+    const kept = stripTrailingBlank(line);
+    for (let position = 0; position < kept.length; position += 1) {
+      chars.push(kept[position] ?? "");
+      origin.push(offset + position);
+    }
+    offset += line.length;
+    if (index < lines.length - 1) {
+      chars.push("\n");
+      origin.push(offset);
+      offset += 1;
+    }
+  });
+  return { view: chars.join(""), origin };
+};
+
+/** `offset`(原文下标)在第几行(1 起)。歧义与缺口提示都要说行号:模型下一步要用 `grep -n` 对。 */
+const lineAt = (source: string, offset: number): number => {
+  let line = 1;
+  for (let index = 0; index < offset && index < source.length; index += 1) {
+    if (source[index] === "\n") line += 1;
+  }
+  return line;
+};
+
+/** 提示里引用模型给的那一行时的截断长度:它只是让人认出是哪一行,不是把整行贴回去。 */
+const QUOTE_LIMIT = 40;
+
+/** 一行的行首空白宽度(制表按 1 计)。缩进提示要给的是数,不是肉眼数的空格。 */
+const indentOf = (line: string): number => /^[ \t]*/u.exec(line)?.[0].length ?? 0;
+
+/** 把一行文本压进提示里:`「…」`,过长时截断并加省略号。 */
+const quoted = (line: string): string => {
+  const text = line.trim();
+  const shown = text.length <= QUOTE_LIMIT ? text : `${text.slice(0, QUOTE_LIMIT)}…`;
+  return `「${shown}」`;
+};
+
+/**
+ * `not found` 之后那句**定位提示**:先报「你写的哪一行在文件里找不到」,报不出来时退到
+ * 「每一行都在,但连不成整段」。
+ *
+ * 为什么值得多说这半句:只回 `not found` 时,模型手里的事实只有「我没对上」,而它下一步最省事
+ * 的写法是回到 `bash` 拿 `sed -i` 试一遍(`s///` 不命中只是安静地什么都不做),于是同一处改两遍、
+ * 两遍都不确定。报出「第几行、那一行长什么样」之后,下一步是一条 `grep -n` 就能收口的动作。
+ *
+ * 两句都不做相似度比较:第一句查的是**逐字包含**,第二句查的是**每一行逐字包含**——都是「在不在」,
+ * 不是「像不像」。
+ */
+const missingHint = (source: string, core: string): string => {
+  const lines = core.split("\n").map(stripTrailingBlank);
+  const fileLines = source.split("\n").map(stripTrailingBlank);
+  const available = new Set(fileLines);
+  // 「去掉行首空白之后在文件里有」的那一份:缩进不对是本判据**故意不容**的那一档,而它在真会话里
+  // 恰好是最常见的对不上(模型把一段少缩进/多缩进一层照抄)。只说「找不到」会让它去怀疑内容。
+  const indented = new Map(fileLines.map((line) => [line.trim(), line]));
+  for (const [index, line] of lines.entries()) {
+    if (isBlankLine(line) || available.has(line)) continue;
+    const same = indented.get(line.trim());
+    if (same !== undefined) {
+      return (
+        `你给的第 ${String(index + 1)} 行 ${quoted(line.trim())} 缩进是 ${String(indentOf(line))} 个空格,` +
+        `文件里是 ${String(indentOf(same))} 个(缩进不归一:照文件里的缩进重抄这一块)`
+      );
+    }
+    return `你给的第 ${String(index + 1)} 行 ${quoted(line)} 在这一版文件里找不到`;
+  }
+  return "块里每一行单独都在,但连不成整段(某行内容或行序与文件不同)";
+};
+
+/**
+ * 一处命中:原文上的区间 + 它靠哪一层判据对上的。
+ *
+ * `via` 是命中靠哪一层判据:`exact` = 逐字命中(零容差),`adjusted` = 落在「行尾空白已归一」的
+ * 视图上——那一档要在回显里点名(见 `editScript`),否则模型会以为文件里就是它写的那几个字节。
+ */
+type Hit = {
+  readonly start: number;
+  readonly end: number;
+  readonly via: "exact" | "adjusted";
+};
+
+/**
+ * 一次定位的结论。
+ *
+ * 「没命中」与「有歧义」都带两段:`finding` 是**判决**(`block N: not found` 那一句的正文,与既有
+ * 判据逐字同形),`hint` 是**下一步的材料**(第几行、怎么改)。两段分开是因为它们的读者不同:
+ * 判决要被一眼认出来,提示要被照着做;揉成一句时判决会被埋在中间。
+ */
+type Resolution =
+  | { readonly kind: "hit"; readonly hit: Hit }
+  | { readonly kind: "missing"; readonly finding: string; readonly hint: string }
+  | { readonly kind: "ambiguous"; readonly finding: string; readonly hint: string };
+
+/**
+ * 一处文本在文件里定位到哪里:**先逐字、再归一**,每一级都要求「恰好一处」。
+ *
+ * ── 为什么是这两级,而不是相似度 ──
+ *
+ * 第一级就是旧判据(`indexOf` 整段子串),零容差。第二级在**行尾空白已归一**的视图上重做一次
+ * 同一件事:容忍的只有「行尾空格/制表」与「块两端多带/少带空行」两样——两样都是模型看不见、
+ * 也写不准的字符。缩进(行首空白)一个字都不归一:一份 TS 脚本里 `    continue;` 与 `  continue;`
+ * 是两个块,归一缩进会让「模型写错缩进」变成「改到了相邻那一层」,那是把错改成了另一种错。
+ *
+ * ── 为什么「多处命中」在这一级之后不再往下放宽 ──
+ *
+ * 逐字命中多处就是真歧义:那段文本在文件里确实有两个地方,改哪一处模型没有说。这一档的处方是
+ * **把上下文扩到能区分两处**(或拆成两次调用),而回显给出每一处的行号,让它可以只补最少的那
+ * 一点。归一那一级同理——归一之后仍有多个落点,仍然是真歧义。没有「取第一处」这一档:`bash` 的
+ * `s///` 是这样做的(`sed -i 's/x/y/'` 改第一处、安静地成功),而它正是本服务要替掉的那条路。
+ */
+const resolveBlock = (source: string, oldText: string): Resolution => {
+  const exact = startsOf(source, oldText);
+  if (exact.length === 1) {
+    const start = exact[0] ?? 0;
+    return { kind: "hit", hit: { start, end: start + oldText.length, via: "exact" } };
+  }
+  if (exact.length > 1) {
+    return {
+      kind: "ambiguous",
+      finding: `matched ${String(exact.length)}x, ambiguous`,
+      hint: ambiguityHint(source, exact, false),
+    };
+  }
+
+  const core = withoutEdgeBlankLines(oldText);
+  const needle = canonicalOf(core);
+  if (needle === "") {
+    return {
+      kind: "missing",
+      finding: "oldText 只由空白与换行组成,没有可以定位的内容",
+      hint: "给一段带可见字符的原文;空块在文件里匹配每一处。",
+    };
+  }
+  const { view, origin } = canonicalView(source);
+  // 剥过两端空行时,命中必须**落在整行边界上**:那时模型写的是一个或多个整行,而「行内某一段
+  // 恰好等于剥完之后的那串」是另一件事(比如给出 `b\n` 而文件里只有 `ab = 1;` 里的那个 `b`)。
+  // 不这样收,归一就从「容忍看不见的字符」越界成了「按子串就近改」——那是第三种可能,而模型
+  // 只看得见回显。行尾空白那一档不受这条约束:它在行内也好、跨行也好,容忍的都只是行尾。
+  const stripped = core !== oldText;
+  const aligned = (at: number): boolean =>
+    !stripped ||
+    ((at === 0 || view[at - 1] === "\n") &&
+      (at + needle.length === view.length || view[at + needle.length] === "\n"));
+  const adjusted = startsOf(view, needle).filter(aligned);
+  if (adjusted.length === 1) {
+    const at = adjusted[0] ?? 0;
+    const start = origin[at] ?? 0;
+    const end = (origin[at + needle.length - 1] ?? start) + 1;
+    return { kind: "hit", hit: { start, end, via: "adjusted" } };
+  }
+  if (adjusted.length > 1) {
+    return {
+      kind: "ambiguous",
+      finding: `matched ${String(adjusted.length)}x, ambiguous(按行尾空白归一之后)`,
+      hint: ambiguityHint(
+        source,
+        adjusted.map((at) => origin[at] ?? 0),
+        true,
+      ),
+    };
+  }
+  return { kind: "missing", finding: "not found", hint: missingHint(source, core) };
+};
+
+/** 上下文窗口:命中行前后各显示几行。三行足够认出「是不是这一处」,又不至于把回执撑大。 */
+const CONTEXT_RADIUS = 3;
+
+/** 一次失败回执里最多显示几个上下文窗口。多块同时失败时不能让它变成文件转储。 */
+const CONTEXT_WINDOWS = 2;
+
+/** 窗口里最多显示多少行(两道闸都要有:窗口数 × 半径仍然可能偏大)。 */
+const CONTEXT_LINE_LIMIT = 14;
+
+/**
+ * 回执里的一行带行号:`  33 | if (path !== null) {`。
+ *
+ * 行号前补空格到统一宽度,让「第几行」那一列竖着对齐——模型下一步要照着这些数字给 `oldText`
+ * 补上下文,对齐的行号列读起来比一句话里夹数字快。
+ */
+const numberedLine = (line: number, text: string, width: number): string =>
+  `  ${String(line).padStart(width, " ")} | ${text}`;
+
+/** 从 `head` 行起取 `count` 行,带行号。行号只到文件末尾为止。 */
+const contextWindow = (
+  fileLines: readonly string[],
+  head: number,
+  count: number,
+  width: number,
+): string[] => {
+  const lines: string[] = [];
+  for (let offset = 0; offset < count; offset += 1) {
+    const index = head + offset;
+    const text = fileLines[index];
+    if (text === undefined) break;
+    lines.push(numberedLine(index + 1, text, width));
+  }
+  return lines;
+};
+
+/** 标识符:`[A-Za-z_$][A-Za-z0-9_$]*`,长度至少 3。单字符与两字符的命中面太宽,定位不了。 */
+const IDENTIFIER = /[A-Za-z_$][A-Za-z0-9_$]{2,}/gu;
+
+/**
+ * 这一块里**最能定位**的那个标识符:在文件里出现过、且出现次数最少。
+ *
+ * 为什么是「出现次数最少」而不是「最长」或「第一个」:定位要的是「这块属于文件的哪一处」,而
+ * `const` / `return` / `unit` 这类在每个函数里都有的词指不了路。区别度最高的那个词出现得最少,
+ * 于是它的行号最接近「用户想改的那一处」。同频时取更长的那个,再同就取先出现的:三条都是全序,
+ * 同一个输入永远得到同一个词。
+ *
+ * 这不是相似度匹配——每一级问的都是「文件里有没有这几行字节」,判据与 `resolveBlock` 同一套。
+ */
+const anchorTokenOf = (core: string, fileLines: readonly string[]): string | undefined => {
+  const counts = new Map<string, number>();
+  for (const token of new Set(core.match(IDENTIFIER) ?? [])) {
+    const hits = fileLines.filter((line) => line.includes(token)).length;
+    if (hits > 0) counts.set(token, hits);
+  }
+  if (counts.size === 0) return undefined;
+  return [...counts.entries()].sort((left, right) => {
+    const byCount = left[1] - right[1];
+    if (byCount !== 0) return byCount;
+    const byLength = right[0].length - left[0].length;
+    return byLength !== 0 ? byLength : core.indexOf(left[0]) < core.indexOf(right[0]) ? -1 : 1;
+  })[0]?.[0];
+};
+
+/**
+ * `not found` 时**文件那边**的上下文:这块里的标识符出现在哪几行,并把第一处连同前后几行摊开。
+ *
+ * ── 为什么这一节值得占回执的字节 ──
+ *
+ * 实测轨迹里,`not found` 之后模型的下一步是 `grep -n '<标识符>' script.ts`、再 `sed -n 'a,bp'`
+ * ——两步,只为把「我要改的那一段长什么样」拿回手里。而那两步的输入其实全在宿主这边:文件就在
+ * 内存里,`missingHint` 已经算过每一行在不在。所以这里把 `grep -n` 的结果直接给出,模型省掉两步。
+ *
+ * 只给「含标识符的行号」+ 一处窗口,不是整份回传:回执的每一行都会进历史、之后每轮重付一遍,
+ * 而它要的从来不是全文,是「那一处在第几行」。
+ */
+const fileContextOf = (source: string, core: string): string | undefined => {
+  const fileLines = source.split("\n");
+  const token = anchorTokenOf(core, fileLines);
+  if (token === undefined) return undefined;
+  const hits: number[] = [];
+  for (const [index, line] of fileLines.entries()) {
+    if (line.includes(token)) hits.push(index);
+  }
+  const width = String(fileLines.length).length;
+  const shown = hits.slice(0, CONTEXT_WINDOWS);
+  const where = hits
+    .slice(0, 6)
+    .map((index) => String(index + 1))
+    .join("、");
+  const head =
+    `  文件里 \`${token}\` 在第 ${where} 行` +
+    `${hits.length > 6 ? ` 等 ${String(hits.length)} 处` : ""}` +
+    `${shown.length === 0 ? "。" : ",那一段是:"}`;
+  const windows = shown.flatMap((index) => {
+    const first = Math.max(0, index - CONTEXT_RADIUS);
+    const count = Math.min(fileLines.length - first, CONTEXT_RADIUS * 2 + 1);
+    return contextWindow(fileLines, first, count, width);
+  });
+  return [head, ...windows.slice(0, CONTEXT_LINE_LIMIT)].join("\n");
+};
+
+/**
+ * 歧义那一行:命中次数 + **每一处在第几行** + 下一步怎么改。
+ *
+ * 行号是这一档唯一新增的信息,也是模型唯一用得上的:`grep -n` 一跑,它就知道该给哪一处补上下文。
+ * `adjusted` 那一路额外说明「逐字没命中、是按行尾空白归一之后才对上多处」——两份事实读起来是
+ * 两件事,不合并成一句。
+ */
+const ambiguityHint = (source: string, starts: readonly number[], adjusted: boolean): string => {
+  const where = starts.map((start) => `第 ${String(lineAt(source, start))} 行`).join("、");
+  const how = adjusted ? "(逐字没命中,是按行尾空白归一之后才对上这几处)" : "";
+  return `${where}各有一处${how};把上下文扩到能区分这几处,或一次只改一处。`;
+};
+
+/**
+ * 一块在原文件里的落点。块号从 1 起,是**请求里的顺序**,不是文件里的顺序。
+ *
+ * `start` / `end` 是**原文**上的区间(不是归一视图上的);`via` 是命中靠的那一层,落盘之后用
+ * 它决定回显里要不要点名「这不是逐字命中」。
+ */
 type Located = {
   readonly block: number;
   readonly start: number;
   readonly end: number;
+  readonly via: Hit["via"];
   readonly newText: string;
 };
 
@@ -375,18 +657,33 @@ type Located = {
  *
  * 相接(`左.end === 右.start`)不算重叠,见头注《相邻允许,交叉/嵌套拒绝》。两两比而不是只比
  * 相邻两块:三块里「第 1 块套住第 3 块、第 2 块在中间不相交」也是重叠,只比相邻会漏掉它。
+ *
+ * 「相邻允许」这一条在放宽之后仍然成立,而它现在**更常被撞到**:行尾归一让一些块贴得更紧。
+ * 判据不跟着松——真重叠(同一份快照上谁先应用都说得通)仍然是模型没把话说清,拒绝并要求它
+ * 合并成一块,比替它挑一个顺序可靠。
  */
-const overlapFindings = (located: readonly Located[]): readonly string[] => {
+const overlapFindings = (source: string, located: readonly Located[]): readonly string[] => {
   const ordered = [...located].sort((left, right) => left.start - right.start);
   return ordered.flatMap((left, index) =>
     ordered
       .slice(index + 1)
       .filter((right) => left.end > right.start)
-      .map((right) => `block ${String(left.block)}: overlaps block ${String(right.block)}`),
+      .map(
+        (right) =>
+          `block ${String(left.block)}: overlaps block ${String(right.block)}` +
+          `(第 ${String(lineAt(source, right.start))} 行那块落在第 ${String(
+            lineAt(source, left.start),
+          )} 行那块里面或与它交叉)`,
+      ),
   );
 };
 
-/** 从文件尾往前替换:先动后面的块,前面那些块的偏移就仍然有效。 */
+/**
+ * 从文件尾往前替换:先动后面的块,前面那些块的偏移就仍然有效。
+ *
+ * 剪的是**原文**区间(`Located.start` / `end` 一直在原文坐标上,见 `canonicalView`),贴上去的
+ * 是模型给的 `newText` 逐字——容错只发生在「找到哪里」这一步,不发生在「写什么」这一步。
+ */
 const applyAll = (source: string, located: readonly Located[]): string => {
   const descending = [...located].sort((left, right) => right.start - left.start);
   return descending.reduce(
@@ -396,10 +693,33 @@ const applyAll = (source: string, located: readonly Located[]): string => {
 };
 
 /**
- * 块级失败的统一形状:每个出问题的块一行,**最后**一行说这一次零写入。
+ * 一条块级失败文案:`block N: <为什么>` 起头,**定位提示**另起一行并缩进。
  *
- * 行序按块号——`block 2` 永远在 `block 3` 之前。两段判据(定位、重叠)各自产出的行先合起来
- * 再排,于是「报全部」与「第一条是最靠前的那块」可以同时成立。
+ * 为什么提示另起一行而不是接在第一个冒号后面:第一行是**块级的判决**(`not found` / 歧义),
+ * 它得能被一眼认出、也已经在既有断言里逐字钉住;提示是给下一步用的补充材料,长了会淹没判决。
+ * 缩进两格让「哪几行属于同一个块」仍然读得出来——一条调用里可能有多个块各带几行。
+ */
+const findingOf = (
+  number: number,
+  resolution: Extract<Resolution, { kind: "missing" | "ambiguous" }>,
+  source: string,
+  core: string,
+): string => {
+  const context = fileContextOf(source, core);
+  return [
+    `block ${String(number)}: ${resolution.finding}`,
+    `  ${resolution.hint}`,
+    ...(context === undefined ? [] : [context]),
+  ].join("\n");
+};
+
+/**
+ * 块级失败的统一形状:每个出问题的块**一段**(判决行,加一行缩进的定位提示),**最后**一行说这
+ * 一次零写入。
+ *
+ * 行序按块号——`block 2` 永远在 `block 3` 之前。两段判据(定位、重叠)各自产出的结论先合起来
+ * 再排,于是「报全部」与「第一条是最靠前的那块」可以同时成立。多行提示能这样并入,是因为每一段
+ * 的首行都以 `block N:` 起头:排序读出块号,读的人也一眼看得出哪几行属于哪一块。
  */
 const blocksFailure = (findings: readonly string[]): ToolOutcome => {
   const numberOf = (finding: string): number => {
@@ -438,24 +758,28 @@ export const writeScript: WriteService = async (request) => {
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, request.content, "utf8");
 
-  const { chars, lines } = measure(request.content);
+  const { chars, lines } = measureContent(request.content);
   return {
     exitCode: 0,
     stdout:
       [
         `Successfully wrote ${WORKSPACE_SCRIPT_PATH} (${String(chars)} chars, ${String(lines)} lines).`,
-        versionReport(previous, request.content),
+        versionReportOf(previous, request.content),
       ].join("\n") + "\n",
     stderr: "",
   };
 };
 
 /**
- * 多块精确替换。
+ * 多块替换。
  *
  * 顺序是判据的顺序,也是模型读失败文案的顺序:归一 → 读文件(不存在就说清是「还没写」)→
- * 逐块定位(not found / ambiguous)→ 重叠 → 全命中才落盘。前三步任一处失败都**没有写过盘**,
+ * 逐块定位(not found / ambiguous)→ 重叠 → 全命中才落盘。任一处失败都**没有写过盘**,
  * 所以「文件字节不变」这条断言在这里不是巧合,是流程的形状。
+ *
+ * `via === "adjusted"` 的块(靠行尾空白归一才命中)在回显第二行点名:模型据此知道「你给的原文
+ * 不是逐字对上的」,而文件里落下的仍是它给的 `newText` 逐字。那一行只在真的发生过时出现,所以
+ * 平常的成功回显仍是原来那一句。
  */
 export const editScript: EditService = async (request) => {
   const normalized = normalizeEdits({
@@ -483,35 +807,41 @@ export const editScript: EditService = async (request) => {
       findings.push(`block ${String(number)}: oldText 是空串(它在文件里匹配每一处,无从定位)`);
       continue;
     }
-    const occurrences = occurrencesOf(source, block.oldText);
-    if (occurrences === 0) {
-      findings.push(`block ${String(number)}: not found`);
+    const resolution = resolveBlock(source, block.oldText);
+    if (resolution.kind !== "hit") {
+      findings.push(findingOf(number, resolution, source, withoutEdgeBlankLines(block.oldText)));
       continue;
     }
-    if (occurrences > 1) {
-      findings.push(`block ${String(number)}: matched ${String(occurrences)}x, ambiguous`);
-      continue;
-    }
-    const start = source.indexOf(block.oldText);
     located.push({
       block: number,
-      start,
-      end: start + block.oldText.length,
+      start: resolution.hit.start,
+      end: resolution.hit.end,
+      via: resolution.hit.via,
       newText: block.newText,
     });
   }
-  const problems = [...findings, ...overlapFindings(located)];
+  const problems = [...findings, ...overlapFindings(source, located)];
   if (problems.length > 0) return blocksFailure(problems);
 
   const edited = applyAll(source, located);
+
   writeFileSync(target, edited, "utf8");
 
-  const { chars, lines } = measure(edited);
+  const { chars, lines } = measureContent(edited);
+  const adjusted = located.filter((each) => each.via === "adjusted").map((each) => each.block);
   return {
     exitCode: 0,
     stdout:
-      `Successfully edited ${WORKSPACE_SCRIPT_PATH} ` +
-      `(${String(located.length)} blocks, ${String(chars)} chars, ${String(lines)} lines).\n`,
+      [
+        `Successfully edited ${WORKSPACE_SCRIPT_PATH} ` +
+          `(${String(located.length)} blocks, ${String(chars)} chars, ${String(lines)} lines).`,
+        ...(adjusted.length === 0
+          ? []
+          : [
+              `note: 块 ${adjusted.map(String).join(" / ")} 的行尾空白或两端空行与你给的 oldText 不完全一致,` +
+                "是按「行尾空白归一」匹配上的(文件里落的是你的 newText)。",
+            ]),
+      ].join("\n") + "\n",
     stderr: "",
   };
 };

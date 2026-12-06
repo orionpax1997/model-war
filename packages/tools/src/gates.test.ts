@@ -67,7 +67,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { afterAll, expect, it } from "vitest";
-import { SANDBOX_RUNTIME_ARTIFACT_PATH } from "@model-war/schema";
+import { PROBE_MATCH_LIMIT, SANDBOX_RUNTIME_ARTIFACT_PATH } from "@model-war/schema";
 
 import {
   VIOLATING_SCRIPT_PROBE_PATH,
@@ -1115,26 +1115,33 @@ it("散文禁抄取值门禁挂在 gate:static,且没被挪进按需 / 慢链", 
 /** 那份生成出来的骨架。它没有生成头注释(必须逐字节等于 §6),所以手改它看起来就像改普通文件。 */
 const SKELETON_FILE = "docs/rules-v2/examples/minimal.ts";
 
-/** 那四条共用的目录说明。它同时是首条消息的全部内容。 */
+/** 那四条共用的目录说明。它与 `rules.md` / `api.md` 一起逐字内联进首条消息。 */
 const CONTRACT_INDEX_FILE = "docs/rules-v2/README.md";
 
 /** 契约包身份的入库常量。它的书写真源是那四条的字节,门禁证明「现算 == 入库」。 */
 const CONTRACT_IDENTITY_FILE = "packages/schema/src/contract-identity.ts";
 
-it("契约挂载门禁:骨架被手改时变红,还原变绿", () => {
+it("契约挂载门禁:骨架被手改时靠**身份**变红,不是靠字节比对,还原变绿", () => {
   const clean = script("gate:contract");
   expect(clean.status, clean.output).toBe(0);
   // 规模自证:报告必须给出挂载条数与目录里的文件数——「退出 0」只有在真读出东西时才成立。
   expect(clean.output, clean.output).toContain("条挂载");
   expect(clean.output, clean.output).toContain("个文件");
 
+  // 骨架是**人手写的真源**,不再是生成物:手改它本身不是违规(那正是它存在的意义),
+  // 违规的是「改了却没把身份常量一起改」——档案里那串 hex 于是指不到眼前的字节。
+  // 这条反例钉的就是这个分工:字节比对那条判据已撤,拦住它的必须是身份那条。
   const violated = withPatchedText(
     SKELETON_FILE,
     (source) => `${source}\n// 手改一行\n`,
     () => script("gate:contract"),
   );
-  expect(violated.status, "骨架与 §6 不一致时门禁必须非零退出").toBe(1);
-  expect(violated.output, violated.output).toContain("不是同一份字节");
+  expect(violated.status, "骨架改了而身份常量没跟上时门禁必须非零退出").toBe(1);
+  expect(violated.output, violated.output).toContain("契约整树身份与入库常量不一致");
+  expect(
+    violated.output,
+    "撤掉逐字节判据之后,§6 那条不该再报——骨架不再是从 §6 抽出来的",
+  ).not.toContain("不是同一份字节");
 
   expect(script("gate:contract").status, "还原后门禁没有回到绿").toBe(0);
 });
@@ -1236,18 +1243,88 @@ it("命令清单门禁:文案点名了沙箱里没有的命令时变红并点名
   expect(script("gate:prompt:commands").status, "还原后门禁没有回到绿").toBe(0);
 });
 
-it("命令清单门禁:删掉「没有 sleep / awk」那句时变红(缺项也是清单的一部分)", () => {
+it("命令清单门禁:删掉那句闭集声明时变红(清单外一律不存在必须说出来)", () => {
+  // 清单是**闭集**,而模型很容易把「我只看见了这几个」读成「别的也有,只是没列」。所以散文里
+  // 必须有一句「清单外一律 command not found」。删掉它,门禁要指得到那一处。
   const violated = withPatchedText(
     AGENT_TEMPLATE_FILE,
     (source) =>
       source
         .split("\n")
-        .filter((line) => !line.startsWith("没有 `awk`"))
+        .filter((line) => !line.includes("command not found") || line.startsWith("`/bin`"))
         .join("\n"),
     () => script("gate:prompt:commands"),
   );
-  expect(violated.status, "删掉缺项说明时门禁必须非零退出").toBe(1);
-  expect(violated.output, violated.output).toContain("sleep");
+  expect(violated.status, "删掉闭集声明时门禁必须非零退出").toBe(1);
+  expect(violated.output, violated.output).toContain("command not found");
+  expect(script("gate:prompt:commands").status, "还原后门禁没有回到绿").toBe(0);
+});
+
+it("命令清单门禁:点名某一件「缺」什么时变红(缺项是不可枚举的差集)", () => {
+  // 反面:从前的散文点名 `awk` / `sleep` 不存在,于是它暗示「缺项是一份可数的差集」——模型接着
+  // 猜第三个(`cut` / `sort` / `find` 都在真档里撞过 127)。这一条挡住那种写法回来。
+  const violated = withPatchedText(
+    AGENT_TEMPLATE_FILE,
+    (source) =>
+      `${source}\n没有 \`awk\`,也没有 \`sleep\`:要等一会儿用 bash 内建的 \`read -t 1 </dev/null\`。\n`,
+    () => script("gate:prompt:commands"),
+  );
+  expect(violated.status, "点名某一件「缺」什么时门禁必须非零退出").toBe(1);
+  expect(violated.output, violated.output).toContain("awk");
+  expect(script("gate:prompt:commands").status, "还原后门禁没有回到绿").toBe(0);
+});
+
+it("命令清单门禁:删掉「复合命令尾链 grep 不代表前段失败」那句时变红(s60)", () => {
+  // 复合命令的**退码只说一件事**:`a && b` 的是 `b` 的,`a; b` 的也是 `b` 的。所以链尾一条
+  // `grep` 没命中时 `exit 1` 不代表前面的重写失败——真档 s60 因此多花了两步去确认。沙箱侧已
+  // 补上分段回显,但分段行点的也正是链尾那个 `grep`:把它读成「前段挂了」仍是同一个误读。
+  const violated = withPatchedText(
+    AGENT_TEMPLATE_FILE,
+    (source) => source.replace("不代表重写失败", "前面那半一定失败了"),
+    () => script("gate:prompt:commands"),
+  );
+  expect(violated.status, "丢掉「不代表前段失败」的说明时门禁必须非零退出").toBe(1);
+  expect(violated.output, violated.output).toContain("grep");
+  expect(script("gate:prompt:commands").status, "还原后门禁没有回到绿").toBe(0);
+});
+
+it("命令清单门禁:删掉「整串退出码仍取最后一条」那句时也红(各句各报一次)", () => {
+  // 三句各自能单独被删,所以它们不共用一条断言:只留下分段行而不说清退码是怎么取的,模型会
+  // 把「有两个退出码」当两件事;反过来只留退出码而不说分段行,它不认识 stderr 里多出来的那行。
+  const violated = withPatchedText(
+    AGENT_TEMPLATE_FILE,
+    (source) => source.replace("整串退出码仍取最后一条", "退出码看情况"),
+    () => script("gate:prompt:commands"),
+  );
+  expect(violated.status, "丢掉「取自最后一条」的说明时门禁必须非零退出").toBe(1);
+  expect(violated.output, violated.output).toContain("最后一条");
+  expect(script("gate:prompt:commands").status, "还原后门禁没有回到绿").toBe(0);
+});
+
+it("命令清单门禁:删掉「分段回显的形状」那句时也红(三句各报一次)", () => {
+  // 分段回显真的存在(`sandbox/argv.ts` 的 `segmentWrapper`),而模型读不到那份代码:
+  // 首条消息不说清那行是什么,等于回显不存在。这是票 16 之后新加的那一条。
+  const violated = withPatchedText(
+    AGENT_TEMPLATE_FILE,
+    (source) => source.replace(/\[分段\] 第 k 处失败[^,]*,[^,]*,/, ""),
+    () => script("gate:prompt:commands"),
+  );
+  expect(violated.status, "丢掉分段回显的说明时门禁必须非零退出").toBe(1);
+  expect(violated.output, violated.output).toContain("分段");
+  expect(script("gate:prompt:commands").status, "还原后门禁没有回到绿").toBe(0);
+});
+
+it("命令清单门禁:散文里的分段前缀改名时红(真前缀是回显那串字节)", () => {
+  // 前缀的真源是 `SEGMENT_REPORT_PREFIX`。手改散文里的那一串就是让「模型读到的名字」与
+  // 「回显打出的名字」分叉——它照着旧名字去找,却拿到一行陌生前缀。
+  const violated = withPatchedText(
+    AGENT_TEMPLATE_FILE,
+    (source) => source.replaceAll("`[分段] ", "`[seg] "),
+    () => script("gate:prompt:commands"),
+  );
+  expect(violated.status, "散文里的前缀与真源分叉时门禁必须非零退出").toBe(1);
+  // 诊断要点名**真前缀**(从源码读来的那个),否则人会照着散文里的旧名字再改一遍散文。
+  expect(violated.output, violated.output).toContain("[分段]");
   expect(script("gate:prompt:commands").status, "还原后门禁没有回到绿").toBe(0);
 });
 
@@ -1385,17 +1462,20 @@ it("工具清单门禁:探针场数改了而首条消息的散文没跟上时变
   const violated = withPatchedText(
     PROBE_LIMITS_FILE,
     (source) =>
+      // 反例必须从**当前真值**派生出另一个值:写死一对数字的话,真值一改,
+      // 这里就变成「把 8 改成 4」而 8 已不存在——补丁打不上,用例安静地空转。
       source.replace(
-        "export const PROBE_MATCH_LIMIT = 8 as const;",
-        "export const PROBE_MATCH_LIMIT = 4 as const;",
+        /export const PROBE_MATCH_LIMIT = \d+ as const;/,
+        `export const PROBE_MATCH_LIMIT = ${String(PROBE_MATCH_LIMIT + 1)} as const;`,
       ),
     () => script("gate:prompt:tools"),
   );
   expect(violated.status, "散文与常量各说一个场数时门禁必须非零退出").toBe(1);
   // 诊断要同时指得到位置与两个数,否则人会去改工具声明(那份已经是对的)。
   expect(violated.output, violated.output).toContain(AGENT_TEMPLATE_FILE);
-  expect(violated.output, violated.output).toContain("前 8 场");
-  expect(violated.output, violated.output).toContain("是 4");
+  // 两侧的数都从真值派生:散文那一侧说的是**当前**值,常量那一侧说的是被改成的新值。
+  expect(violated.output, violated.output).toContain(`前 ${String(PROBE_MATCH_LIMIT)} 场`);
+  expect(violated.output, violated.output).toContain(`是 ${String(PROBE_MATCH_LIMIT + 1)}`);
   expect(script("gate:prompt:tools").status, "还原后门禁没有回到绿").toBe(0);
 });
 
@@ -1404,8 +1484,9 @@ it("工具清单门禁:抽不出探针场数常量时按失败处理(空转反�
   const violated = withPatchedText(
     PROBE_LIMITS_FILE,
     (source) =>
+      // 同理:整条赋值换成「抽不出字面量」的形状,不锚在某个具体数字上。
       source.replace(
-        "export const PROBE_MATCH_LIMIT = 8 as const;",
+        /export const PROBE_MATCH_LIMIT = \d+ as const;/,
         "export const PROBE_MATCH_LIMIT = TRIAL_GRID_SEAT_COUNT * 2 as const;",
       ),
     () => script("gate:prompt:tools"),

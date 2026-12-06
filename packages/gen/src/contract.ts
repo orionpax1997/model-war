@@ -37,8 +37,9 @@ const readFile = (path: string): string => {
  * 契约目录 `<root>/docs/rules-<RULESET_VERSION>` 的绝对路径。
  *
  * 目录名由版本常量拼出、不扫目录(理由见文件头注的「三处一致」)。它单独有名字,是因为目录里
- * 除了 `rules.md` / `api.md` 还有**目录说明**(`README.md`)——首条消息全量内联的是后者,它由
- * `agent-prompt.ts` 读,但也必须与两份文档同住一处,不得各拼一遍。
+ * 除了 `rules.md` / `api.md` 还有**目录说明**(`README.md`)与骨架(`examples/minimal.ts`):前两份与
+ * 目录说明由 `agent-prompt.ts` 一起内联进首条消息,骨架进沙箱的 `/contract` 供起手式抄——四处
+ * 必须同住一处,不得各拼一遍。
  */
 export const ruleDocsDir = (root: string): string => join(root, "docs", `rules-${RULESET_VERSION}`);
 

@@ -858,12 +858,6 @@ const gridSparring: readonly TrialPlanScript[] = [
   { role: "top", id: "top:alpha", source: "archive:alpha/r1", scriptSha256: "1".repeat(64) },
   { role: "mid", id: "mid:beta", source: "archive:beta/r2", scriptSha256: "2".repeat(64) },
   { role: "last", id: "last:gamma", source: "archive:gamma/r3", scriptSha256: "3".repeat(64) },
-  {
-    role: "incumbent",
-    id: "incumbent:delta",
-    source: "archive:delta/r4#substitute",
-    scriptSha256: "4".repeat(64),
-  },
 ];
 
 const gridPlanOf = (): TrialPlan =>
@@ -878,7 +872,7 @@ const gridPlanOf = (): TrialPlan =>
     ],
   });
 
-/** v2 存档：三份候选各 32 场证据，stage0 全胜、其余全败（于是胜者是 stage0）。 */
+/** v2 存档：三份候选各一整张网格证据，stage0 全胜、其余全败（于是胜者是 stage0）。 */
 const gridMetaOf = (options: { readonly mutateSelection?: boolean } = {}): ArchiveMeta => {
   const plan = gridPlanOf();
   const points = [3, 0, 0] as const;

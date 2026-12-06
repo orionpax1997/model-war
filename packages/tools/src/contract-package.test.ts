@@ -1,5 +1,5 @@
 /**
- * 契约包那三条散文判据与骨架抽取的自测。
+ * 契约包那三条散文判据与骨架**指针**判据的自测。
  *
  * ── 为什么这些用例必须包含「正向对照」 ──
  *
@@ -7,11 +7,11 @@
  * 是同一种东西**。所以每个判据都配一份两面的用例:造一处违规(必须报)、拿仓库里真实的那份
  * (必须不报)。后者是这份自测里最要紧的一条:它同时证明「判据不是恒红」。
  *
- * ── 抽取那几条为什么要造字符串而不是读真文件 ──
+ * ── 指针判据那几条为什么要造字符串而不是读真文件 ──
  *
- * 真文件只有一种形态(§6 现在是好的)。抽取器的失败路径——小节标题被改写、骨架被移走、
- * §6 里又贴了一段完整脚本、围栏没闭合——在真文件上全走不到。而这几条正是它存在的理由:
- * 抽取失败必须报错,**不能**悄悄产出一份空文件或另一段的块,那会被模型 `cp` 走。
+ * 真文件只有一种形态(§6 现在是对的)。判据的失败路径——小节标题被改写、指针指向别的路径、
+ * §6 里又贴回一段完整脚本——在真文件上全走不到。而这几条正是它存在的理由:判据失明时必须报错,
+ * 不能悄悄放过「散文又开始复制骨架字节」这种形态,那正是老判据被撤掉的成因。
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -29,7 +29,12 @@ import {
   mentionedMountPaths,
   writableWorldFindings,
 } from "./contract-package.ts";
-import { skeletonFromApiDoc } from "./generate/minimal-skeleton.ts";
+import {
+  SKELETON_MOUNT_PATH,
+  skeletonNoBytesCopyFindings,
+  skeletonPointerFindings,
+  skeletonSection,
+} from "./contract-skeleton.ts";
 
 /** 本文件在 `<repo>/packages/tools/src/` 下,上溯三级是仓库根。 */
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
@@ -75,41 +80,60 @@ const apiDoc = (sectionBody: string): string =>
     "",
   ].join("\n");
 
-const runnableBlock = "```ts\nfunction loop() {\n  return;\n}\n```";
+/** 一份含顶层入口的围栏块,按**行**给——判据按行扫围栏,整段当一个元素传就永远配对不上。 */
+const runnableBlockLines = ["```ts", "function loop() {", "  return;", "}", "```"];
 
-it("抽取:§6 里恰好一个含入口声明的 ts 块时,取它的正文并补一个换行", () => {
-  expect(skeletonFromApiDoc(apiDoc(runnableBlock))).toBe("function loop() {\n  return;\n}\n");
+const pointerLine = `完整形状就是 \`${SKELETON_MOUNT_PATH}\` 本身,本节不复述它的字节。`;
+
+it("指针:§6 点名了骨架的挂载路径时不报", () => {
+  expect(skeletonPointerFindings([pointerLine])).toEqual([]);
 });
 
-it("抽取:只取 §6 那一段,不把相邻小节的块算进来", () => {
-  // 上一节里也有一个 ts 块,但它不含入口声明;把它算进来就是「抽错的那一份被模型 cp 走」。
-  expect(skeletonFromApiDoc(apiDoc(runnableBlock))).toContain("function loop");
-  expect(skeletonFromApiDoc(apiDoc(runnableBlock))).not.toContain("const unrelated");
+it("指针:§6 完全没提骨架时报,而不是静默通过", () => {
+  const findings = skeletonPointerFindings(["这一节暂时是空的。"]);
+  expect(findings.length).toBe(1);
+  expect(findings[0]).toContain(SKELETON_MOUNT_PATH);
 });
 
-it("抽取:小节编号被改写时报错,不猜「大概是后一节」", () => {
-  // 定位锚是**编号**不是标题文字:标题措辞可以改(「最小 `loop()` 骨架」换一种写法仍然对),
-  // 编号被改成「六、」或去掉,抽取器就找不到它——此时报错而不是去猜下一节。
-  const renumbered = apiDoc(runnableBlock).replace("## 6. 骨架", "## 六、骨架");
-  expect(() => skeletonFromApiDoc(renumbered)).toThrow(/找不到 §6 的小节标题/);
+it("指针:§6 指向了另一份脚本时报——多指一份等于把「读哪份」变成选择题", () => {
+  const findings = skeletonPointerFindings([pointerLine, "另见 `/contract/examples/starter.ts`。"]);
+  expect(findings.length).toBe(1);
+  expect(findings[0]).toContain("/contract/examples/starter.ts");
 });
 
-it("抽取:标题措辞改了但编号还在时照旧抽得到(锁的是编号,不是措辞)", () => {
-  const reworded = apiDoc(runnableBlock).replace("## 6. 骨架", "## 6. 一份能跑的最小骨架");
-  expect(skeletonFromApiDoc(reworded)).toContain("function loop");
+it("指针:同一份骨架被提两次不重复报(重复不是违规)", () => {
+  expect(skeletonPointerFindings([pointerLine, pointerLine])).toEqual([]);
 });
 
-it("抽取:§6 里一个可运行块都没有时报错(不许产出空文件)", () => {
-  expect(() => skeletonFromApiDoc(apiDoc("这一节暂时是空的。"))).toThrow(/一个都没有/);
+it("防回退:§6 里贴回一份含入口声明的脚本时报,并说出它有几分行", () => {
+  // 这条是撤掉「逐字节相等」之后唯一的防线:有人把完整脚本贴回散文,两个家就又分叉了。
+  const findings = skeletonNoBytesCopyFindings([pointerLine, ...runnableBlockLines]);
+  expect(findings.length).toBe(1);
+  expect(findings[0]).toContain("function loop(");
+  expect(findings[0]).toContain("3 行");
 });
 
-it("抽取:§6 里有两个可运行块时报错,不替人在两块之间挑一块", () => {
-  const two = apiDoc(`${runnableBlock}\n\n再贴一段:\n\n${runnableBlock}`);
-  expect(() => skeletonFromApiDoc(two)).toThrow(/2 个/);
+it("防回退:§6 里只有散文与不含入口的片段时不报(片段不是复制骨架)", () => {
+  expect(
+    skeletonNoBytesCopyFindings([pointerLine, "```ts", "const me = getMyIndex();", "```"]),
+  ).toEqual([]);
 });
 
-it("抽取:围栏没闭合时报错,半段正文不能当骨架用", () => {
-  expect(() => skeletonFromApiDoc(apiDoc("```ts\nfunction loop() {\n"))).toThrow(/没闭合的围栏块/);
+it("小节定位:编号被改写时找不到那一节,不猜「大概是后一节」", () => {
+  // 定位锚是**编号**不是标题文字:标题措辞可以改,编号被改成「六、」就找不到它。
+  const renumbered = apiDoc(pointerLine).replace("## 6. 骨架", "## 六、骨架");
+  expect(skeletonSection(renumbered)).toBeUndefined();
+});
+
+it("小节定位:标题措辞改了但编号还在时照旧找得到(锁的是编号,不是措辞)", () => {
+  const reworded = apiDoc(pointerLine).replace("## 6. 骨架", "## 6. 一份能跑的最小骨架");
+  expect(skeletonSection(reworded)?.join("\n")).toContain(SKELETON_MOUNT_PATH);
+});
+
+it("小节定位:只取 §6 那一段,不把相邻小节算进来", () => {
+  // 上一节里也有一个 ts 块;把它算进来,「§6 有没有复制骨架」这条判据就会被别处的代码带绿。
+  const section = skeletonSection(apiDoc(pointerLine));
+  expect(section?.join("\n")).not.toContain("const unrelated");
 });
 
 it("判据一:目录说明点名的挂载路径里,句末标点不会被当成路径的一部分", () => {

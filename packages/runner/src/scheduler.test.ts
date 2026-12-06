@@ -694,7 +694,7 @@ const addGridOptimizationMeta = (root: string, model = "alpha"): void => {
           observationsFile: `observed-r1-round-${String(stage + 1)}.jsonl`,
           scriptSha256: meta.scriptSha256,
           score: {
-            totalPoints: 48,
+            totalPoints: 1.5 * plan.matchesPerCandidate,
             averagePoints: 1.5,
             countedMatches: plan.matchesPerCandidate,
           },

@@ -198,6 +198,7 @@ export const runTrialGridSubset = async (
       ...(outcome.terminalSummary === undefined
         ? {}
         : { terminalSummary: outcome.terminalSummary }),
+      ...(outcome.territoryPeak === undefined ? {} : { territoryPeak: outcome.territoryPeak }),
       actionFacts: {
         version: 1,
         scriptSha256,

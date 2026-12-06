@@ -1,9 +1,9 @@
 /**
- * 陪练池装载：身份解析、摘要校验、缺档拒绝、在位取最近一次、代位标注。
+ * 陪练池装载：身份解析、摘要校验、缺档拒绝，以及三份钉死身份对着入库副本的核对。
  *
- * 断言对象都是**外部可观察的行为**：交回的四份是什么（id/role/source/摘要）、拒绝理由里
- * 点了谁的名、在位落到哪一份存档。全部用临时夹具根，不把「本地存在真实 archive」当硬前提；
- * 对钉死身份的核对放在最后一例，读的是入库副本 `fixtures/archive/sparring-ladder/`，同样不用本机档案。
+ * 断言对象都是**外部可观察的行为**：交回的三份是什么（id/role/source/摘要）、拒绝理由里
+ * 点了谁的名。全部用临时夹具根，不把「本地存在真实 archive」当硬前提；对钉死身份的核对
+ * 放在最后一例，读的是入库副本 `fixtures/archive/sparring-ladder/`，同样不用本机档案。
  */
 
 import { createHash } from "node:crypto";
@@ -13,13 +13,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterAll, expect, it } from "vitest";
-import {
-  TRIAL_SPARRING_LADDER,
-  TRIAL_SPARRING_SUBSTITUTE,
-  type TrialSparringIdentity,
-} from "@model-war/schema";
+import { TRIAL_SPARRING_LADDER, type TrialSparringIdentity } from "@model-war/schema";
 
-import { latestArchiveRunId, loadSparringPool, sparringPoolScriptsOf } from "./sparring-pool.js";
+import { loadSparringPool, sparringPoolScriptsOf } from "./sparring-pool.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "modelwar-sparring-pool-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -38,7 +34,7 @@ const writeArchive = (root: string, slug: string, runId: string, code: string): 
 const codeOf = (label: string): string => `"use strict";\n// ${label}\nfunction loop() {}\n`;
 
 /**
- * 夹具池：三份榜单档 + 一份代位档，摘要按盘上字节现算。
+ * 夹具池：三份钉死身份，摘要按盘上字节现算。
  *
  * 模型 slug 与运行标识**故意与真实榜无关**：这里要钉的是「怎么解析」，不是「谁在榜上」。
  */
@@ -56,74 +52,53 @@ const fixture = () => {
     runId,
     scriptSha256: writeArchive(root, id, runId, codeOf(id)),
   }));
-  const substitute = {
-    id: "stand-in",
-    runId: "2026-09-01T00-00-00-000Z",
-    scriptSha256: writeArchive(root, "stand-in", "2026-09-01T00-00-00-000Z", codeOf("stand-in")),
-  };
-  return { root, ladder, substitute };
+  return { root, ladder };
 };
 
-it("成功装载：四份按 榜首→中位→末位→在位 交回，摘要取自盘上字节，来源指到存档路径", () => {
-  const { root, ladder, substitute } = fixture();
-  const result = loadSparringPool({ root, model: "brand-new-model", ladder, substitute });
+it("成功装载：三份按 榜首→中位→末位 交回，摘要取自盘上字节，来源指到存档路径", () => {
+  const { root, ladder } = fixture();
+  const result = loadSparringPool({ root, ladder });
   expect(result.ok, result.ok ? "" : result.reason).toBe(true);
   if (!result.ok) return;
   const { pool } = result;
-  expect(pool.model).toBe("brand-new-model");
-  expect(pool.scripts.map((entry) => entry.script.role)).toEqual([
-    "top",
-    "mid",
-    "last",
-    "incumbent",
-  ]);
+  expect(pool.scripts.map((entry) => entry.script.role)).toEqual(["top", "mid", "last"]);
   // id 是**角色限定**的 `<role>:<slug>`：候选模型自己就是榜首/中位/末位之一时不撞名。
   expect(pool.scripts.map((entry) => entry.script.id)).toEqual([
     "top:ladder-top",
     "mid:ladder-mid",
     "last:ladder-last",
-    `incumbent:${substitute.id}`,
   ]);
   expect(pool.scripts.map((entry) => entry.script.source)).toEqual([
     "archive:ladder-top/2026-10-01T00-00-00-001Z",
     "archive:ladder-mid/2026-10-02T00-00-00-002Z",
     "archive:ladder-last/2026-10-03T00-00-00-003Z",
-    `archive:${substitute.id}/${substitute.runId}#substitute`,
   ]);
-  expect(pool.scripts.map((entry) => entry.script.scriptSha256)).toEqual([
-    ...[...ladder].map((identity) => identity.scriptSha256),
-    substitute.scriptSha256,
-  ]);
+  expect(pool.scripts.map((entry) => entry.script.scriptSha256)).toEqual(
+    ladder.map((identity) => identity.scriptSha256),
+  );
   // 源码与摘要出自同一份字节：执行器不必再读一次盘。
   expect(pool.scripts.map((entry) => entry.code)).toEqual([
     codeOf("ladder-top"),
     codeOf("ladder-mid"),
     codeOf("ladder-last"),
-    codeOf("stand-in"),
   ]);
   expect(pool.scripts.map((entry) => entry.path)).toEqual([
     "archive/ladder-top/2026-10-01T00-00-00-001Z/script.js",
     "archive/ladder-mid/2026-10-02T00-00-00-002Z/script.js",
     "archive/ladder-last/2026-10-03T00-00-00-003Z/script.js",
-    `archive/${substitute.id}/${substitute.runId}/script.js`,
   ]);
-  // 计划要的那一格：四份身份，可直接喂 `buildTrialPlan` 的 `scripts`。
+  // 计划要的那一格：三份身份，可直接喂 `buildTrialPlan` 的 `scripts`。
   expect(sparringPoolScriptsOf(pool)).toEqual(pool.scripts.map((entry) => entry.script));
-  // 代位是来源（`#substitute`）而不是另一个角色，人话留痕里说清是谁顶的谁。
-  expect(pool.notes.join("\n")).toContain("还没有冻结存档");
-  expect(pool.notes.join("\n")).toContain(substitute.id);
 });
 
 it("摘要不符即拒绝：理由指名角色、模型、运行标识、期望与实际摘要", () => {
-  const { root, ladder, substitute } = fixture();
+  const { root, ladder } = fixture();
   const mid = ladder[1]!;
   const tampered = loadSparringPool({
     root,
-    model: "brand-new-model",
     ladder: ladder.map((identity, index) =>
       index === 1 ? { ...identity, scriptSha256: "0".repeat(64) } : identity,
     ),
-    substitute,
   });
   expect(tampered.ok).toBe(false);
   if (tampered.ok) return;
@@ -136,7 +111,7 @@ it("摘要不符即拒绝：理由指名角色、模型、运行标识、期望�
 
   // 反过来也一样：钉死值没动、盘上字节被改（「文件被改过」那一路）。
   writeArchive(root, mid.id, mid.runId, codeOf("patched-by-hand"));
-  const rewritten = loadSparringPool({ root, model: "brand-new-model", ladder, substitute });
+  const rewritten = loadSparringPool({ root, ladder });
   expect(rewritten.ok).toBe(false);
   if (rewritten.ok) return;
   expect(rewritten.reason).toContain("内容摘要不符");
@@ -145,10 +120,10 @@ it("摘要不符即拒绝：理由指名角色、模型、运行标识、期望�
 });
 
 it("缺档即拒绝：理由指名缺的是哪一份，不崩、不静默跳过", () => {
-  const { root, ladder, substitute } = fixture();
+  const { root, ladder } = fixture();
   const last = ladder[2]!;
   rmSync(join(root, "archive", last.id, last.runId), { recursive: true, force: true });
-  const result = loadSparringPool({ root, model: "brand-new-model", ladder, substitute });
+  const result = loadSparringPool({ root, ladder });
   expect(result.ok).toBe(false);
   if (result.ok) return;
   expect(result.reason).toContain("末位");
@@ -164,11 +139,11 @@ it("缺档即拒绝：理由指名缺的是哪一份，不崩、不静默跳过"
 it("整个 archive/<slug>/ 不在时理由说清是要拓存档（新 worktree / 干净克隆的真形状）", () => {
   // 真会话常见的那一种：worktree 里 `archive/` 是 gitignored，一份都没有。
   // 与「目录在但缺 script.js」是两种成因，做法也不同，所以文案必须能分开。
-  const { root, ladder, substitute } = fixture();
+  const { root, ladder } = fixture();
   const last = ladder[2]!;
   rmSync(join(root, "archive", last.id), { recursive: true, force: true });
   expect(existsSync(join(root, "archive", last.id))).toBe(false);
-  const result = loadSparringPool({ root, model: "brand-new-model", ladder, substitute });
+  const result = loadSparringPool({ root, ladder });
   expect(result.ok).toBe(false);
   if (result.ok) return;
   expect(result.reason).toContain(last.id);
@@ -179,76 +154,41 @@ it("整个 archive/<slug>/ 不在时理由说清是要拓存档（新 worktree /
   expect(result.reason).toContain("README");
 });
 
-it("在位取该模型最近一次冻结存档：字典序最大的旁挂目录不算，且摘要随文件而定", () => {
-  const { root, ladder, substitute } = fixture();
-  const model = "incumbent-model";
-  writeArchive(root, model, "2026-10-01T00-00-00-001Z", codeOf("old"));
-  const latest = "2026-10-19T06-30-58-195Z";
-  const latestSha = writeArchive(root, model, latest, codeOf("newest"));
-  // 旁挂目录：与存档目录同层，名字以 `f` 开头，字典序比任何 `2…` 都大。
-  const feedback = "feedback-2026-10-20T00-00-00-000Z-deadbeef";
-  writeArchive(root, model, feedback, codeOf("feedback"));
-
-  expect(latestArchiveRunId(root, model)).toBe(latest);
-  // 「名字排序取最大」会选中旁挂目录——这就是不能那么取的理由。
-  expect(feedback.localeCompare(latest)).toBeGreaterThan(0);
-
-  const result = loadSparringPool({ root, model, ladder, substitute });
-  expect(result.ok, result.ok ? "" : result.reason).toBe(true);
-  if (!result.ok) return;
-  const incumbent = result.pool.scripts[3]!.script;
-  expect(incumbent.role).toBe("incumbent");
-  expect(incumbent.id).toBe(`incumbent:${model}`);
-  expect(incumbent.source).toBe(`archive:${model}/${latest}`);
-  expect(incumbent.scriptSha256).toBe(latestSha);
-  expect(result.pool.notes.join("\n")).toContain(latest);
-});
-
-it("该模型一份存档都没有：在位以代位档顶替并标注 #substitute（目录只有旁挂件也算没有）", () => {
-  const { root, ladder, substitute } = fixture();
-  const model = "never-generated";
-  mkdirSync(join(root, "archive", model), { recursive: true });
-  // 只有失败记录，没有冻结存档目录。
-  writeFileSync(
-    join(root, "archive", model, "failed-2026-10-01T00-00-00-000Z.json"),
-    JSON.stringify({ reason: "compile-failed" }),
-  );
-  expect(latestArchiveRunId(root, model)).toBeUndefined();
-
-  const result = loadSparringPool({ root, model, ladder, substitute });
-  expect(result.ok, result.ok ? "" : result.reason).toBe(true);
-  if (!result.ok) return;
-  const incumbent = result.pool.scripts[3]!;
-  expect(incumbent.script).toEqual({
-    id: `incumbent:${substitute.id}`,
-    role: "incumbent",
-    source: `archive:${substitute.id}/${substitute.runId}#substitute`,
-    scriptSha256: substitute.scriptSha256,
+it("对手集合只有三份：候选模型自己的存档不影响陪练池（没有「在位」这一席）", () => {
+  const { root, ladder } = fixture();
+  const model = "brand-new-model";
+  // 即便本机有该模型的存档（含与存档同级的 `feedback-…` 旁挂目录），池子仍是那三份钉死身份。
+  writeArchive(root, model, "2026-10-01T00-00-00-001Z", codeOf("own-old"));
+  writeArchive(root, model, "2026-10-19T06-30-58-195Z", codeOf("own-newest"));
+  mkdirSync(join(root, "archive", model, "feedback-2026-10-20T00-00-00-000Z-deadbeef"), {
+    recursive: true,
   });
-  expect(result.pool.notes.join("\n")).toContain("还没有冻结存档");
-  expect(result.pool.notes.join("\n")).toContain("顶替");
+
+  const result = loadSparringPool({ root, ladder });
+  expect(result.ok, result.ok ? "" : result.reason).toBe(true);
+  if (!result.ok) return;
+  expect(result.pool.scripts.map((entry) => entry.script.role)).toEqual(["top", "mid", "last"]);
+  expect(
+    result.pool.scripts
+      .map((entry) => entry.script.source)
+      .some((source) => source.includes(model)),
+  ).toBe(false);
 });
 
 /**
  * 钉死身份对着**入库副本**验，不对着本机 `archive/`：`fixtures/archive/sparring-ladder/` 是从真实
  * `archive/` 里逐字节裁出来的 `script.js`（来源与裁剪清单见那里 README）。`archive/` 不入库，按它
  * 守卫只会让这一例在干净克隆上沉默地 skip——而「钉死的摘要与盘上字节一致」正是它唯一要证的事。
- *
- * 副本里同时保住了 `latestArchiveRunId` 要分辨的目录结构：同一个 `<slug>/` 下既有真存档目录，
- * 也有一条 `feedback-<runId>-<hash>` 旁挂目录（它也带 `script.js`，名字排在所有 `20…` 之后）。
  */
 const LADDER_FIXTURE_ROOT = fileURLToPath(
   new URL("./fixtures/archive/sparring-ladder", import.meta.url),
 );
 
-/** 旁挂目录：`'f' > '2'`，按名字排序取最大就会挑中它而不是真存档。 */
-const SIDECAR = "feedback-2026-10-12T06-44-23-721Z-8477e747";
-
-it("钉死的三份摘要与入库副本的字节一致，在位落到该模型最近一次存档", () => {
-  const result = loadSparringPool({ root: LADDER_FIXTURE_ROOT, model: "gpt-6.1-sol" });
+it("钉死的三份摘要与入库副本的字节一致", () => {
+  const result = loadSparringPool({ root: LADDER_FIXTURE_ROOT });
   expect(result.ok, result.ok ? "" : result.reason).toBe(true);
   if (!result.ok) return;
-  expect(result.pool.scripts.slice(0, 3).map((entry) => entry.script)).toEqual(
+  expect(result.pool.scripts.map((entry) => entry.script)).toEqual(
     TRIAL_SPARRING_LADDER.map((identity) => ({
       id: `${identity.role}:${identity.id}`,
       role: identity.role,
@@ -256,38 +196,12 @@ it("钉死的三份摘要与入库副本的字节一致，在位落到该模型�
       scriptSha256: identity.scriptSha256,
     })),
   );
-  const incumbent = result.pool.scripts[3]!;
-  // 副本里 `gpt-6.1-sol` 有两档：取时间上最新那一档，不是字典序最大（两者在这批数据上恰好都
-  // 指向它，真正的分辨点在同层那条 `feedback-…` 目录上，见下）。
-  const latest = latestArchiveRunId(LADDER_FIXTURE_ROOT, "gpt-6.1-sol");
-  expect(latest).toBe("2026-10-13T14-27-39-119Z");
-  expect(incumbent.script.id).toBe("incumbent:gpt-6.1-sol");
-  expect(incumbent.script.source).toBe(`archive:gpt-6.1-sol/${latest ?? ""}`);
-  // 摘要 = 盘上字节的 sha256（复算认编译产物），与在位选中的是哪一档无关地逐字节核。
-  expect(incumbent.script.scriptSha256).toBe(
-    createHash("sha256")
-      .update(readFileSync(join(LADDER_FIXTURE_ROOT, incumbent.path)))
-      .digest("hex"),
-  );
-  // 与存档同级的旁挂目录（`feedback-<runId>-<hash>`，也带 `script.js`）：不入选。
-  const picked = latestArchiveRunId(LADDER_FIXTURE_ROOT, "deepseek-v4.1-flash");
-  expect(picked).toBe("2026-10-12T05-24-53-183Z");
-  if (picked === undefined) return;
-  // 名字排序取最大会挑中旁挂目录——这就是不能那么取的理由。
-  expect(SIDECAR.localeCompare(picked)).toBeGreaterThan(0);
-  // 选中的那一档是真存档（`script.js` 在位），不是旁的目录。
-  expect(
-    existsSync(join(LADDER_FIXTURE_ROOT, "archive", "deepseek-v4.1-flash", picked, "script.js")),
-  ).toBe(true);
-  // 代位档：该模型一份存档都没有时顶上，摘要同样对得上钉死值。
-  const substitute = loadSparringPool({
-    root: LADDER_FIXTURE_ROOT,
-    model: "never-generated-model",
-  });
-  expect(substitute.ok).toBe(true);
-  if (substitute.ok) {
-    expect(substitute.pool.scripts[3]!.script.scriptSha256).toBe(
-      TRIAL_SPARRING_SUBSTITUTE.scriptSha256,
+  // 摘要 = 盘上字节的 sha256（复算认编译产物），逐字节核。
+  for (const entry of result.pool.scripts) {
+    expect(entry.script.scriptSha256).toBe(
+      createHash("sha256")
+        .update(readFileSync(join(LADDER_FIXTURE_ROOT, entry.path)))
+        .digest("hex"),
     );
   }
 });

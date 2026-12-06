@@ -1,14 +1,12 @@
 /**
- * 首条消息渲染的自测(「首条消息只给目录」「身份落末行」)。
+ * 首条消息渲染的自测(「只内联目录说明」「身份落末行」)。
  *
- * ── 最要紧的一条是「不含契约正文」 ──
+ * ── 最要紧的一条是「正文**不**在首条消息里」 ──
  *
- * 这条判据不靠注释、也不靠 review:它由用例钉住。理由在 ——分步形态的全部意义是让模型
- * **自己去查**它需要的那一小块;正文一旦被内联进首条消息,「先读什么」就不再是模型的策略决策,
- * 而且那些字节会跟着档案冻结,改契约也改不动它们。
- *
- * 反面钉法有两层:整份文档的全文不得出现(最强、也最不容易误报),以及若干条正文特征串不得出现
- * (它们让失败信息直接指到「哪一段漏进来了」)。目录说明则相反,它是**全量内联**的那一份。
+ * 内联过整包、又改回来了:三份一起进首条消息把首轮 prompt 从 ~4.5KB 推到 ~60KB,而省下的只是
+ * 那几步取读;那 60KB 会跟着只追加的历史一路重发。所以判据有两个方向,缺一不可:
+ * 目录说明的全文在场,而 `rules.md` / `api.md` 的正文**不在**这条消息里——后者是这条用例的
+ * 主断言,它挡的是「有人又把它塞回去」。
  *
  * ── 身份末行用真常量验,不用假值 ──
  *
@@ -28,6 +26,7 @@ import { afterAll, expect, it } from "vitest";
 import {
   AGENT_SYSTEM_TEMPLATE_NAME,
   AGENT_TEMPLATE_NAME,
+  CONTRACT_INDEX_NAME,
   contractIdentityTrailer,
   loadAgentPrompt,
   loadAgentSystemTemplate,
@@ -35,14 +34,14 @@ import {
   readContractIndex,
   renderAgentTemplate,
 } from "./agent-prompt.js";
-import { readRuleDocs } from "./contract.js";
+import { readRuleDocs, ruleDocsDir } from "./contract.js";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 
 const scratch = mkdtempSync(`${tmpdir()}/modelwar-agent-prompt-`);
 afterAll(() => rmSync(scratch, { force: true, recursive: true }));
 
-/**  的四条挂载路径。写死是对的:它断言的是契约,不是「README 与它自己一致」。 */
+/** 契约包的四条挂载路径。写死是对的:它断言的是契约,不是「README 与它自己一致」。 */
 const MOUNT_PATHS = [
   "/contract/README.md",
   "/contract/rules.md",
@@ -54,15 +53,17 @@ const prompt = (): { readonly user: string; readonly system: string } => loadAge
 
 const lastLine = (text: string): string => text.trimEnd().split("\n").at(-1) ?? "";
 
+const readDoc = (file: string): string => readFileSync(join(ruleDocsDir(repoRoot), file), "utf8");
+
 // ── 渲染是纯函数 ──────────────────────────────────────────────────────────
 
-it("两个占位符各自替换:目录说明全量内联,身份进末行", () => {
+it("两个占位符各自替换:目录说明进正文,身份进末行", () => {
   const rendered = renderAgentTemplate(
     "{{contractIndex}}\n\n---\n\ncontract: {{contractDigest}}",
-    "目录说明正文",
+    "契约目录说明",
     { version: "v1", treeHash: "0".repeat(64) },
   );
-  expect(rendered).toBe(`目录说明正文\n\n---\n\ncontract: v1 tree=sha256:${"0".repeat(64)}`);
+  expect(rendered).toBe(`契约目录说明\n\n---\n\ncontract: v1 tree=sha256:${"0".repeat(64)}`);
 });
 
 it("身份行的形状是 `contract: <版本号> tree=sha256:<hex>`", () => {
@@ -71,9 +72,9 @@ it("身份行的形状是 `contract: <版本号> tree=sha256:<hex>`", () => {
   );
 });
 
-it("目录说明为空即报错:它是首条消息的全部内容", () => {
+it("目录说明为空即报错:首条消息的全部内容就是它", () => {
   expect(() => renderAgentTemplate("{{contractIndex}}{{contractDigest}}", "  \n")).toThrow(
-    /目录说明是空的/,
+    /契约目录说明是空的/,
   );
 });
 
@@ -83,7 +84,7 @@ it("模板缺占位符即报错(渲染出的消息会悄悄少掉一段)", () =>
 });
 
 it("目录说明逐字内联:正文里出现占位符字样也照原样留下", () => {
-  const index = "目录说明里提到 {{contractDigest}} 这个词";
+  const index = "契约里提到 {{contractDigest}} 这个词";
   expect(
     renderAgentTemplate("{{contractIndex}}|{{contractDigest}}", index, {
       version: "v2",
@@ -92,7 +93,19 @@ it("目录说明逐字内联:正文里出现占位符字样也照原样留下", 
   ).toBe(`${index}|v2 tree=sha256:${"0".repeat(64)}`);
 });
 
-// ── 读盘:模板与目录说明 ─────────────────────────────────────────────────
+it("替换值里的 `$&` / `` $` `` 不被当成特殊记号(shell 片段进契约是常态)", () => {
+  // 字符串作 `replaceAll` 的替换值时,`$&` / `` $` `` / `$'` 会被展开成匹配到的内容与前后缀。
+  // 契约里出现 `$?` / `$1` 是它们该有的样子,而一条「写对契约反而渲染错」的路不该存在。
+  const dollarTrap = "shell 里的 $& 与 $' 与 $` 都是字面量";
+  expect(
+    renderAgentTemplate("{{contractIndex}}|{{contractDigest}}", dollarTrap, {
+      version: "v2",
+      treeHash: "0".repeat(64),
+    }),
+  ).toBe(`${dollarTrap}|v2 tree=sha256:${"0".repeat(64)}`);
+});
+
+// ── 读盘:模板与契约包 ───────────────────────────────────────────────────
 
 it("两份模板各自从 `<root>/prompts/` 读盘", () => {
   const root = mkdtempSync(`${scratch}/root-`);
@@ -108,22 +121,29 @@ it("缺模板即报错(不静默降级)", () => {
   expect(() => loadAgentSystemTemplate(join(scratch, "no-such-root"))).toThrow(/system 模板/);
 });
 
-it("目录说明从契约目录读:与两份正文同住一处(版本由 RULESET_VERSION 拼)", () => {
-  expect(readContractIndex(repoRoot)).toBe(
-    readFileSync(join(repoRoot, "docs", `rules-${RULESET_VERSION}`, "README.md"), "utf8"),
-  );
+it("内联的就是目录说明那一份,逐字,且不带契约正文", () => {
+  // 三份一起内联过一版,又改回来了:正文进第一轮会跟着只追加的历史一路重发。
+  const index = readContractIndex(repoRoot);
+  expect(index).toBe(readDoc(CONTRACT_INDEX_NAME));
+  // 正文与骨架都不在这份内联里——它们在 `/contract` 下等模型自己读。
+  expect(index).not.toContain(readDoc("rules.md"));
+  expect(index).not.toContain(readDoc("api.md"));
+});
+
+it("目录说明读不到即报错,不静默降级成空消息", () => {
+  const root = mkdtempSync(`${scratch}/root-partial-`);
+  const dir = ruleDocsDir(root);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "rules.md"), "机制");
+  expect(() => readContractIndex(root)).toThrow(/目录说明/);
 });
 
 // ── 真模板渲染出来的首条消息 ─────────────────────────────────────────────
 
 it("首条消息里四条挂载路径都在", () => {
-  // 来源是目录说明的全量内联:模型必须先知道四条各存在,才谈得上「自己去读哪一条」。
+  // 来源是目录说明的内联:模型要先知道四条各存在,才谈得上「哪一条要抄、哪一条备查」。
   for (const path of MOUNT_PATHS) {
     expect(prompt().user, `首条消息里没有 ${path}`).toContain(path);
-  }
-  const index = readContractIndex(repoRoot);
-  for (const path of MOUNT_PATHS) {
-    expect(index, `目录说明没有点名 ${path}`).toContain(path);
   }
 });
 
@@ -134,36 +154,54 @@ it("末行是身份:`contract: <版本号> tree=sha256:<hex>`,两半都取真源
   expect(lastLine(prompt().user)).toMatch(/^contract: v2 tree=sha256:[0-9a-f]{64}$/);
 });
 
-it("目录说明是**全量**内联,不是它的某一节", () => {
-  expect(prompt().user).toContain(readContractIndex(repoRoot));
-});
-
-it("首条消息里不出现契约正文:rules.md 与 api.md 的全文都不在", () => {
-  const docs = readRuleDocs(repoRoot);
+it("首条消息只带目录说明:契约正文与骨架都不在里头", () => {
   const { user } = prompt();
-  expect(user).not.toContain(docs.rules);
-  expect(user).not.toContain(docs.api);
-});
-
-it("首条消息里不出现契约正文的特征串", () => {
-  // 这些串来自正文深处(标题、§6 的骨架辅助函数、错误码、确定性小节),内联任何一段都会命中。
-  const judgements = [
-    "### 1.2 座位自认",
-    "function foeOwnerOf",
-    "ERR_NOT_OWNER",
-    "## 9. 确定性约束",
-    "spawnUnit",
-  ];
-  for (const text of judgements) {
-    expect(prompt().user, `首条消息里漏进了契约正文:${text}`).not.toContain(text);
+  expect(user).toContain(readContractIndex(repoRoot));
+  // 主断言:正文不在这条消息里。三份一起内联过一版——那让每一轮都重发五万字散文。
+  const docs = readRuleDocs(repoRoot);
+  for (const [name, text] of [
+    ["rules.md", docs.rules],
+    ["api.md", docs.api],
+  ] as const) {
+    expect(user, `首条消息里不该有 ${name} 的正文`).not.toContain(text);
+  }
+  // 正面的那一半:正文深处的那几处符号确实**不**在(它们的家是 `/contract`,由模型取读)。
+  for (const text of ["### 1.2 座位自认", "function foeOwnerOf", "ERR_NOT_OWNER"]) {
+    expect(user, `首条消息里不该有契约正文的 ${text}`).not.toContain(text);
   }
 });
 
-it("首条消息里没有未替换的占位符,也不复制骨架本身", () => {
+it("首条消息说清了分段回显与整串退出码**——链尾 grep 退 1 不代表前段失败(s60)**", () => {
+  // 沙箱侧已补上分段回显(`sandbox/argv.ts` 的 `segmentWrapper`):stderr 里带
+  // `[分段] 第 k 处失败 (…) 退 N`。模型读不到那段代码,所以那行是什么、k 怎么读,只能靠这句散文;
+  // 同时整串退出码仍只取最后一条——少了这一半,一次「重写成功、尾链 grep 没命中」的回执照样
+  // 会被读成「整串失败」(真档 s60 因此多花两步去确认一件已经做成了的事)。
+  //
+  // 这一条与 `gate:prompt:commands` 里的 `compositeExitFindings` 是同一事实的两层:门禁判
+  // **模板文本里有那三句**(并在散文被删时红),这里判**模型真读到的那份成品里也有**
+  // (渲染会替换占位符,若那几句落在被替掉的那一段里,门禁绿而模型看不到)。
   const { user } = prompt();
-  expect(user).not.toContain("{{");
-  // 首条消息只给「骨架在哪、怎么起手」,不给骨架内容——内容在 `/contract/examples/minimal.ts`。
-  expect(user).not.toContain("export function");
+  expect(user, "首条消息没给分段回显的前缀与 k 的读法").toContain("[分段] 第 k 处失败");
+  expect(user, "首条消息没说清 k 是第几处失败、不是行号").toContain("不是原文行号");
+  expect(user, "首条消息没给整串退出码的取法").toContain("整串退出码仍取最后一条");
+  expect(user, "首条消息没说清链尾 grep 的 exit 1 不代表前段失败").toContain("不代表重写失败");
+  // 分离面:两种连接词各说一件事，只说一个会让人以为另一个相同。
+  expect(user).toContain("`a && b` 是 `b` 的");
+  expect(user).toContain("`a; b` 也是 `b` 的");
+});
+
+it("`/contract` 的定位是「契约正文的家」,不是一份可跳过的副本", () => {
+  // 正文不内联之后,若模板仍写着「上面就是全文、不用去读」,模型就会凭目录说明硬写脚本——
+  // 而 API 面、错误码、数值表都在正文里。所以这一节必须把它指回挂载点。
+  const { user } = prompt();
+  expect(user).toContain("/contract");
+  expect(user).toContain("/contract/api.md");
+  // 起手是照 minimal.ts 自己写第一版(工作区首轮是空的,没有预置片段可改)
+  expect(user).toContain("/contract/examples/minimal.ts");
+  expect(user).toContain("工作区一开始是**空的**");
+  // 反证:首条消息里不再有「读契约不必花步」那种话术(它只在内联那一版成立)。
+  expect(user).not.toContain("上面就是契约全文");
+  expect(user).not.toContain("同一批字节");
 });
 
 it("`system` 原样用 `prompts/agent-system.md`:不渲染、无占位符", () => {

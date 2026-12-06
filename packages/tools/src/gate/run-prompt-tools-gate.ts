@@ -14,7 +14,7 @@
  * - **常量侧**:`packages/schema/src/probe-limits.ts` 的 `PROBE_MATCH_LIMIT`。工具声明里的
  *   "前 N 场"是**从它派生**的模板字符串(gen 侧 import 得动),而 `prompts/agent.md` 那一句是
  *   手写散文——两份手写的同一个数就是这份门禁现在盯的那个漂:上面那条集合判据只比 `name:`,
- *   散文里写死"前 8 场"时改常量不会有任何东西变红。
+ *   散文里的场数写死、而常量改过时,不会有任何东西变红。
  * - **分界**:`packages/schema/src/sandbox-rootfs.ts` 的 `SANDBOX_ROOTFS_FILES` 里 `bin/` 的名字,
  *   用来把声明里「与沙箱命令同名」的那个工具(`bash`)留给二进制那一节
  *   (`gate:prompt:commands` 判它)。这条分界是**从两个真源推的**,不是手写名单。
@@ -126,7 +126,8 @@ const main = (): number => {
   process.stdout.write(
     findings.length === 0
       ? `✓ 工具清单门禁:${scale};首条消息的宿主工具一节与声明逐项相等,` +
-          "`system` 里点的每个名字都有着落。\n工具清单门禁:绿(模型看到的就是能调的)\n"
+          "`system` 里点的每个名字都有着落。\n" +
+          "工具清单门禁:绿(模型看到的就是能调的)\n"
       : `工具清单门禁:红(${String(findings.length)} 处)。${scale}。` +
           "声明与文案必须说同一件事——模型只能看见声明,却照着文案行动。\n",
   );

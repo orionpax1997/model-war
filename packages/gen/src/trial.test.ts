@@ -14,6 +14,8 @@ import { join } from "node:path";
 
 import { afterAll, expect, it } from "vitest";
 
+import { TRIAL_MATCHES_PER_CANDIDATE } from "@model-war/schema";
+
 import { prepareTrialPlan, runTrialProbeScript, runTrialScript } from "./trial.js";
 import { gridPlanFixture } from "./trial-plan.fixture.js";
 
@@ -143,9 +145,9 @@ it("给了计划就转发 --expected-plan：临时计划文件在子进程读得
     observationsPath: OBS_PATH,
     plan: gridPlanFixture(),
   });
-  // 交回入口的是**同一份**计划（32 场、含 planSha256），不是摘要或路径字符串。
+  // 交回入口的是**同一份**计划（整张网格、含 planSha256），不是摘要或路径字符串。
   const forwarded = JSON.parse(readFileSync(seen, "utf8")) as { readonly matches: unknown[] };
-  expect(forwarded.matches).toHaveLength(32);
+  expect(forwarded.matches).toHaveLength(TRIAL_MATCHES_PER_CANDIDATE);
   const argv = JSON.parse(readFileSync(report, "utf8")) as readonly string[];
   const at = argv.indexOf("--expected-plan");
   expect(at).toBeGreaterThan(0);
