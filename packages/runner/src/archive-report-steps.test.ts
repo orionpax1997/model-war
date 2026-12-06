@@ -87,12 +87,15 @@ type V3Input = {
  * 一份旁挂网格汇总（`<观测文件>.grid.json`）的**真数据形状**：整份计划 + 分数 + 逐场身份。
  *
  * 与 `archive/gpt-6-luna/observed-2026-11-19T01-33-42-820Z-round-20.jsonl.grid.json` 同形：
- * 报告要读的四份陪练身份在 `plan.scripts` 里（`id` / `role` / `source` / `scriptSha256`）。
+ * 报告要读的陪练身份在 `plan.scripts` 里（`id` / `role` / `source` / `scriptSha256`）。
  * 这里只造形状，不跑对局：本节的判据是「读不读得出身份」，不是「分数算得对不对」。
+ *
+ * `maps` 可覆盖：同一次会话的两次 `evaluate` 可以各跑一份不同的网格（图或座位不同），
+ * 那就是「两份 `.grid.json` 不是逐字相同」的形状。
  */
 const gridSummaryOf = (options: {
-  readonly incumbent: { readonly id: string; readonly source: string };
   readonly scriptSha256: string;
+  readonly maps?: readonly { readonly name: string; readonly sha256: string }[];
 }): Record<string, unknown> => {
   const scripts: readonly TrialPlanScript[] = [
     {
@@ -113,19 +116,13 @@ const gridSummaryOf = (options: {
       source: "archive:glm-5.3-flash/2026-10-13T22-30-50-602Z",
       scriptSha256: "3".repeat(64),
     },
-    {
-      id: options.incumbent.id,
-      role: "incumbent",
-      source: options.incumbent.source,
-      scriptSha256: "4".repeat(64),
-    },
   ];
   const plan = buildTrialPlan({
     ruleset: "v2",
     rulesetSha256: "9".repeat(64),
     sandboxRuntimeHash: "8".repeat(64),
     scripts,
-    maps: [
+    maps: options.maps ?? [
       { name: TRIAL_GRID_MAP_NAMES[0], sha256: "f".repeat(64) },
       { name: TRIAL_GRID_MAP_NAMES[1], sha256: "e".repeat(64) },
     ],
@@ -314,10 +311,10 @@ const sparringLinesOf = (md: string): readonly string[] => {
 
 // ── 陪练身份（v3：计划不在 `meta` 里，读候选旁挂的 `.grid.json`）────────────────
 
-it("陪练：候选旁挂 `.grid.json` 的四份身份读得出，自指（本席位上一场）显式标出", async () => {
+it("陪练：候选旁挂 `.grid.json` 的三份身份读得出", async () => {
   const root = rootOf();
   writeV3(root, {
-    slug: "sparring-self",
+    slug: "sparring-read",
     runId: "2026-01-05T00-00-00-001Z",
     steps: [
       { action: "bash", atMs: 0, harnessMs: 5 },
@@ -333,117 +330,20 @@ it("陪练：候选旁挂 `.grid.json` 的四份身份读得出，自指（本�
     })),
     evaluateSteps: [2],
     termination: "done",
-    grids: [
-      {
-        step: 2,
-        summary: gridSummaryOf({
-          // 在位陪练 = 本席位自己的上一场（runId 与本档不同）。
-          incumbent: {
-            id: "incumbent:sparring-self",
-            source: "archive:sparring-self/2026-01-01T00-00-00-009Z",
-          },
-          scriptSha256: sha256Of(SCRIPT("candidate-0")),
-        }),
-      },
-    ],
+    grids: [{ step: 2, summary: gridSummaryOf({ scriptSha256: sha256Of(SCRIPT("candidate-0")) }) }],
   });
   const md = await markdownOf(root);
   const sparring = sparringLinesOf(md);
-  // 一组头 + 四份身份 + 自指标记。
+  // 一组头 + 三份身份。
   expect(sparring.filter((line) => line.startsWith("- 陪练（"))).toHaveLength(1);
   expect(sparring[0]).toContain("第 2 步候选");
   expect(sparring[0]).toContain("planSha256=");
   const identities = sparring.join("\n");
-  // 四个身份的 id / role / source / scriptSha256 都在。
+  // 三个身份的 id / role / source / scriptSha256 都在。
   expect(identities).toContain("top:claude-opus-5-5（role=top；");
   expect(identities).toContain("mid:minimax-m3.1-flash（role=mid；");
   expect(identities).toContain("last:glm-5.3-flash（role=last；");
-  expect(identities).toContain("incumbent:sparring-self（role=incumbent；");
-  expect(identities).toContain(
-    "source=archive:sparring-self/2026-01-01T00-00-00-009Z；scriptSha256=",
-  );
-  expect(identities.match(/scriptSha256=/g)).toHaveLength(4);
-  // 自指：显式标出「本席位上一场」且写出那一场的 runId。
-  expect(md).toContain("陪练 = 本席位上一场（`2026-01-01T00-00-00-009Z`）；本场与它不可直接比");
-});
-
-it("陪练：在位陪练指向别席位时不标自指，四份身份照旧列出", async () => {
-  const root = rootOf();
-  writeV3(root, {
-    slug: "sparring-other",
-    runId: "2026-01-05T00-00-00-002Z",
-    steps: [
-      { action: "evaluate", atMs: 0, harnessMs: 30 },
-      { action: "done", atMs: 1_000, harnessMs: 1 },
-    ],
-    logs: [1, 2].map((round) => ({
-      round,
-      kind: "converged",
-      responseConverged: true,
-      sendMs: 100,
-      usage: usageOf(1_000 + round * 100, 0),
-    })),
-    evaluateSteps: [1],
-    termination: "done",
-    grids: [
-      {
-        step: 1,
-        summary: gridSummaryOf({
-          incumbent: {
-            id: "incumbent:another-seat",
-            source: "archive:another-seat/2026-01-04T00-00-00-003Z",
-          },
-          scriptSha256: sha256Of(SCRIPT("candidate-0")),
-        }),
-      },
-    ],
-  });
-  const md = await markdownOf(root);
-  const sparring = sparringLinesOf(md);
-  expect(sparring.filter((line) => line.startsWith("- 陪练（"))).toHaveLength(1);
-  expect(sparring.join("\n")).toContain("incumbent:another-seat");
-  // 反例：在位指向别席位 → 不写「本席位上一场」。
-  expect(md).not.toContain("本席位上一场");
-});
-
-it("陪练：`id` 是本席位而 `source` 指向别家时不标自指（两个指针都得指本席位）", async () => {
-  // 两个字段说两件事：`id` 说「本席位」，`source` 说「另一家的档」。它们不可能同时为真，
-  // 而报告那句是一句**合取**的声称，所以这里选「不标」而不是「取第一个字段」（见
-  // `sparringSelfReferenceOf` 头注）。
-  const root = rootOf();
-  writeV3(root, {
-    slug: "sparring-mismatch",
-    runId: "2026-01-05T00-00-00-007Z",
-    steps: [
-      { action: "evaluate", atMs: 0, harnessMs: 30 },
-      { action: "done", atMs: 1_000, harnessMs: 1 },
-    ],
-    logs: [1, 2].map((round) => ({
-      round,
-      kind: "converged",
-      responseConverged: true,
-      sendMs: 100,
-      usage: usageOf(1_000 + round * 100, 0),
-    })),
-    evaluateSteps: [1],
-    termination: "done",
-    grids: [
-      {
-        step: 1,
-        summary: gridSummaryOf({
-          incumbent: {
-            id: "incumbent:sparring-mismatch",
-            source: "archive:another-seat/2026-01-04T00-00-00-003Z",
-          },
-          scriptSha256: sha256Of(SCRIPT("candidate-0")),
-        }),
-      },
-    ],
-  });
-  const md = await markdownOf(root);
-  // 四份身份照旧列出（不因自指不标就不读那一份）。
-  expect(sparringLinesOf(md).join("\n")).toContain("incumbent:sparring-mismatch");
-  expect(md).not.toContain("本席位上一场");
+  expect(identities.match(/scriptSha256=/g)).toHaveLength(3);
 });
 
 it("陪练：`plan` 缺席写「未记录」而不是异常", async () => {
@@ -469,7 +369,6 @@ it("陪练：`plan` 缺席写「未记录」而不是异常", async () => {
   });
   const md = await markdownOf(root);
   expect(md).toContain("陪练：未记录");
-  expect(md).not.toContain("本席位上一场");
 });
 
 it("陪练：`.grid.json` 不在盘上也写「未记录」", async () => {
@@ -516,51 +415,34 @@ it("陪练：两个候选各自那份 `.grid.json` 的身份都读得到", async
     evaluateSteps: [1, 3],
     termination: "done",
     grids: [
-      {
-        step: 1,
-        summary: gridSummaryOf({
-          incumbent: {
-            id: "incumbent:early-seat",
-            source: "archive:early-seat/2026-01-02T00-00-00-001Z",
-          },
-          scriptSha256: sha256Of(SCRIPT("candidate-0")),
-        }),
-      },
+      { step: 1, summary: gridSummaryOf({ scriptSha256: sha256Of(SCRIPT("candidate-0")) }) },
       {
         step: 3,
+        // 第二次评测跑的是另一张网格（图摘要不同 → `planSha256` 不同）。
         summary: gridSummaryOf({
-          incumbent: {
-            id: "incumbent:sparring-two",
-            source: "archive:sparring-two/2026-01-03T00-00-00-002Z",
-          },
           scriptSha256: sha256Of(SCRIPT("candidate-1")),
+          maps: [
+            { name: TRIAL_GRID_MAP_NAMES[0], sha256: "f".repeat(64) },
+            { name: TRIAL_GRID_MAP_NAMES[1], sha256: "d".repeat(64) },
+          ],
         }),
       },
     ],
   });
   const md = await markdownOf(root);
   const sparring = sparringLinesOf(md);
-  // 两候选各自一份：两组头 + 各四份身份。
+  // 两候选各自一份：两组头 + 各三份身份。
   expect(sparring.filter((line) => line.startsWith("- 陪练（"))).toHaveLength(2);
   expect(sparring.join("\n")).toContain("第 1 步候选");
   expect(sparring.join("\n")).toContain("第 3 步候选");
-  expect(sparring.join("\n")).toContain("incumbent:early-seat");
-  expect(sparring.join("\n")).toContain("incumbent:sparring-two");
-  // 只有第 3 步那份是自指。
-  expect(md).toContain("陪练 = 本席位上一场（`2026-01-03T00-00-00-002Z`）");
-  expect(md).not.toContain("本席位上一场（`2026-01-02T00-00-00-001Z`）");
+  // 两张网格不同 → 三份身份各排一遍（去重不会把第二份吞掉）。
+  expect(sparring.join("\n").match(/top:claude-opus-5-5（role=top；/g)).toHaveLength(2);
 });
 
-it("陪练：两份 `.grid.json` 逐字相同时四份身份不重列，但仍各自读过、自指照说", async () => {
+it("陪练：两份 `.grid.json` 逐字相同时身份不重列", async () => {
   const root = rootOf();
   // 真档（Luna 2026-11-19）的形状：两次提交用的是同一张网格（同一 `planSha256`）。
-  const shared = gridSummaryOf({
-    incumbent: {
-      id: "incumbent:sparring-same",
-      source: "archive:sparring-same/2026-01-02T00-00-00-001Z",
-    },
-    scriptSha256: sha256Of(SCRIPT("candidate-0")),
-  });
+  const shared = gridSummaryOf({ scriptSha256: sha256Of(SCRIPT("candidate-0")) });
   writeV3(root, {
     slug: "sparring-same",
     runId: "2026-01-05T00-00-00-006Z",
@@ -586,32 +468,23 @@ it("陪练：两份 `.grid.json` 逐字相同时四份身份不重列，但仍�
   });
   const md = await markdownOf(root);
   const sparring = sparringLinesOf(md);
-  // 两个候选各自一份条目（两份文件都读过），但四份身份只排一遍。
+  // 两个候选各自一份条目（两份文件都读过），但身份只排一遍。
   expect(sparring.filter((line) => line.startsWith("- 陪练（"))).toHaveLength(2);
   expect(sparring.join("\n")).toContain("与第 1 步候选逐字相同");
   expect(sparring.join("\n").match(/top:claude-opus-5-5（role=top；/g)).toHaveLength(1);
-  // 去重不影响自指：两份都是自指，各说一句。
-  expect(md).toContain("陪练 = 本席位上一场（`2026-01-02T00-00-00-001Z`）");
-  expect(md.match(/本席位上一场/g)).toHaveLength(2);
 });
 
 it("陪练：去重比的是首次出现的那一份，不是上一份", async () => {
   const root = rootOf();
   // 三候选：第 1、5 步同一张网格，中间第 3 步换了一张。第二份条目的步号必须指得到第 1 步：
   // 说「与上一份相同」在这里是假话——上一份恰好是那张不一样的。
-  const shared = gridSummaryOf({
-    incumbent: {
-      id: "incumbent:sparring-gap",
-      source: "archive:sparring-gap/2026-01-02T00-00-00-001Z",
-    },
-    scriptSha256: sha256Of(SCRIPT("candidate-0")),
-  });
+  const shared = gridSummaryOf({ scriptSha256: sha256Of(SCRIPT("candidate-0")) });
   const other = gridSummaryOf({
-    incumbent: {
-      id: "incumbent:other-seat",
-      source: "archive:other-seat/2026-01-02T00-00-00-002Z",
-    },
     scriptSha256: sha256Of(SCRIPT("candidate-1")),
+    maps: [
+      { name: TRIAL_GRID_MAP_NAMES[0], sha256: "f".repeat(64) },
+      { name: TRIAL_GRID_MAP_NAMES[1], sha256: "d".repeat(64) },
+    ],
   });
   writeV3(root, {
     slug: "sparring-gap",
@@ -643,8 +516,8 @@ it("陪练：去重比的是首次出现的那一份，不是上一份", async (
   const sparring = sparringLinesOf(md).join("\n");
   expect(sparring).toContain("与第 1 步候选逐字相同");
   expect(sparring).not.toContain("与第 3 步候选逐字相同");
-  // 中间那份自己的四份身份照旧列出（它是那一格唯一的分家）。
-  expect(sparring).toContain("incumbent:other-seat");
+  // 中间那份自己的身份照旧列出（它是那一格唯一的分家）。
+  expect(sparring.match(/top:claude-opus-5-5（role=top；/g)).toHaveLength(2);
 });
 
 // ── 步级度量 ──────────────────────────────────────────────────────────────────
@@ -1012,13 +885,17 @@ it("v1 旧档（入库 fixture）：没有步列，日志行里的结果侧 kind
   expect(md).not.toContain("## 步级分位");
 });
 
-it("v2 旧档（入库 fixture）：照旧读出，且渲染格式与非 v3 档一致", () => {
+it("v2 旧网格档（入库 fixture）：明着拒读并指名是计划形状——不静默当「差不多对」", () => {
+  // 这份副本冻在**四陪练 × 32 场**的网格规则上（含在位那一席）。计划形状升到三陪练 × 8 场之后，
+  // 它按当前口径重建不出来：`readTrialPlan` 在形状层就拒（版本 + `comboIndex` 都不再合法）。
+  // 拒读不是丢数据——它把「这份档属于另一条规则」说成一个可定位的事实，而不是让它带着旧口径
+  // 混进当前的分数分列里。
   const root = copyFixture("legacy-v2-grid-selection");
-  const [report] = readArchiveReports(root);
-  expect(report?.shape.archiveSchemaVersion).toBe("legacy");
-  expect(report?.steps).toBeNull();
-  expect(report?.shape.termination).toBeNull();
-  expect(report?.contamination).toBeNull();
+  const issues: { source: string; reason: string }[] = [];
+  const reports = readArchiveReports(root, { onReadIssue: (issue) => issues.push(issue) });
+  expect(reports).toEqual([]);
+  expect(issues).toHaveLength(1);
+  expect(issues[0]?.reason).toContain("无法生成摘要");
 });
 
 it("零步失败档（steps: []）：不渲染步列，也不把零步读成「缺数据」", async () => {

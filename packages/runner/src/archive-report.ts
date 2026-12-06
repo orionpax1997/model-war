@@ -31,8 +31,6 @@ import {
   SELECTION_VERSION,
   TRIAL_PLAN_JSON_SHAPE,
   TRIAL_GRID_SUMMARY_SUFFIX,
-  TRIAL_SCRIPT_ID_SEPARATOR,
-  TRIAL_SUBSTITUTE_SOURCE_SUFFIX,
   type ArchiveOptimization,
   type ArchiveOptimizationCandidateAgent,
   type ArchiveSelection,
@@ -92,7 +90,7 @@ import {
 /**
  * 选拔候选的分数投影：v1 把总分 / 均分 / 分母摊在候选自己身上，v2 / v3 把它们收进 `score`
  * （生成阶段那张网格的分数）。**三版的分数口径不同**（v1 = 选拔自有的 12 场单图；
- * v2 / v3 = 生成阶段 32 场网格的读数），所以它只是一处「选拔读数」，不进三类分数分列，
+ * v2 / v3 = 生成阶段那张网格的读数），所以它只是一处「选拔读数」，不进三类分数分列，
  * 分列见 `ReportCandidateScores`。
  */
 const selectionCandidateScoreOf = (
@@ -207,7 +205,7 @@ const sameScoreReading = (a: ReportScoreReading, b: ReportScoreReading): boolean
  * 三类分数分列：生成阶段 / 选拔复算 / 赛季，一个候选一行。
  *
  * 三者**不互相替代**：
- * - 生成阶段分数（v2 才有）= 生成阶段跑的那张网格的平均名次积分，分母 32；
+ * - 生成阶段分数（v2 才有）= 生成阶段跑的那张网格的平均名次积分，分母 = 计划场数；
  * - 选拔复算读数 = 独立子进程重跑同一张网格得到的分数，只作校验（装载期已强制逐位相同）；
  * - 赛季分数属赛季报告口径（`runs/` 的排名），归档报告恒写**不适用**，不用上面两类冒充。
  * v1 历史档没有网格分数，所以它的生成阶段写不适用、选拔读数就是它自己的 12 场口径。
@@ -242,32 +240,24 @@ const candidateScoresOf = (
 };
 
 /**
- * 网格计划 → 报告投影（不搬 32 场明文）。
+ * 网格计划 → 报告投影（不搬逐场明文）。
  *
- * 「跟谁打」= `scripts` + 每个组合的 `sitOut`；「坐哪」= 每个组合的 `candidateSeats`；
- * 「哪张图」= `maps` 与每个组合的 `maps`。逐场细节（哪个种子、哪一号位）以 `source` 指向的
- * 计划正文为准——报告不复写一份。
+ * 「跟谁打」= `scripts`（三份，每场都在座）；「哪张图、坐哪、覆盖哪几场」= `coverage`；
+ * 逐场细节（哪个种子、哪一号位）以 `source` 指向的计划正文为准——报告不复写一份。
  */
 const gridPlanReportOf = (plan: TrialPlan, source: string): ReportGridPlan => {
-  const scriptIds = plan.scripts.map((script) => script.id);
-  const combos = [...new Set(plan.matches.map((match) => match.comboIndex))]
-    .sort((a, b) => a - b)
-    .map((comboIndex) => {
-      const matches = plan.matches.filter((match) => match.comboIndex === comboIndex);
-      // 轮空的是「四份身份里这个组合一次也没上场的那个」；对不上就不猜。
-      const seated = new Set(matches.flatMap((match) => match.seats));
-      const absent = scriptIds.filter((id) => !seated.has(id));
-      return {
-        comboIndex,
-        sitOut: absent.length === 1 ? absent[0]! : null,
-        firstMatchIndex: Math.min(...matches.map((match) => match.matchIndex)),
-        matchCount: matches.length,
-        candidateSeats: [...new Set(matches.map((match) => match.candidateSeat))].sort(
-          (a, b) => a - b,
-        ),
-        maps: [...new Set(matches.map((match) => match.map))],
-      };
-    });
+  // 分组维度是地图（`plan.maps` 的顺序），不按「组合」：对手集合不轮换，没有组合这一维。
+  const coverage = plan.maps.map((map) => {
+    const matches = plan.matches.filter((match) => match.map === map.name);
+    return {
+      map: map.name,
+      firstMatchIndex: Math.min(...matches.map((match) => match.matchIndex)),
+      matchCount: matches.length,
+      candidateSeats: [...new Set(matches.map((match) => match.candidateSeat))].sort(
+        (a, b) => a - b,
+      ),
+    };
+  });
   return {
     kind: "grid",
     version: plan.version,
@@ -282,7 +272,7 @@ const gridPlanReportOf = (plan: TrialPlan, source: string): ReportGridPlan => {
       source: from,
       scriptSha256,
     })),
-    combos,
+    coverage,
   };
 };
 
@@ -403,7 +393,7 @@ export type ReportScoreReading =
 /**
  * 每个候选一行：身份 + 同字节复用来源 + **三类分数分列**（互不替代）。
  *
- * - `generation`：生成阶段那张网格的平均名次积分（分母 32，来自 `optimization.candidates[].score`）。
+ * - `generation`：生成阶段那张网格的平均名次积分（分母 = 计划场数，来自 `optimization.candidates[].score`）。
  * - `selection`：选拔独立子进程全量复算的读数，**只作校验**，不是第二个排名依据。
  *   v2 的 `agreement` 恒为 `identical`（装载期已逐位比对）；v1 历史档没有网格分数，写 `unavailable`。
  * - `season`：属赛季报告口径（`runs/` 的赛季排名），归档报告不得用上面任一类冒充，恒写不适用。
@@ -439,14 +429,14 @@ export type ReportPlanScript = {
  * 一个候选**旁挂网格汇总**（`<观测文件>.grid.json`）里的陪练身份。
  *
  * ── 为什么报告要去读旁挂件 ──
- * v3 分步档的优化段不装计划，于是「这 32 场跟谁打」在存档 `meta`
+ * v3 分步档的优化段不装计划，于是「这几场跟谁打」在存档 `meta`
  * 里根本没有。但执行器跑每一次 `evaluate` 都把整份计划写在了观测文件旁的 `.grid.json` 里
  * （`packages/gen/src/trial-grid.ts`）：报告只**读**它，不新增采集、不改档案形状。
  *
  * ── 只记录不裁决 ──
- * 跨会话分数可不可比是 A2 的事。这里只回答三件事：跟谁打（四份身份）、计划是哪一份
- * （`planSha256`）、在位那份是不是**本席位自己的上一场**。最后一条不自带走：`selfReference`
- * 只在两个条件同时成立时非 `null`（见 `sparringSelfReferenceOf`）。
+ * 跨会话分数可不可比是 A2 的事。这里只回答两件事：跟谁打（三份身份）、计划是哪一份
+ * （`planSha256`）。对手集合是钉死的那三份，每场都在座，所以这里没有「谁轮空」「谁代位」
+ * 这两种话——曾经那一格（在位 = 本席位自己的上一场）随在位档一起消失。
  */
 export type ReportCandidateSparring = {
   /** 这条证据属于哪个候选（v3 里就是那次 `evaluate` 的步号）。 */
@@ -456,44 +446,33 @@ export type ReportCandidateSparring = {
   /** 计划摘要；读不到时 `null`。 */
   readonly planSha256: string | null;
   /**
-   * 四份陪练身份（`id` / `role` / `source` / `scriptSha256`）；**`null` = 读不到**。
+   * 陪练身份（`id` / `role` / `source` / `scriptSha256`）；**`null` = 读不到**。
    *
    * 文件不在 / 没有 `plan` / 形状不合，一律是 `null`——渲染成「未记录」，不猜、不抛。
    */
   readonly scripts: readonly ReportPlanScript[] | null;
-  /** 自指：在位陪练就是本席位的上一场冻结存档。 */
-  readonly selfReference: ReportSparringSelfReference | null;
-};
-
-/** 「陪练 = 本席位上一场」的那一场：席位与运行标识（两个都进报告，不只看 runId）。 */
-export type ReportSparringSelfReference = {
-  readonly slug: string;
-  readonly runId: string;
 };
 
 /**
- * 一个「轮空一份陪练」组合的覆盖范围。
+ * 一张图在计划里的覆盖范围。
  *
- * 报告**不搬 32 场明文**：计划正文就在 `ReportGridPlan.source` 指向的存档里；这里只给
- * 「跟谁打、坐哪、哪张图」的直读摘要（组合 → 谁轮空 / 哪几张图 / 覆盖哪几场）。
+ * 报告**不搬逐场明文**：计划正文就在 `ReportGridPlan.source` 指向的存档里；这里只给
+ * 「哪张图、坐过哪几个座位、覆盖哪几场」的直读摘要。分组维度是**地图**而不是「陪练组合」：
+ * 三份对手每场都在座，没有组合可轮换，剩下的那张可分的表只有图。
  */
-export type ReportPlanCombo = {
-  readonly comboIndex: number;
-  /** 该组合里一次也没上场的那份陪练 id；与四份身份对不上时 `null`（不猜）。 */
-  readonly sitOut: string | null;
-  /** 该组合的第一场与场数；逐场座位/种子/地图以计划正文为准。 */
+export type ReportPlanCoverage = {
+  readonly map: string;
+  /** 这张图的第一场与场数；逐场座位/种子以计划正文为准。 */
   readonly firstMatchIndex: number;
   readonly matchCount: number;
-  /** 该组合里候选坐过的座位（升序；v2 恒为 0/1/2/3）。 */
+  /** 这张图里候选坐过的座位（升序；满网格恒为 0/1/2/3）。 */
   readonly candidateSeats: readonly number[];
-  /** 该组合跑过的图名（顺序即计划顺序）。 */
-  readonly maps: readonly string[];
 };
 
 /**
- * 网格计划（v2）的报告投影。
+ * 网格计划的报告投影。
  *
- * 四份陪练身份、两张图、计划版本与 `planSha256` 都在这里；`source` 是计划正文在档里的
+ * 三份陪练身份、两张图、计划版本与 `planSha256` 都在这里；`source` 是计划正文在档里的
  * JSON 指针（`<记录来源>#optimization.plan` 或 `#selection.plan`），复现就从那里读。
  */
 export type ReportGridPlan = {
@@ -507,7 +486,7 @@ export type ReportGridPlan = {
   readonly seeds: readonly number[];
   readonly maps: readonly ReportPlanMap[];
   readonly scripts: readonly ReportPlanScript[];
-  readonly combos: readonly ReportPlanCombo[];
+  readonly coverage: readonly ReportPlanCoverage[];
 };
 
 /**
@@ -549,7 +528,7 @@ export type ArchiveReport = {
   readonly frozenCandidate: ReportCandidate | null;
   readonly selection: {
     /**
-     * 选拔记录版本：1 = 历史档（12 场 / 三基准 / 单图），2 = 评测网格（32 场 / 四陪练 / 两图），
+     * 选拔记录版本：1 = 历史档（12 场 / 三基准 / 单图），2 = 评测网格（计划场数 / 三陪练 / 两图），
      * 3 = 分步形态（同一张网格，但胜者指向**候选序里的某一位**而不是某个阶段）。
      * 计划口径按 `plan.kind` 分流，且**不互相冒充**（见 `ReportGridPlan` / `ReportLegacySelectionPlan`）。
      *
@@ -1076,7 +1055,7 @@ const observationsOf = (
 };
 
 /**
- * 网格汇总（`.grid.json`）里的计划 → 那 32 场跟谁打。
+ * 网格汇总（`.grid.json`）里的计划 → 那几场跟谁打。
  *
  * ── 只读，不改形状 ──
  * 文件就在候选观测文件旁边（`<观测文件>.grid.json`，见 `trial-grid.ts` 的落点约定与
@@ -1088,7 +1067,7 @@ const observationsOf = (
  * 「大概是谁」——那会把 A2 要判断的事提前变成一个编造的事实。
  *
  * ── 为什么只对 v3 读 ──
- * v1 / v2 的计划本来就在 `meta` 里（`optimization.plan`），那一节已经把四份身份列出来了；
+ * v1 / v2 的计划本来就在 `meta` 里（`optimization.plan`），那一节已经把陪练身份列出来了；
  * 再到旁挂件读一遍就是第二个家。v3 的优化段不装计划，旁挂件是唯一处——这一节
  * 只补那个缺口。
  */
@@ -1108,7 +1087,6 @@ const candidateSparringOf = (options: {
     source,
     planSha256: null,
     scripts: null,
-    selfReference: null,
   } as const;
   let text: string;
   try {
@@ -1140,76 +1118,6 @@ const candidateSparringOf = (options: {
     ...reading,
     planSha256: parsed.planSha256,
     scripts,
-    selfReference: sparringSelfReferenceOf({
-      scripts,
-      model: options.model,
-      runId: options.runId,
-    }),
-  };
-};
-
-/**
- * 自指判据：这一场的在位陪练是不是**本席位自己的上一场**。
- *
- * 三个条件同时成立才标（差一个就不标——宁可不说，也不说错）：
- * 1. `incumbent:<slug>` 的 `<slug>` 等于档案所属席位（`archive/<slug>/` 一级目录名）；
- * 2. 来源 `archive:<slug>/<runId>` 里的 `runId` 不是本档的 `runId`（它是「上一场」，不是「本场」）；
- * 3. 来源的 `<slug>` 也等于档案所属席位。
- *
- * ── 为何第 3 条比票面更严，以及为何不改成票面那两条 ──
- * 票写的是「`incumbent:<slug>` 的 slug 是本席位，且 `source` 的 runId 不同于本档」。但那句话
- * 把「陪练是谁的上一场」这句话拆给了两个字段各说一半：运行时报告的标题是「陪练 = 本席位上一场」，
- * 这是一个**合取命题**，而它的真假要由两个独立的指针都指向本席位才能成立。
- *
- * 两个字段不一致时（`id` 说 `incumbent:gpt-6-luna`、`source` 说 `archive:hy4-flash/<runId>`），
- * 只有一个解释：计划装配时一处用了本席位、另一处用了别的档（代位、手改、或写盘时的一个 bug）。
- * 此时只读一个字段会**凭空造出一条声称**：说「你家上一场」——而可核的那个指针指着别家。
- * 那个代价不是渲染难看，是 A2 拿这一行去判「能不能跨会话比」。所以这里选「不猜」：
- * 两处都说本席位才标，一处说了就当作「未记录」（渲染仍然出四份身份，只是不附那句自指注）。
- *
- * 这也解释了两侧为何都不因为这个加固而变松：它只会**少标**不会多标；而票真正要防的那个
- * 误读（自家上一场被当成能力提升）在正常档上两处本就一致——加固只是把「两处不一致时怎么办」
- * 定成一个有理由的答案，不再是隐含的「取第一个字段」。
- *
- * 代位（`#substitute`）的 slug 是另一份档，所以它天然不会命中；它的 `source` 仍然是
- * `archive:` 开头，所以这里不靠前缀排除，靠 slug 不等。
- */
-const sparringSelfReferenceOf = (options: {
-  readonly scripts: readonly ReportPlanScript[];
-  readonly model: string;
-  readonly runId: string;
-}): ReportSparringSelfReference | null => {
-  const incumbent = options.scripts.find((script) => script.role === "incumbent");
-  if (incumbent === undefined) return null;
-  const separator = incumbent.id.indexOf(TRIAL_SCRIPT_ID_SEPARATOR);
-  if (separator === -1) return null;
-  const idSlug = incumbent.id.slice(separator + TRIAL_SCRIPT_ID_SEPARATOR.length);
-  if (idSlug !== options.model) return null;
-  const from = archiveSourceOf(incumbent.source);
-  if (from === null || from.slug !== options.model) return null;
-  if (from.runId === options.runId) return null;
-  return { slug: options.model, runId: from.runId };
-};
-
-/**
- * 来源指针的读法：`archive:<slug>/<runId>`（代位带 `#substitute` 后缀）。
- *
- * 形态对不上就交回 `null`——这个函数只服务于「上一场」那一条判断，没有第二种容错语义。
- */
-const archiveSourceOf = (
-  source: string,
-): { readonly slug: string; readonly runId: string } | null => {
-  const prefix = "archive:";
-  if (!source.startsWith(prefix)) return null;
-  const rest = source.slice(prefix.length);
-  const withoutSubstitute = rest.endsWith(TRIAL_SUBSTITUTE_SOURCE_SUFFIX)
-    ? rest.slice(0, -TRIAL_SUBSTITUTE_SOURCE_SUFFIX.length)
-    : rest;
-  const slash = withoutSubstitute.lastIndexOf("/");
-  if (slash <= 0 || slash === withoutSubstitute.length - 1) return null;
-  return {
-    slug: withoutSubstitute.slice(0, slash),
-    runId: withoutSubstitute.slice(slash + 1),
   };
 };
 
@@ -1916,7 +1824,7 @@ const readRecord = (
                 .length * selection.plan.matchesPerCandidate,
             rulesetSha256: selection.plan.rulesetSha256,
             sandboxRuntimeHash: selection.plan.sandboxRuntimeHash,
-            // 选拔计划本身（不搬 32 场明文）：v2 / v3 = 生成阶段那张网格，v1 = 12 场单图。
+            // 选拔计划本身（不搬逐场明文）：v2 / v3 = 生成阶段那张网格，v1 = 12 场单图。
             plan: isLegacySelection(selection)
               ? legacySelectionPlanReportOf(selection.plan, `${source}#selection.plan`)
               : gridPlanReportOf(selection.plan, `${source}#selection.plan`),
@@ -2077,16 +1985,16 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
     `- 生成阶段计划：v${plan.version}；planSha256=${plan.planSha256}；每候选场数=${plan.matchesPerCandidate}；正文 ${escape(plan.source)}（逐场座位/种子/地图从那里读，本报告不搬明文）`,
     `- 地图（${plan.maps.length} 张）：${plan.maps.map((map) => `${escape(map.name)}=${map.sha256}`).join("；")}`,
     `- 陪练身份（${plan.scripts.length} 份）：${plan.scripts.map(renderPlanScript).join("；")}`,
-    `- 组合（${plan.combos.length}）：${plan.combos
+    `- 每图覆盖（${plan.coverage.length} 张）：${plan.coverage
       .map(
-        (combo) =>
-          `组合 ${combo.comboIndex} 轮空 ${combo.sitOut === null ? "null" : escape(combo.sitOut)}；候选座位 ${combo.candidateSeats.join("/")}；图 ${combo.maps.map(escape).join("/")}；场次 ${combo.firstMatchIndex}–${combo.firstMatchIndex + combo.matchCount - 1}`,
+        (entry) =>
+          `图 ${escape(entry.map)}；候选座位 ${entry.candidateSeats.join("/")}；场次 ${entry.firstMatchIndex}–${entry.firstMatchIndex + entry.matchCount - 1}`,
       )
       .join("；")}`,
     `- 逐场种子：${renderSeeds(plan.seeds)}`,
   ];
   /**
-   * 陪练一节（v3）：计划不进 `meta`，四份身份只在候选旁挂的 `.grid.json` 里。
+   * 陪练一节（v3）：计划不进 `meta`，三份身份只在候选旁挂的 `.grid.json` 里。
    *
    * ── 为什么每候选一组，而不是合并成一份 ──
    * v3 每次 `evaluate` 各跑一张网格，各自那份旁挂件才是那一次的证据（真档里两次提交之间可能
@@ -2095,8 +2003,8 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
    *
    * ── 为何又去重，与**谁**比 ──
    * 真档（`archive/gpt-6-luna/2026-11-19T01-33-42-820Z`）两个候选的两份 `.grid.json` 是**逐字
-   * 相同**的（同一 `planSha256`）：把那四行再排一遍只会让人以为两次评测的对手变了。所以
-   * 逐字相同的就写「与第 N 步候选逐字相同」，不重复四份身份——但两个候选各自的文件仍是
+   * 相同**的（同一 `planSha256`）：把那三行再排一遍只会让人以为两次评测的对手变了。所以
+   * 逐字相同的就写「与第 N 步候选逐字相同」，不重复那几份身份——但两个候选各自的文件仍是
    * 分开读的（上一条的那句话只有在两份都读过之后才能说得出来）。
    *
    * 比对的是**首次出现的那一份**，不是「上一份」：三份档里若第 1、3 份同、第 2 份不同，
@@ -2125,22 +2033,12 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
         sameAs.planSha256 === reading.planSha256
       ) {
         lines.push(
-          `- 陪练（第 ${reading.protocolRound} 步候选，${where}）：与第 ${sameAs.protocolRound} 步候选逐字相同（同一张网格，四份身份不重列）`,
+          `- 陪练（第 ${reading.protocolRound} 步候选，${where}）：与第 ${sameAs.protocolRound} 步候选逐字相同（同一张网格，身份不重列）`,
         );
-        // 去重只去「四份身份」那几行；自指是**这一份**自己的判定，仍单独说一句。
-        if (reading.selfReference !== null)
-          lines.push(
-            `  - **陪练 = 本席位上一场（\`${reading.selfReference.runId}\`）；本场与它不可直接比**`,
-          );
         continue;
       }
       lines.push(`- 陪练（第 ${reading.protocolRound} 步候选，${where}）：`);
       for (const script of reading.scripts) lines.push(`  - ${renderPlanScript(script)}`);
-      // 自指单独一行：它不是第四份身份的注，而是「这一场的分数不能当能力提升读」那句。
-      if (reading.selfReference !== null)
-        lines.push(
-          `  - **陪练 = 本席位上一场（\`${reading.selfReference.runId}\`）；本场与它不可直接比**`,
-        );
       first ??= reading;
     }
     return lines;
@@ -2412,7 +2310,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
        * 回答「`raw` 是空串的那一步到底干了什么」——逐字字节读不出人话，而解析值又不能拿来
        * 充当「发回去的那串」；两个都给，读者才看得出它们在哪里分岔。
        *
-       * 只有 `bash` 那一档有 `command`（其余四个工具不收参数），所以那一格缺席时不渲染半边。
+       * 只有 `bash` 那一档有 `command`（其余工具都不带这一格，`write`/`edit` 的内容也不进档案形状），所以那一格缺席时不渲染半边。
        * v3 档没有 `toolCall`（那时还没有工具调用信封），整节不渲染。
        */
       const calls = steps.entries.filter((step) => step.toolCall !== null);
@@ -2511,7 +2409,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
         `- 选拔计划：v${plan.version}；planSha256=${selection.planSha256}；每候选场数=${plan.matchesPerCandidate}；正文 ${escape(plan.source)}`,
         ...(plan.kind === "grid"
           ? [
-              "- 选拔计划口径：评测网格（四陪练 × 四座位 × 两图），与生成阶段计划逐字相同；陪练身份、地图与组合见上节，这里不重列",
+              "- 选拔计划口径：评测网格（三陪练 × 四座位 × 两图），与生成阶段计划逐字相同；陪练身份与地图见上节，这里不重列",
             ]
           : [
               `- 地图（1 张）：${escape(plan.map.name)}=${plan.map.sha256}`,

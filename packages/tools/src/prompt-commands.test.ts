@@ -23,8 +23,11 @@ import { expect, it } from "vitest";
 import {
   BINARY_GROUP_HEADING,
   HOST_TOOL_GROUP_HEADING,
-  absentToolFindings,
+  closedWorldFindings,
   commandListFindings,
+  SEGMENT_PREFIX_SOURCE,
+  compositeExitFindings,
+  segmentPrefixOf,
   derivedBinaries,
   listedCommands,
 } from "./prompt-commands.ts";
@@ -42,7 +45,7 @@ const TEMPLATE = [
   "",
   "- `check` — 检查当前脚本。",
   "",
-  "没有 `awk`,也没有 `sleep`:要等一会儿用 `read -t 1 </dev/null`。",
+  "清单外一律 `command not found`,别试;要等一会儿用 `read -t 1 </dev/null`。",
 ].join("\n");
 
 const BINARIES = ["bash", "sed"];
@@ -86,7 +89,7 @@ it("分组标题换词:红在标题上,而不是报一堆「沙箱里有而清�
 
 it("两组集合相等时绿", () => {
   expect(commandListFindings(TEMPLATE, BINARIES)).toEqual([]);
-  expect(absentToolFindings(TEMPLATE)).toEqual([]);
+  expect(closedWorldFindings(TEMPLATE)).toEqual([]);
 });
 
 it("常量里加了、文案没加:红并点名那个命令", () => {
@@ -126,16 +129,100 @@ it("同一个命令写两遍:红", () => {
   expect(red(findings)).toContain("不止一次");
 });
 
-it("缺项说明与替代写法:删掉那句话即红,删掉 `read -t` 也红", () => {
+it("闭集声明与替代写法:删掉那句话即红,删掉 `read -t` 也红", () => {
   const withoutSentence = TEMPLATE.split("\n")
-    .filter((line) => !line.startsWith("没有 "))
+    .filter((line) => !line.includes("command not found"))
     .join("\n");
-  const missing = absentToolFindings(withoutSentence);
-  // 一句话同时说清 awk、sleep 与 read -t:删了它,两条各报一次,替代写法那一条也报。
-  expect(missing.length).toBe(3);
-  expect(red(missing)).toContain("awk");
-  expect(red(missing)).toContain("sleep");
+  const missing = closedWorldFindings(withoutSentence);
+  // 一句话同时说清闭集与替代写法:删了它,两条各报一次。
+  expect(missing.length).toBe(2);
+  expect(red(missing)).toContain("command not found");
 
   const withoutAlternative = TEMPLATE.replace("`read -t 1 </dev/null`", "别的方式");
-  expect(red(absentToolFindings(withoutAlternative))).toContain("read -t");
+  expect(red(closedWorldFindings(withoutAlternative))).toContain("read -t");
+});
+
+it("点名某一件「缺」什么就红:缺项是不可枚举的差集,点名两个等于教它接着猜第三个", () => {
+  // 反面:从前这条判据**要求**散文点名 `awk` / `sleep` 不存在,于是它暗示「缺项是一份可数的
+  // 差集」——模型接着猜第三个(`cut` / `sort` / `find` 都在真档里撞过 127)。
+  const named = `${TEMPLATE}\n没有 \`awk\`,也没有 \`sleep\`:换个写法算。`;
+  const findings = closedWorldFindings(named);
+  expect(findings).toHaveLength(2);
+  expect(red(findings)).toContain("awk");
+  expect(red(findings)).toContain("sleep");
+  // 诊断要说清「改写成闭集声明」,而不是「补上第三个名字」。
+  expect(red(findings)).toContain("闭集");
+});
+
+// ── 复合命令的退出码与分段回显:首条消息要把那三件事说清 ────────────────
+//
+// 沙箱侧已经补上了分段回显(`sandbox/argv.ts` 的 `segmentWrapper`),但模型读不到那段代码:
+// 它只能从首条消息里学到那行是什么、`k` 是什么,以及整串退出码仍取最后一条。
+// 三件事各自可单独被删,所以各报一条。
+
+/** 被引用的真前缀(与 `argv.ts` 的常量同一串;这里手写一份是测试自己的夹具,不是真源)。 */
+const PREFIX = "[分段]";
+
+/** 一份带三句可观测性说明的模板:与真模板同形。 */
+const WITH_COMPOSITE_EXIT = TEMPLATE.replace(
+  "- `bash` — 命令串的执行者。",
+  "- `bash` — 命令串的执行者:stderr 里有 `[分段] 第 k 处失败 (…) 退 N`,k 是第几处失败、" +
+    "不是原文行号。整串退出码仍取最后一条命令的。链尾 `grep` 没命中时 `exit 1` " +
+    "不代表前面那半重写失败了。",
+);
+
+it("复合命令可观测:三句都在时绿", () => {
+  expect(compositeExitFindings(WITH_COMPOSITE_EXIT, PREFIX)).toEqual([]);
+});
+
+it("复合命令可观测:删掉「分段回显的形状」即红,并点名前缀与 k 的读法", () => {
+  // 分段行存在而散文没写:模型不认识那行,会把它当成别人的错。
+  const withoutSegments = WITH_COMPOSITE_EXIT.replace(
+    "stderr 里有 `[分段] 第 k 处失败 (…) 退 N`,k 是第几处失败、不是原文行号。",
+    "",
+  );
+  const findings = compositeExitFindings(withoutSegments, PREFIX);
+  expect(findings).toHaveLength(1);
+  expect(red(findings)).toContain("分段");
+  expect(red(findings)).toContain("第 k 处失败");
+});
+
+it("复合命令可观测:删掉「退出码取自最后一条」即红,并点名 `bash -c` 那一步", () => {
+  const withoutLast = WITH_COMPOSITE_EXIT.replace("整串退出码仍取最后一条命令的。", "");
+  const findings = compositeExitFindings(withoutLast, PREFIX);
+  expect(findings).toHaveLength(1);
+  expect(red(findings)).toContain("最后一条");
+  // 诊断要指得到那一步的执行形状,否则人会去改沙箱执行器。
+  expect(red(findings)).toContain("bash -c");
+});
+
+it("复合命令可观测:删掉「尾链 grep 不代表失败」即红(s60)", () => {
+  const withoutGrep = WITH_COMPOSITE_EXIT.replace("不代表前面那半重写失败了", "");
+  const findings = compositeExitFindings(withoutGrep, PREFIX);
+  expect(findings).toHaveLength(1);
+  expect(red(findings)).toContain("grep");
+  expect(red(findings)).toContain("s60");
+});
+
+it("复合命令可观测:三句全删时报三条(不是一句正则合成一条)", () => {
+  expect(compositeExitFindings(TEMPLATE, PREFIX)).toHaveLength(3);
+});
+
+it("复合命令可观测:散文写的不是真前缀时红(改名不能静默放过)", () => {
+  // 前缀的真源是 `SEGMENT_REPORT_PREFIX`。手抄一份就会在改名后分叉:散文说旧名字、回显打新名字。
+  const renamed = compositeExitFindings(WITH_COMPOSITE_EXIT, "[seg]");
+  expect(renamed).toHaveLength(1);
+  expect(red(renamed)).toContain("[seg]");
+});
+
+it("复合命令可观测:取不到前缀常量时红(没判定的绿比红更贵)", () => {
+  const findings = compositeExitFindings(WITH_COMPOSITE_EXIT, undefined);
+  expect(findings).toHaveLength(1);
+  expect(red(findings)).toContain(SEGMENT_PREFIX_SOURCE);
+});
+
+it("分段前缀的读取:从源码文本里取到常量,取不到时交回 undefined", () => {
+  // 取法是「读源码文本」而不是 import(零构建纪律,同 `gate:rootfs` 的 `sandboxRootfsConstantsFrom`)。
+  expect(segmentPrefixOf('export const SEGMENT_REPORT_PREFIX = "[分段]";')).toBe("[分段]");
+  expect(segmentPrefixOf("const OTHER = 1;")).toBeUndefined();
 });

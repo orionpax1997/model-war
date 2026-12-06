@@ -92,6 +92,7 @@ import { harnessIdentity } from "./agent/identity.js";
 import { AGENT_MAX_STEPS, AGENT_TOTAL_WALL_CLOCK_MS, WallClockExhausted } from "./agent/limits.js";
 import { createBudgetClock } from "./agent/budget-clock.js";
 import { runAgentSession, type AgentLoopResult } from "./agent/loop.js";
+import { BASH_GUARD_EXIT_CODE, guardBash, type BashGuardVerdict } from "./agent/bash-guard.js";
 import { sandbox } from "./agent/sandbox/index.js";
 import { createCheckService } from "./agent/host/check-service.js";
 import {
@@ -368,6 +369,8 @@ const observeServices = (options: {
     evaluate: async (request: {
       readonly workspaceDir: string;
       readonly call: number;
+      /** `evaluate` 的会话上限(dispatcher 执行的那个数);服务用它拼「第 N/M 次」。 */
+      readonly limit: number;
       readonly step: number;
     }) => {
       let outcome: Awaited<ReturnType<typeof evaluate>>;
@@ -375,6 +378,7 @@ const observeServices = (options: {
         outcome = await evaluate({
           workspaceDir: request.workspaceDir,
           call: request.call,
+          limit: request.limit,
           // 步号由执行器请求带进来(dispatcher 把它绑进这一步的应答端),不经过任何槽。
           step: request.step,
         });
@@ -400,13 +404,13 @@ const observeServices = (options: {
 };
 
 /**
- * 把执行器接到两条路上:**`bash` 去沙箱,其余四个去宿主**。
+ * 把执行器接到两条路上:**`bash` 去沙箱,其余六个去宿主**。
  *
  * ── 分流只按工具名,不按任何字节的形状 ──
  *
  * `bash` 那一步 = 一次 `sandbox.run`,整条命令串原样交给一次 `bash -c`(宿主不切块:手工切块与
- * `for … done` 的收尾撞车)。`check` / `probe` / `evaluate` / `finish` 一步 = 一次
- * `tools.dispatch`:它们**不在沙箱里**,沙箱里连这三个名字都没有。旧世界那条「薄壳经 fd 3
+ * `for … done` 的收尾撞车)。`write` / `edit` / `check` / `probe` / `evaluate` / `finish` 一步 = 一次
+ * `tools.dispatch`:它们**不在沙箱里**,沙箱里连这六个名字都没有。旧世界那条「薄壳经 fd 3
  * 敲宿主」的通道已删(票 03)——分流的判据从「沙箱里有没有同名薄壳」变成「这次调用的是谁」。
  *
  * ── 两条路的回包形状不同,而差别是有意义的 ──
@@ -430,24 +434,35 @@ const createExecutor =
     // 两条路各交回自己的形状,在这里归一成「这一步跑了什么」。不并成一种中间类型的理由:
     // 沙箱的 `timedOut` 只对命令有意义,宿主的 `isError` / `result` 只对工具调用有意义,
     // 压成一个「什么都有」的桶就等于把两种语义混成一种。
+    const guard: BashGuardVerdict =
+      request.call.name === "bash" ? guardBash(request.command ?? "") : { kind: "ok" };
     const executed =
-      request.call.name === "bash"
-        ? // `bash` 且命令串只有空白:不起一次只为退出 0 的 `bash`。动作层已经拒掉了**空**
-          // `command`(归 `malformed-arguments`),所以这里只剩「一串空白」这一种。
-          (request.command ?? "").trim() === ""
-          ? { stdout: "", stderr: "", exitCode: 0, timedOut: false, isError: undefined }
-          : {
-              ...(await sandbox.run({
-                command: request.command ?? "",
-                workspaceDir: options.workspaceDir,
-                ...(options.rootfsDir === undefined ? {} : { rootfsDir: options.rootfsDir }),
-                ...(options.stepWallClockMs === undefined
-                  ? {}
-                  : { wallClockMs: options.stepWallClockMs }),
-              })),
-              isError: undefined,
-            }
-        : await options.tools.dispatch(request.step, request.call);
+      guard.kind === "refused"
+        ? // 闸拒的那一步**不跑** ``bash`:那一步一步也没执行,回一句处方(判据见 `bash-guard.ts`)。
+          {
+            stdout: "",
+            stderr: `${guard.message}\n`,
+            exitCode: BASH_GUARD_EXIT_CODE,
+            timedOut: false,
+            isError: true as const,
+          }
+        : request.call.name === "bash"
+          ? // `bash` 且命令串只有空白:不起一次只为退出 0 的 `bash`。动作层已经拒掉了**空**
+            // `command`(归 `malformed-arguments`),所以这里只剩「一串空白」这一种。
+            (request.command ?? "").trim() === ""
+            ? { stdout: "", stderr: "", exitCode: 0, timedOut: false, isError: undefined }
+            : {
+                ...(await sandbox.run({
+                  command: request.command ?? "",
+                  workspaceDir: options.workspaceDir,
+                  ...(options.rootfsDir === undefined ? {} : { rootfsDir: options.rootfsDir }),
+                  ...(options.stepWallClockMs === undefined
+                    ? {}
+                    : { wallClockMs: options.stepWallClockMs }),
+                })),
+                isError: undefined,
+              }
+          : await options.tools.dispatch(request.step, request.call);
     const facts = options.facts.current;
     // 宿主侧报告基础设施失败:这一刻才大声失败(loop 的 executor reject 是 infra 的专用通道),
     // 而不是把它折成模型的一次手滑。既然这次会话的网格身份已经不可信,后面的步也没意义了。
@@ -612,9 +627,10 @@ export const scoreFromCandidateEvidence = (deps: {
 /**
  * 单模型生成:读首条 prompt、跑单会话、按「有没有候选」落成功档或失败档。
  *
- * 与旧形态的入参差异:`GenerationRequest` 不再需要 `template` 与 `docs`——契约正文**不进首条
- * 消息**(读契约要花几步,这是设计的一部分),首条 user 与 system 改成由
- * `agentPrompt` 直接给出(`loadAgentPrompt(root, identity)` 的返回值)。
+ * 与旧形态的入参差异:`GenerationRequest` 不再需要 `template` 与 `docs`——首条 user 与 system 改成由
+ * `agentPrompt` 直接给出(`loadAgentPrompt(root, identity)` 的返回值)。而 `loadAgentPrompt` 会现读一次
+ * `<root>/docs/rules-<版本>/` 把契约包内联进首条消息:所以注入 `agentPrompt` 的调用方不必备 `docs/`,
+ * 不注入的就必须备齐(缺任一份即抛错,不静默降级)。
  */
 export const generateOneModel = async (
   request: GenerationRequest,
@@ -655,7 +671,6 @@ export const generateOneModel = async (
 
   const maxSteps = request.maxSteps ?? AGENT_MAX_STEPS;
   const totalWallClockMs = request.totalWallClockMs ?? AGENT_TOTAL_WALL_CLOCK_MS;
-  const startedAt = request.now().getTime();
 
   /**
    * 本次会话的那一张网格(一次会话一张,`evaluate` 与评分接缝共用同一份对象)。
@@ -672,7 +687,30 @@ export const generateOneModel = async (
     return plan;
   };
 
-  // 宿主工具面(票 04):配额、会话墙钟、两个服务都在这里,一次会话一份实例。
+  // ── 会话总墙钟:一只表,三个读者 ──
+  //
+  // 退出条件原先只有「步与步之间」那一处检查,于是一次慢慢吐 token 的调用可以合法地吃光整个
+  // 预算(`archive/mimo-v2.6-flash/2026-11-18T08-12-18-087Z`:两次调用各 816 s / 928 s,
+  // 全是 reasoning token,1800 s 就这么没了)。空闲超时挡不住它——每读到一段字节就重置。
+  //
+  // 所以预算自己有一只表:到点就把**当前在途**那次调用 abort 掉。退避等待期间这只表停表
+  // (`backoffSleep`),那是重试层的口径:退避是测量条件的抗噪设置,不是模型的耗时。
+  //
+  // `remainingMs()` 就是**唯一的那把尺**:loop 的回显、到点 abort、宿主工具面的「到点即拒」
+  // 三处读的都是它。曾经宿主那边是一个**绝对** deadline(起点 + 额度),它表达不了「退避停表」,
+  // 于是同一个会话里会有两把尺——退避过 5 分钟之后,回显说「还剩 5 分」而工具已经被拒掉。
+  // 模型只看得见回显,那种矛盾它没有任何办法看出来。
+  let inFlight: AbortController | undefined;
+  const budget = createBudgetClock({
+    limitMs: totalWallClockMs,
+    now: () => request.now().getTime(),
+    onExpire: () => {
+      inFlight?.abort();
+    },
+  });
+  budget.start();
+
+  // 宿主工具面:配额、会话墙钟、两个服务都在这里,一次会话一份实例。
   const facts = createStepFacts();
   const services = observeServices({
     root: request.root,
@@ -686,14 +724,11 @@ export const generateOneModel = async (
   });
   const tools = createSessionTools({
     workspaceDir,
-    deadlineAtMs: startedAt + totalWallClockMs,
+    // 会话墙钟的到点判据就是上面那只表:同一个 `remainingMs()`、同一次退避停表。
+    remainingWallClockMs: () => budget.remainingMs(),
     check: services.check,
     evaluate: services.evaluate,
     probe: services.probe,
-    // 会话墙钟与 loop 用**同一个**钟。不传的话 dispatcher 默认走真实 `Date.now()`,
-    // 而 `deadlineAtMs` 是从 `request.now()` 算出来的——两个钟一混,在注入了时钟的测试里
-    // deadline 恒已过期(而生产上恰好看不出来,因为两者都是真实时间)。
-    now: () => request.now().getTime(),
   });
   const executor = createExecutor({
     workspaceDir,
@@ -706,24 +741,6 @@ export const generateOneModel = async (
   const client = request.createClient(config);
   const caliber =
     config.generationPolicy === undefined ? undefined : usageCaliberOf(config.endpointFamily);
-
-  // ── 会话总墙钟:active 口径,且能在调用**进行中**收口 ──
-  //
-  // 退出条件原先只有「步与步之间」那一处检查,于是一次慢慢吐 token 的调用可以合法地吃光整个
-  // 预算(`archive/mimo-v2.6-flash/2026-11-18T08-12-18-087Z`:两次调用各 816 s / 928 s,
-  // 全是 reasoning token,1800 s 就这么没了)。空闲超时挡不住它——每读到一段字节就重置。
-  //
-  // 所以预算自己有一只表:到点就把**当前在途**那次调用 abort 掉。退避等待期间这只表停表
-  // (`backoffSleep`),那是重试层的口径:退避是测量条件的抗噪设置,不是模型的耗时。
-  let inFlight: AbortController | undefined;
-  const budget = createBudgetClock({
-    limitMs: totalWallClockMs,
-    now: () => request.now().getTime(),
-    onExpire: () => {
-      inFlight?.abort();
-    },
-  });
-  budget.start();
 
   /**
    * 退避等待:不进 active 墙钟;预算已到点时干脆不再等。
@@ -799,7 +816,7 @@ export const generateOneModel = async (
       executor,
       system: prompt.system,
       firstUser: prompt.user,
-      // 五个工具的声明(票 01 的 `AGENT_TOOLS`)。这是**协议面**:它每轮都带,不从 `params` 走。
+      // 七个工具的声明(`AGENT_TOOLS`)。这是**协议面**:它每轮都带,不从 `params` 走。
       tools: AGENT_TOOLS,
       params,
       contextLength,

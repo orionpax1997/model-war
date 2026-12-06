@@ -19,13 +19,13 @@ node apps/cli/dist/modelwar.mjs --help
 
 `archive/`(冻结脚本存档)同样不入库,但**测试不需要它**:要陪练脚本字节的用例读各自包里的入库副本(`packages/runner/src/fixtures/archive/` 与 `apps/cli/src/fixtures/archive/`)。副本是逐字节裁下来的(摘要钉的是字节,裁了就换了一张网格),所以干净克隆 / 新 worktree 上 `node --run test` 全绿、跳过 0——有没有本机档,读数一样。
 
-根 `archive/` 只服务**真会话**:真跑 `modelwar gen` 时那次 `evaluate` 要读**四份钉死的陪练存档**(`packages/schema/src/trial-plan.ts` 的 `TRIAL_SPARRING_LADDER` + `TRIAL_SPARRING_SUBSTITUTE`)。干净克隆 / 新 worktree 上要真跑一次生成之前,先把存档拷进来:
+根 `archive/` 只服务**真会话**:真跑 `modelwar gen` 时那次 `evaluate` 要读**三份钉死的陪练存档**(`packages/schema/src/trial-plan.ts` 的 `TRIAL_SPARRING_LADDER`:榜首 / 中位 / 末位各一份)。干净克隆 / 新 worktree 上要真跑一次生成之前,先把存档拷进来:
 
 ```
 cp -a <有存档的仓库>/archive/. ./archive/
 ```
 
-缺档不会被静默顶替:四份陪练的身份与摘要钉死在 schema 里,换一份就换一张网格,所以缺哪一份就**指名哪一份硬失败**,不拿别的档凑数(唯一写明的例外是首次生成时「在位」那一席的代位档——那一条会在计划的 `source` 里带上 `#substitute`,不是静默降级)。判据在 `packages/runner/src/sparring-pool.ts`:摘要现算不信记录,不符即拒,拒绝理由带角色、模型、运行标识与期望 / 实际摘要。
+缺档不会被静默顶替:三份陪练的身份与摘要钉死在 schema 里,换一份就换一张网格,所以缺哪一份就**指名哪一份硬失败**,不拿别的档凑数。判据在 `packages/runner/src/sparring-pool.ts`:摘要现算不信记录,不符即拒,拒绝理由带角色、模型、运行标识与期望 / 实际摘要。
 
 ## 文档
 

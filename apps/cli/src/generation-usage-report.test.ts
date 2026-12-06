@@ -165,7 +165,7 @@ const evidence = {
   channel: { status: "accepted" as const, source: "offline-fixture/channel-contract" },
 };
 
-/** 一次生成需要的最小工作区:安装面 + 规则集(契约正文不进首条消息,故不需要 docs/)。 */
+/** 一次生成需要的最小工作区:安装面 + 规则集(用例自己注入首条消息,故不需要 docs/)。 */
 const makeRoot = (): string => {
   const root = mkdtempSync(join(scratch, "root-"));
   for (const relative of ["node_modules", "packages", "tsconfig.scripts.json"])

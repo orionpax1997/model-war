@@ -398,7 +398,7 @@ const checkGridRelations = (meta: ArchiveMeta, optimization: ArchiveOptimization
 /**
  * v2 选拔与生成阶段网格是同一件事：计划必须逐字相同（`planSha256`），每个候选的分数必须
  * 与它自己那一阶段的网格分数逐位相同。选拔的复算只校不对——所以报告侧看到的「那个分数」
- * 只能有一个值，两处一旦分叉，存档就不能再声称「这 32 场是它跑出来的」。
+ * 只能有一个值，两处一旦分叉，存档就不能再声称「这张网格是它跑出来的」。
  */
 const checkGridSelection = (
   optimization: ArchiveOptimization,

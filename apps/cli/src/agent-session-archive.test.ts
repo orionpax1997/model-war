@@ -157,8 +157,9 @@ it("一场会话:写出可装载的 v3 档案,报告读得出候选", { timeout:
   // 假执行器改写的是路径前缀,不是服务:`check` 仍然真跑了 tsc。
   expect(meta.steps?.[0]?.exitCode).toBe(0);
   expect(meta.steps?.[1]?.stdout).toContain("类型检查通过");
-  // evaluate 那一步真的产出了观测出口(聚合对差表 + 一行路径)。
-  expect(meta.steps?.[2]?.stdout).toContain("完整观测");
+  // evaluate 那一步真的产出了观测出口(紧凑对差表 + 逐场一行 + 一行路径)。
+  expect(meta.steps?.[2]?.stdout).toContain("座位/图");
+  expect(meta.steps?.[2]?.stdout).toContain("/workspace/.observations/1.md");
 
   // ── 候选的旁挂快照在盘上,哈希对得上 ──
   expect(meta.optimization).toMatchObject({ version: 3 });

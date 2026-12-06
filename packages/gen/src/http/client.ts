@@ -35,6 +35,7 @@ import { TransportError } from "../transport-error.js";
 import { generationParams, generationTransport } from "../generation-policy.js";
 import { isDeepStrictEqual } from "node:util";
 import { endpointSpec, type StreamAccumulator } from "./endpoints.js";
+import type { RequestDumper } from "./request-dump.js";
 
 /**
  * 两次读到数据之间的**空闲**上限(毫秒),不是整次请求的 wall-clock 上限。
@@ -74,6 +75,11 @@ export type HttpModelClientOptions = {
    * (服务端做路由与 prompt 缓存);缺省不发这个头。
    */
   readonly sessionId?: string;
+  /**
+   * 逐轮请求旁录(`request-dump.ts`)。缺席即不录——这是**默认**,取证面必须显式打开
+   * (`MODELWAR_DUMP_REQUESTS`),理由见那个文件头。
+   */
+  readonly dumper?: RequestDumper;
 };
 
 /** 拼接 `baseUrl` 与端点路径:去掉 baseUrl 末尾斜杠、补上路径前导斜杠,绝不产生 `//`。 */
@@ -304,8 +310,8 @@ const readEventStream = async (options: EventStreamRead): Promise<ModelResponse>
 };
 
 /**
- * 造一个真实 HTTP 客户端。`options` 只用于测试注入超时;**契约签名是 `(config) => ModelClient`**,
- * 第二参数可选,不传即用 `DEFAULT_TIMEOUT_MS`。
+ * 造一个真实 HTTP 客户端。`options` 只用于测试注入超时与旁录;**契约签名是
+ * `(config) => ModelClient`**,第二参数可选,不传即用 `DEFAULT_TIMEOUT_MS`、不旁录。
  */
 export const createHttpModelClient = (
   config: ModelConfig,
@@ -320,6 +326,7 @@ export const createHttpModelClient = (
   // `buildBody` 也已经换成流式那一份,请求的两半必须指向同一条端点。
   const url = joinUrl(config.baseUrl, (streaming?.path ?? spec.path)(config));
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const dumper = options.dumper;
 
   return {
     send: async (messages, params, sendOptions): Promise<ModelResponse> => {
@@ -339,11 +346,24 @@ export const createHttpModelClient = (
       const request = sendOptions?.tools === undefined ? undefined : { tools: sendOptions.tools };
       const credential = readCredential(config);
       // 声明了流式能力的端点族一律带流式字段发;响应是不是真流式仍按 content-type 分派。
-      const body = JSON.stringify(
+      const builtBody =
         streaming === undefined
           ? spec.buildBody(config, messages, params, request)
-          : streaming.buildBody(config, messages, params, request),
-      );
+          : streaming.buildBody(config, messages, params, request);
+      const body = JSON.stringify(builtBody);
+      // 旁录就写在这里:这是**唯一**一处「字节已经定了、还没发出去」的位置。
+      //
+      // 位置刻意选在 `fetch` 之前而不是 `send` 收尾的 `finally` 里:这条路径有九处抛错(参数
+      // 不符、缺工具能力、网络失败、非 2xx、非法 JSON、流中断、读超时……),今天逐处补一个
+      // dump 必然漏,而漏掉的恰好会是「失败那次发了什么」——排查时最想要的那一条。
+      if (dumper !== undefined) {
+        dumper.write({
+          attempt: dumper.next(),
+          sentAt: new Date().toISOString(),
+          url,
+          body: builtBody,
+        });
+      }
 
       const idle = startIdleTimeout(timeoutMs);
 

@@ -94,7 +94,7 @@
 
 #### 2.2.6 gen 管线专属依赖(唯一允许联网的包)
 
-- 首条消息与 system 是数据文件(`prompts/agent.md` / `prompts/agent-system.md`),判据文本**不复制**,真源仍是 `docs/rules-v2`。契约正文**不进首条消息**:读契约要花几步,那是模型的策略决策。
+- 首条消息与 system 是数据文件(`prompts/agent.md` / `prompts/agent-system.md`),判据文本**不复制**,真源仍是 `docs/rules-v2`。首条消息只内联**目录说明**(`README.md`),契约正文(`rules.md` / `api.md`)与骨架留在 `/contract` 只读挂载点:读契约要花几步,那是模型的策略决策——把五万字正文白送进第一轮,它会跟着只追加的历史一路重发。
 - 契约读入:每次运行从 `<root>/docs/rules-<RULESET_VERSION>/{rules.md,api.md}` 读盘,不嵌入副本;目录名 / 文件缺失即报错退出。
 - 模型 API 客户端:gen 内定义 `ModelClient` 接口,真实实现 = HTTP 客户端 + **四个端点族分支**(`chat-completions` / `messages` / `responses` / `generate-content`),按**线协议**分族而不是按厂商分,**不引厂商 SDK**。
 - 模型配置(`models.yaml`)只登记本季参赛集;凭证一律走环境变量。**新模型接入只改配置,不改代码**。该文件不入库(`.gitignore`),随赛季变,所以 hld 与 ADR 都不枚举名单、也不写它有几条——查不到名单不是漏了,它的家在本机。
@@ -535,7 +535,7 @@ archive/<modelSlug>/<runId>/
 | 评测网格与选拔复算             | `packages/runner/src/trial-plan.test.ts` · `selection-grid.test.ts` · `archive-report-v2.test.ts`                                                                                              |
 | 一次 `evaluate` 真跑满一张网格 | `apps/cli/src/gen-cli.test.ts`                                                                                                                                                                 |
 | 状态与数值确定性               | `packages/replay/src/state-hash.prop.ts` · `state-hash.test.ts` · `gate:no-float`                                                                                                              |
-| 陪练身份与自指标记             | `packages/runner/src/archive-report-steps.test.ts`(v3 候选旁挂 `.grid.json` 的四份身份与「未记录」)                                                                                            |
+| 陪练身份与「未记录」           | `packages/runner/src/archive-report-steps.test.ts`(v3 候选旁挂 `.grid.json` 的三份身份与「未记录」)                                                                                            |
 | 档案形状版本与旧档读兼容       | `apps/cli/src/archive-v3.test.ts` · `packages/runner/src/fixtures/archive/README.md`                                                                                                           |
 | 传输韧性与限流处置             | `packages/gen/src/retry.test.ts` · `pipeline.test.ts` · `run.test.ts`                                                                                                                          |
 | 步级度量与受污染分层           | `packages/runner/src/archive-report-steps.test.ts` · `archive-report-v2.test.ts`                                                                                                               |

@@ -53,7 +53,7 @@ const installRuntime = (root: string): void => {
   );
 };
 
-/** 造一个临时根:安装面 + `models.yaml`(契约正文不进首条消息,所以不需要 docs/)。 */
+/** 造一个临时根:安装面 + `models.yaml`(用例自己注入首条消息,所以不需要 docs/)。 */
 const writeRoot = (modelsYaml: string): string => {
   const root = mkdtempSync(join(scratch, "root-"));
   installRuntime(root);

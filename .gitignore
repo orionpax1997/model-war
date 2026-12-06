@@ -52,3 +52,7 @@ runs/**
 
 # 任务过程产物（spec / ticket），实现后随目录清理
 .scratch/
+
+# 模型出站请求的旁录（`MODELWAR_DUMP_REQUESTS`，见 packages/gen/src/http/request-dump.ts）：
+# 含完整提示词与工具声明，只服务本机排查，不入库
+.requests/

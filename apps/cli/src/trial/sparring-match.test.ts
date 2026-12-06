@@ -67,7 +67,7 @@ const writeArchive = (root: string, slug: string, runId: string, code: string): 
 };
 
 it("候选 vs 存档脚本：真实引擎跑通一场，观测行与终局事实齐全", { timeout: 60_000 }, async () => {
-  // ── 夹具根：三份榜单档（真基准脚本）+ 一份代位档 ──
+  // ── 夹具根：三份榜单档（真基准脚本）──
   const root = mkdtempSync(join(scratch, "root-"));
   const ladderCodes = TRIAL_BENCHMARK_IDS.map((name) =>
     readFileSync(join(repoRoot, "benchmarks", name, "script.js"), "utf8"),
@@ -84,20 +84,11 @@ it("候选 vs 存档脚本：真实引擎跑通一场，观测行与终局事实
     runId,
     scriptSha256: writeArchive(root, id, runId, ladderCodes[index]!),
   }));
-  const substitute = {
-    id: "stand-in",
-    runId: "2026-09-01T00-00-00-000Z",
-    scriptSha256: writeArchive(root, "stand-in", "2026-09-01T00-00-00-000Z", ladderCodes[2]!),
-  };
-
-  const loaded = loadSparringPool({ root, model: "brand-new-model", ladder, substitute });
+  const loaded = loadSparringPool({ root, ladder });
   expect(loaded.ok, loaded.ok ? "" : loaded.reason).toBe(true);
   if (!loaded.ok) return;
   const { pool } = loaded;
-  // 首次生成没有存档：在位以代位档顶替，来源标注可见。
-  expect(pool.scripts[3]!.script.source).toBe(
-    `archive:${substitute.id}/${substitute.runId}#substitute`,
-  );
+  expect(pool.scripts.map((entry) => entry.script.role)).toEqual(["top", "mid", "last"]);
 
   // ── 装载面：规则集 / 地图 / runtime / wasm（真安装根的同几份字节）──
   const rulesetPath = join(repoRoot, "rulesets", `${RULESET_VERSION}.json`);
@@ -109,7 +100,7 @@ it("候选 vs 存档脚本：真实引擎跑通一场，观测行与终局事实
   const runtimeCode = readFileSync(join(repoRoot, SANDBOX_RUNTIME_ARTIFACT_PATH), "utf8");
   const wasmBytes = readFileSync(join(repoRoot, QUICKJS_WASI_WASM_PATH));
 
-  // ── 四份陪练身份直接进计划 ──
+  // ── 三份陪练身份直接进计划 ──
   const plan = buildTrialPlan({
     ruleset: RULESET_VERSION,
     rulesetSha256: sha256(readFileSync(rulesetPath)),
@@ -125,12 +116,12 @@ it("候选 vs 存档脚本：真实引擎跑通一场，观测行与终局事实
     ],
   });
   const match = plan.matches[0]!;
-  // 组合 0 轮空榜首那份：座位上是候选 + 中位 + 末位 + 在位（轮空谁由组合下标说）。
+  // 三份陪练每场都在座：座位 0 是候选，1..3 依次是榜首 / 中位 / 末位。
   expect(match.seats).toEqual([
     TRIAL_CANDIDATE_ID,
+    pool.scripts[0]!.script.id,
     pool.scripts[1]!.script.id,
     pool.scripts[2]!.script.id,
-    pool.scripts[3]!.script.id,
   ]);
 
   // ── 一场真对局：候选用仓库里另一份真基准脚本，三个对手是存档脚本 ──

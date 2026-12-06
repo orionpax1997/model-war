@@ -14,6 +14,8 @@ import { join } from "node:path";
 
 import { afterAll, expect, it } from "vitest";
 
+import { TRIAL_MATCHES_PER_CANDIDATE } from "@model-war/schema";
+
 import { prepareTrialPlan, runTrialProbeScript, runTrialScript } from "./trial.js";
 import { gridPlanFixture } from "./trial-plan.fixture.js";
 
@@ -143,9 +145,9 @@ it("给了计划就转发 --expected-plan：临时计划文件在子进程读得
     observationsPath: OBS_PATH,
     plan: gridPlanFixture(),
   });
-  // 交回入口的是**同一份**计划（32 场、含 planSha256），不是摘要或路径字符串。
+  // 交回入口的是**同一份**计划（整张网格、含 planSha256），不是摘要或路径字符串。
   const forwarded = JSON.parse(readFileSync(seen, "utf8")) as { readonly matches: unknown[] };
-  expect(forwarded.matches).toHaveLength(32);
+  expect(forwarded.matches).toHaveLength(TRIAL_MATCHES_PER_CANDIDATE);
   const argv = JSON.parse(readFileSync(report, "utf8")) as readonly string[];
   const at = argv.indexOf("--expected-plan");
   expect(at).toBeGreaterThan(0);
@@ -173,7 +175,7 @@ it("探针转发：同一个入口 + --match-limit，没有 --observations / --e
   const marker = join(scratch, `argv-probe-${String(Date.now())}.json`);
   const { root, artifact } = fakeRoot(
     `require("node:fs").writeFileSync(${JSON.stringify(marker)}, JSON.stringify(process.argv.slice(2)));\n` +
-      'process.stdout.write("probe：前 8 场跑完。最坏读数：事件 120/500（24%）。\\n");\n' +
+      'process.stdout.write("probe：前 8 场跑完。最坏读数：事件 120/500（上限的 24%，未越线）。\\n");\n' +
       "process.exitCode = 0;\n",
   );
   const result = runTrialProbeScript({
@@ -186,9 +188,44 @@ it("探针转发：同一个入口 + --match-limit，没有 --observations / --e
   expect(result.stdout).toContain("最坏读数");
   const argv = JSON.parse(readFileSync(marker, "utf8")) as readonly string[];
   expect(argv).toEqual([artifact, "--root", root, "--model", MODEL, "--match-limit", "8"]);
+  // 没给 quota 时不带那两个 flag：手工冒烟与旧调用点的命令行逐字不变。
+  expect(argv).not.toContain("--probe-call");
+  expect(argv).not.toContain("--probe-limit");
   // 两个"不许有"的 flag 逐条钉住：少传一个是这条缝上最容易发生的漂移。
   expect(argv).not.toContain("--observations");
   expect(argv).not.toContain("--expected-plan");
+});
+
+it("配额随探针一起传下去：`--probe-call` / `--probe-limit` 由 gen 的计数器给", () => {
+  // 计数器在 gen 的 dispatcher（会话级状态），入口是一次子进程、看不到本会话的历史。
+  // 所以「第 N/5 次」的两个数只能由这一侧带下去。
+  const marker = join(scratch, `argv-probe-quota-${String(Date.now())}.json`);
+  const { root, artifact } = fakeRoot(
+    `require("node:fs").writeFileSync(${JSON.stringify(marker)}, JSON.stringify(process.argv.slice(2)));\n` +
+      "process.exitCode = 0;\n",
+  );
+  runTrialProbeScript({
+    root,
+    model: MODEL,
+    artifactPath: artifact,
+    matchLimit: 8,
+    call: 2,
+    limit: 5,
+  });
+  const argv = JSON.parse(readFileSync(marker, "utf8")) as readonly string[];
+  expect(argv).toEqual([
+    artifact,
+    "--root",
+    root,
+    "--model",
+    MODEL,
+    "--match-limit",
+    "8",
+    "--probe-call",
+    "2",
+    "--probe-limit",
+    "5",
+  ]);
 });
 
 it("探针越线（退出 1）逐字交回 stdout：那是回喂文本", () => {

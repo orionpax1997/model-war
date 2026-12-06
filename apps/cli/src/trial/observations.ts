@@ -34,6 +34,7 @@ import type {
   TrialObservationLine,
   TrialTerminalSummary,
   TrialTerminalPlayer,
+  TrialTerritoryPeak,
   TrialUnitTable,
 } from "@model-war/schema";
 
@@ -61,6 +62,22 @@ const terminalPlayerOf = (player: TrialTerminalPlayer): TrialTerminalPlayer => (
   rankPoints: player.rankPoints,
   alive: player.alive,
   eliminatedAtTick: player.eliminatedAtTick,
+});
+
+/**
+ * 峰值的白名单投影：逐键抄一遍，不 `...` 展开。
+ *
+ * 与 `terminalPlayerOf` 同一条纪律：观测文件是对外发布物，多一个键就等于把宿主的内部形状
+ * 冻进档案。这里逐键写也顺带让「加了分量却忘了加投影」在类型上直接红。
+ */
+const territoryPeakOf = (peak: TrialTerritoryPeak): TrialTerritoryPeak => ({
+  bases: peak.bases,
+  resources: peak.resources,
+  baseGain: peak.baseGain,
+  resourceGain: peak.resourceGain,
+  units: peak.units,
+  territoryScore: peak.territoryScore,
+  tick: peak.tick,
 });
 
 /** 白名单投影逐层关闭额外键，不把宿主内部状态作为观测发布。 */
@@ -102,6 +119,9 @@ export const trialObservationLines = (
       ...(reading.terminalSummary === undefined
         ? {}
         : { terminalSummary: terminalSummaryOf(reading.terminalSummary) }),
+      ...(reading.territoryPeak === undefined
+        ? {}
+        : { territoryPeak: territoryPeakOf(reading.territoryPeak) }),
     }),
   );
 

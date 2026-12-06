@@ -19,8 +19,13 @@
  * ── 为什么内联的是整整一份 README,不是它的某一节 ──
  *
  * 只内联一节会引入一条「内联的这段 == 文件的那一节」的同源判据,那是不划算的:目录说明只有二十来行,
- * 全量内联让「重复但不一致」在物理上不可能(原话)。而**契约正文不进首条消息**——
+ * 全量内联让「重复但不一致」在物理上不可能。而**契约正文不进首条消息**——
  * 读契约要花几步,这是设计的一部分:把「先读什么」变成模型的策略决策。
+ *
+ * 内联正文那条路被试过又被改回来了:它把首轮 prompt 从 ~4.5KB 推到 ~60KB,而省下的只是那几步;
+ * 代价是每个会话的第一轮就背上一份它未必通读的散文,而且那 60KB 会跟着只追加的历史一路重发。
+ * 「读完再动手」这件事仍然在模型的策略里,只是它现在要自己花步去取——那是**有代价的读**,
+ * 与「白送一大块、它扫两眼就往下写」不是同一件事。
  *
  * ── 末行的形状是 写死的那一句 ──
  *
@@ -30,8 +35,14 @@
  *
  * ── 渲染是纯函数,读盘另有其人 ──
  *
- * 照 `prompt.ts` 的形状:纯映射可被单测直接钉住(占位符、身份行、正文缺席),读盘由 `load*` / `read*`
- * 负责。**渲染器不读盘、不碰 `CONTRACT_TREE_HASH` 之外的常量**——身份是入参,注入缝就是单测缝。
+ * 照 `prompt.ts` 的形状:纯映射可被单测直接钉住(占位符、身份行、正文逐字在场),读盘由 `load*` /
+ * `read*` 负责。**渲染器不读盘、不碰 `CONTRACT_TREE_HASH` 之外的常量**——身份与正文都是入参。
+ *
+ * ── 替换值走函数,不走字符串 ──
+ *
+ * `String.prototype.replaceAll` 的**字符串**替换值里 `$&` / `` $` `` / `$'` 有特殊含义。内联的是
+ * 五万多字节的散文,里面有 shell 片段(`$?`、`$1` 这类是它们该有的样子),拿字符串替换就等于给
+ * 文档内容留了一条「写对契约反而渲染错」的路。所以两处都用返回字符串的函数。
  */
 
 import { readFileSync } from "node:fs";
@@ -106,6 +117,7 @@ export const loadAgentSystemTemplate = (root: string): string =>
  * 读 `<root>/docs/rules-<版本>/README.md`——首条消息要全量内联的那一份。
  *
  * 它与契约正文同住一个目录(清单与非空判据归 `gate:contract`),所以这里只拼路径、只读字节。
+ * 正文(`rules.md` / `api.md`)与骨架从 `/contract` 挂载点取:那一步花的是模型的步数,归它自己决定。
  */
 export const readContractIndex = (root: string): string =>
   readText(join(ruleDocsDir(root), CONTRACT_INDEX_NAME), "契约目录说明");
@@ -126,6 +138,9 @@ export const contractIdentityTrailer = (identity: ContractIdentity): string =>
  * - 目录说明是空的:首条消息的全部内容就是它,空的那条等于什么都没说;
  * - 模板缺任一占位符:说明模板被改过而渲染器没跟上,渲染出的消息会悄悄少掉目录或身份。
  *
+ * 两处替换都用**函数**作替换值:字符串替换值里 `$&` / `` $` `` / `$'` 有特殊含义,而内联的是散文
+ * (里面有 shell 片段),拿字符串替换就等于给文档内容留一条「写对契约反而渲染错」的路。
+ *
  * 替换顺序:先身份、后目录说明。反过来则目录说明正文里若出现 `{{contractDigest}}` 字样也会被替换,
  * 而「全量内联」的意思是**逐字**那一份。
  */
@@ -142,9 +157,10 @@ export const renderAgentTemplate = (
       throw new Error(`首条消息模板缺占位符 ${placeholder}:渲染出的消息会悄悄少掉一段内容`);
     }
   }
+  const trailer = contractIdentityTrailer(identity);
   return template
-    .replaceAll(PLACEHOLDER_DIGEST, contractIdentityTrailer(identity))
-    .replaceAll(PLACEHOLDER_INDEX, index);
+    .replaceAll(PLACEHOLDER_DIGEST, () => trailer)
+    .replaceAll(PLACEHOLDER_INDEX, () => index);
 };
 
 /**

@@ -33,9 +33,15 @@ import {
   TRIAL_CANDIDATE_SEAT,
   type ReplaySeat,
   type TrialTerminalSummary,
+  type TrialTerritoryPeak,
 } from "@model-war/schema";
 
 import { terminalSummaryOf } from "./terminal-summary.js";
+import {
+  createTerritoryPeakTracker,
+  type TerritoryPeakTracker,
+  type TerritoryWeights,
+} from "./territory-peak.js";
 
 import {
   mergePeakUsage,
@@ -63,6 +69,8 @@ export type TrialMatchOutcome = {
   readonly actionFacts: TrialActionReading;
   /** 仅 completed 有真实终局；作废未知，不补零。 */
   readonly terminalSummary?: TrialTerminalSummary;
+  /** 候选座位的领土分量峰值；一帧快照都没采到时缺席（不补零）。 */
+  readonly territoryPeak?: TrialTerritoryPeak;
   /** 作废即无结论：本场 void，调用方按"无法判定"处理（重跑一次，仍作废则大声失败）。 */
   readonly fault: { readonly tick: number } | null;
   /**
@@ -94,12 +102,16 @@ const wrapWithRecorder = (
   observe: ((snapshot: ScoreSourceSnapshot) => void) | null,
   observeActions: ReturnType<typeof createActionFactsTracker>["observeTick"] | null,
   peak: PeakUsageAccumulator | null,
+  territoryPeak: TerritoryPeakTracker | null,
 ): TrialRunner => {
   let tick = 0;
   return {
     setSnapshot: (snapshot) => {
       tick = snapshot.tick;
       observe?.(snapshot);
+      // 峰值在这一层取：快照只在本 tick 有效（`buildSnapshot` 每 tick 重建），所以必须在
+      // 交给 runner 之前读。它与 `observe` 读的是同一帧，但记的是不同的东西。
+      territoryPeak?.observe(snapshot);
       runner.setSnapshot(snapshot);
     },
     drainIntents: () => {
@@ -148,6 +160,20 @@ export const runTrialMatch = (options: {
   const tracker = createScoreSourceTracker(candidateSeat);
   const actions = createActionFactsTracker(candidateSeat);
   const peak: PeakUsageAccumulator = {};
+  // 权重与造价取当局规则集，与 `terminalSummaryOf` 算终局 `score` 时同一组数——
+  // 两处各自取一份就会在规则集改动后默默分叉。
+  const weights: TerritoryWeights = {
+    baseScore: options.ruleset.baseScore,
+    resourceScore: options.ruleset.resourceScore,
+    unitCostDivisor: options.ruleset.unitCostDivisor,
+    unitCosts: {
+      worker: options.ruleset.worker.cost,
+      melee: options.ruleset.melee.cost,
+      ranged: options.ruleset.ranged.cost,
+      cavalry: options.ruleset.cavalry.cost,
+    },
+  };
+  const territoryPeak = createTerritoryPeakTracker(candidateSeat, weights);
   const outcome = runMatch({
     ruleset: options.ruleset,
     map: options.map,
@@ -163,18 +189,44 @@ export const runTrialMatch = (options: {
         seat === candidateSeat ? tracker.observe : null,
         seat === candidateSeat ? actions.observeTick : null,
         seat === candidateSeat ? peak : null,
+        seat === candidateSeat ? territoryPeak : null,
       ),
     ),
     budget: options.budget,
     sink: { write: () => {} },
     actionEffects: { record: actions.recordEffect },
   });
+  // ── 收官那一帧必须补采 ──
+  //
+  // `setSnapshot` 在**每 tick 开局**被调用（`step0-dispatch.ts`），交的是「这一 tick 还没结算」
+  // 的局面，所以整局最后一次结算的增量不在任何一帧里。实测：top 座位峰值 150、终局 158——
+  // 差的 8 分就是收官那一 tick 挣到的。不补这一帧，峰值会系统性低估，而且低估的恰好是
+  // 「最后一刻扩出去的那片地」。
+  //
+  // 补的那一帧是 `finalState`：它是收官后的真实局面，形状与快照同源（`units` / `sites` 同名字段）。
+  // 只在 `completed` 时补：`uncertain-timeout` 没有可信的终局（那是作废，不是输赢）。
+  if (outcome.status === "completed") {
+    territoryPeak.observe({
+      tick: outcome.tickCount,
+      units: outcome.finalState.units.map((unit) => ({ owner: unit.owner, type: unit.type })),
+      sites: outcome.finalState.sites.map((site) => ({ owner: site.owner, kind: site.kind })),
+    });
+  }
   const scoreSource = tracker.reading();
   const actionFacts = actions.reading();
   const peakUsage = peakUsageOf(peak);
   const usage = peakUsage === undefined ? {} : { peakUsage };
+  const territory = territoryPeak.reading();
+  const territoryField = territory === undefined ? {} : { territoryPeak: territory };
   if (outcome.status === "uncertain-timeout") {
-    return { trips, scoreSource, actionFacts, fault: { tick: outcome.tick }, ...usage };
+    return {
+      trips,
+      scoreSource,
+      actionFacts,
+      fault: { tick: outcome.tick },
+      ...usage,
+      ...territoryField,
+    };
   }
   return {
     trips,
@@ -183,5 +235,6 @@ export const runTrialMatch = (options: {
     terminalSummary: terminalSummaryOf(outcome, { ...options, candidateSeat }),
     fault: null,
     ...usage,
+    ...territoryField,
   };
 };

@@ -4,23 +4,34 @@
  * ── 为什么它是旁挂文件，不扩观测行 ──
  *
  * 观测行（`trial-observation.ts`）一行一场，是事实回喂的原料；「这张网格是什么」是整批的
- * 身份，不该在 32 行里各抄一遍。所以执行器另写 `<观测文件>.grid.json`：里面放**整份计划**
+ * 身份，不该在每一行观测里各抄一遍。所以执行器另写 `<观测文件>.grid.json`：里面放**整份计划**
  * （含 `planSha256`）与逐场身份，读入端拿它与 expected plan 逐字比——「跟谁打、坐哪、
  * 哪张图、什么种子」由此可从一次生成事后复现。
  *
  * ── 分数就在这一份里，但算术不在这儿 ──
  *
  * `score` 是候选在这张网格上的**平均名次积分**：`totalPoints`（Σ 每场名次积分）、
- * `averagePoints`（`totalPoints / countedMatches`）与 `countedMatches`（分母**恒等于计划声明的场数**，
- * 当前 32）。算术与「并列均分 / timeout / all-eliminated」的语义只有一处真源——runner 的
+ * `averagePoints`（`totalPoints / countedMatches`）与 `countedMatches`（分母**恒等于计划声明的场数**）。算术与「并列均分 / timeout / all-eliminated」的语义只有一处真源——runner 的
  * `trial-score.ts`（其内部再复用 `ranker.ts` 的 `perMatchScores` / `rankSeason`）。本文件只定形状。
  *
- * 分母是计划的字段而不是自由数：`countedMatches` 恒 `TRIAL_MATCHES_PER_CANDIDATE`，
- * 于是「少跑几场凑个好看的均分」在形状层就写不出来。
+ * 分母是计划的字段而不是自由数：`countedMatches` 必须等于**本档计划**声明的场数（
+ * `.grid.json` 里形状层的 `matches` 条数与 `plan.matchesPerCandidate` 已经钉住），于是
+ * 「少跑几场凑个好看的均分」在形状层就写不出来。
+ *
+ * ── 为什么这一格给正整数域，不钉 `const TRIAL_MATCHES_PER_CANDIDATE` ──
+ *
+ * 因为这份形状的读者不只有 `.grid.json`：`archive-meta.ts` 的候选、`selection-plan.ts` 的选拔
+ * 候选都复用它，而那些档里有**冻结在 32 场网格上**的入库样张（`fixtures/archive/v3-glyph-cluster/`
+ * 与 `v4-tool-call/`）。钉成当前常量（8）会让它们在三处一起被读死。所以形状层只管类型，
+ * 真关系留给读入端——`.grid.json` 那条由 `packages/gen/src/trial-grid.ts` 的
+ * `parseTrialGridSummary` 核（分母与 expected plan 比），档案那条由 runner 的
+ * `checkGridRelations` 核。所以放宽换来的是**历史档仍读得进来**，而这个结论可验：把这两格收紧
+ * 成 `const` 之后，那两份入库样张在形状层当场被拒。
  *
  * ── 形状与版本 ──
  *
- * `version` 与 `TrialPlan.version` 同步（当前 2）。单份 JSON 的形状归本文件的 JSON Schema；
+ * `version` 与 `TrialPlan.version` 同步（取 `TRIAL_PLAN_VERSION` 的值，不另手写一个数）。
+ * 单份 JSON 的形状归本文件的 JSON Schema；
  * 「计划能否由输入重建」「逐场身份是否与计划一致」归 runner 与消费端的装载期断言
  * （本包不得依赖任何包，没有 `node:crypto`）。
  */
@@ -52,7 +63,7 @@ export type TrialGridScore = {
   readonly totalPoints: number;
   /** `totalPoints / countedMatches`；每场最高 3 分，所以上界仍是 3。 */
   readonly averagePoints: number;
-  /** 均分的分母：计划声明的场数（当前 32），不因缺场/触限而缩小。 */
+  /** 均分的分母：计划声明的场数，不因缺场/触限而缩小。 */
   readonly countedMatches: number;
 };
 
@@ -69,7 +80,7 @@ export type TrialGridMatch = {
 export type TrialGridSummary = {
   readonly version: number;
   readonly plan: TrialPlan;
-  /** 候选编译产物（`script.js`）的 sha256：这 32 场说的是哪一份脚本。 */
+  /** 候选编译产物（`script.js`）的 sha256：这张网格说的是哪一份脚本。 */
   readonly scriptSha256: string;
   /** 网格分数（算术在 runner 的 `trial-score.ts`；这里只落结果）。 */
   readonly score: TrialGridScore;
@@ -101,14 +112,16 @@ export const TRIAL_GRID_SCORE_JSON_SCHEMA = {
   additionalProperties: false,
   required: ["totalPoints", "averagePoints", "countedMatches"],
   properties: {
-    // 32 × 3 = 96：每场最高 3 分，场数由计划声明。
+    // 上界 = 场数 × 每场最高 3 分；场数由计划声明。
     totalPoints: {
       type: "number",
       minimum: 0,
       maximum: TRIAL_GRID_TOP_RANK_POINTS * TRIAL_MATCHES_PER_CANDIDATE,
     },
     averagePoints: { type: "number", minimum: 0, maximum: TRIAL_GRID_TOP_RANK_POINTS },
-    countedMatches: { const: TRIAL_MATCHES_PER_CANDIDATE },
+    // 与计划同源：`.grid.json` 的形状已经要求 `matches` 条数 == `plan.matchesPerCandidate`，
+    // 所以这里给一个正整数域就够；「等于本档计划场数」由消费端装载期断言判。
+    countedMatches: { type: "integer", minimum: 1 },
   },
 } as const;
 

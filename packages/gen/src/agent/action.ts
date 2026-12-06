@@ -31,6 +31,7 @@
 
 import type { ArchiveStepRejectReason } from "@model-war/schema";
 
+import { isRecord } from "../record.js";
 import { TOOL_NAMES, acceptsArgumentsOf, type ToolCall, type ToolName } from "./tools.js";
 
 /**
@@ -78,7 +79,7 @@ export type ArchiveRejectReasonsMatchAction = Assert<
 export type ActionParse =
   | {
       readonly kind: "ok";
-      /** 这一次调用的是哪个工具(必是声明集合里的五个之一)。 */
+      /** 这一次调用的是哪个工具(必是声明集合里的七个之一)。 */
       readonly tool: ToolName;
       /**
        * 渠道给的 `arguments` **原文**:原样落档、不重编码(`steps[i].toolCall.argumentsJson`)。
@@ -88,8 +89,8 @@ export type ActionParse =
       /**
        * `bash` 的那条命令串(`JSON.parse(argumentsJson).command`),是**派生值**。
        *
-       * 其余四个工具没有这一格:它们做什么由「当前的 `/workspace/script.ts`」唯一决定,命令行
-       * 没有可填的东西。
+       * 其余六个工具没有这一格:它们的参数面是 `content` / `edits` / 无,命令串这个位置只对 `bash`
+       * 有意义。
        */
       readonly command?: string;
     }
@@ -105,19 +106,66 @@ type ArgumentsVerdict =
   | { readonly kind: "ok"; readonly command?: string }
   | { readonly kind: "bad" };
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+/**
+ * 「非空字符串」:`content` 与 `oldText` 空串在这里判坏——它们必须携带内容。
+ *
+ * `newText` **不在这条判据里**,理由见 `isEditBlock`。
+ */
+const isNonEmptyString = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0;
+
+/**
+ * 一块替换的形状:恰好 `oldText` / `newText` 两个键(`additionalProperties: false`)。
+ *
+ * ── 为什么 `oldText` 非空而 `newText` 可以是空串 ──
+ *
+ * `oldText` 是**定位**:空串在文件里匹配每一处,无从定位,宿主侧还有一条专门的点名档。
+ * `newText` 是**替换上去的内容**,空串是一个完整的意思——「把这一段删掉」。声明里那一格写的是
+ * `type: "string"`,没有 `minLength`;判据比声明严就是「声明撒谎」:模型照着声明给空串,而它在
+ * 这一层被判成 `malformed-arguments`,连执行都到不了。纯删段(把十几行整段删掉)正是最常见的
+ * 行级改之一,所以这里放行,由宿主把那一块区间换成空字节。
+ */
+const isEditBlock = (value: unknown): boolean => {
+  if (!isRecord(value)) return false;
+  const keys = Object.keys(value);
+  const newText = value["newText"];
+  return keys.length === 2 && isNonEmptyString(value["oldText"]) && typeof newText === "string";
+};
 
 /**
  * 一次调用的 `arguments` 是否符合该工具的参数声明。
  *
- * 三条判据与 `tools.ts` 的声明同源(`acceptsArgumentsOf` 回答「收不收参数」):
+ * 四条判据与 `tools.ts` 的声明同源(`acceptsArgumentsOf` 回答「收不收参数」):
  * - `bash` 收 `{command}`,且 `command` 是**长度 > 0** 的字符串,不许多余键(声明里
  *   `additionalProperties: false`);
+ * - `write` 收 `{content}`,且 `content` 是**长度 > 0** 的字符串,不许多余键;
+ * - `edit` 收 `{edits}` 或**顶层摊开的** `{oldText, newText}`,不许多余键;`edits` 的**每一项**
+ *   恰好有 `oldText` / `newText` 两个键,`oldText` 非空、`newText` 可以是空串(空串 = 删掉那一段);
  * - 其余四个**不收参数**:对象必须为空。空串(`""` / 空白)按「没有参数」读——不少渠道对不收
  *   参数的工具给的就是空串,而把它判成坏 JSON 会把一条合法调用拒掉;
  * - 形状不符与 JSON 坏掉归**同一档**:对模型来说处方相同(照着声明重写一次),而分成两档只会
  *   让纠正消息多一条分支、少一条被真实覆盖的反例。
+ *
+ * ── `edit` 的宽松度是有意的:这一层只判「这一步要不要执行」 ──
+ *
+ * `edits` 的值只判一层:数组逐项按规范块形状判(每项恰好两个非空字符串键);数组**以外**的值
+ * (单个对象、JSON 字符串)放行。理由不是宽容,是分工:
+ *
+ * - 这一层判 `bad` 的后果是**这一步没有动作**:不执行、回一条通用纠正、计一步。它只能回答
+ *   「要不要执行」,回答不了「第几块坏了」。
+ * - 块级失败的后果是一条**工具结果**(stdout/stderr 里的 `block 2: not found`):模型看得见
+ *   具体哪一块、下一轮能照着改。把它抬成 `malformed-arguments` 等于把一条可自我修正的观测
+ *   降级成「你参数写坏了」——模型失去的是「第几块」这个它唯一能用的信息。
+ *
+ * 而异形参数的**归一**(顶层 `oldText`/`newText`、`edits` 是 JSON 字符串、或是单个对象)不在本层,
+ * 在宿主的 file-service 里做(它拿到原始 `argumentsJson` 后先归一、再走一次同一份形状判据)。
+ * 所以这里认的是**归一等价的两种顶层形状**:`{edits: [...]}` 与少包一层的 `{oldText, newText}`,
+ * 不重复实现归一的规则;只是为了让「只差一层归一」的调用不在这一层被拒,`edits` 只要是对象或
+ * 字符串也放行——执行体自己会把它归一成数组再判。反过来说:`null` / 数字 / 布尔 / 空数组 /
+ * 块形状不符都判 `bad`,它们没有归一的路。
+ *
+ * 顶层那种写法**必须恰好两个键**:「多余键」的拒绝与 `additionalProperties: false` 是同一句
+ * 话,放行归一等价不等于放行未知的键(模型写错键名时,静默当成没写比拒绝更糟)。
  */
 const argumentsOf = (tool: ToolName, argumentsJson: string): ArgumentsVerdict => {
   const trimmed = argumentsJson.trim();
@@ -132,23 +180,58 @@ const argumentsOf = (tool: ToolName, argumentsJson: string): ArgumentsVerdict =>
       return { kind: "bad" };
     }
   }
-  if (!isObject(parsed)) return { kind: "bad" };
+  if (!isRecord(parsed)) return { kind: "bad" };
   const keys = Object.keys(parsed);
+  // 「收不收参数」只在这一行回答(`acceptsArgumentsOf` 是唯一真源,dispatcher 与身份清单读的也是它):
+  // 不收参数的四个,空对象才算没带参数。空串(`""` / 空白)已在上面归一成 `{}`——不少渠道对不收
+  // 参数的工具给的就是空串,把它判成坏 JSON 会拒掉一条合法调用。
   if (!acceptsArgumentsOf(tool)) return keys.length === 0 ? { kind: "ok" } : { kind: "bad" };
-  const command = parsed["command"];
-  if (keys.length !== 1 || typeof command !== "string" || command.length === 0)
-    return { kind: "bad" };
-  return { kind: "ok", command };
+  // 收参数的那三个逐档枚举:switch 对 `ToolName` 必须穷尽,所以下一个工具只要声明进 `AGENT_TOOLS`
+  // 而这里没跟上,`tsc -b` 就会在这里报错——而不是静默地让它沿用上一个工具的形状。
+  switch (tool) {
+    case "bash": {
+      const command = parsed["command"];
+      if (keys.length !== 1 || typeof command !== "string" || command.length === 0)
+        return { kind: "bad" };
+      return { kind: "ok", command };
+    }
+    case "write":
+      return keys.length === 1 && isNonEmptyString(parsed["content"])
+        ? { kind: "ok" }
+        : { kind: "bad" };
+    case "edit": {
+      // 顶层摊开的 `{oldText, newText}`:与 `{edits: […]} ` 并列的第二种顶层写法(异形参数),
+      // 归一在宿主侧。两键才收——第三键就是多余键,`additionalProperties: false` 的语义不丢。
+      if (isEditBlock(parsed)) return { kind: "ok" };
+      if (keys.length !== 1) return { kind: "bad" };
+      const edits = parsed["edits"];
+      // 数组:逐项判规范块形状(空数组也是坏的:一次不改的调用没有意义)。
+      if (Array.isArray(edits))
+        return edits.length > 0 && edits.every(isEditBlock) ? { kind: "ok" } : { kind: "bad" };
+      // 单个对象 / JSON 字符串:是**待归一**的异形形状,归一在 file-service,本层放行。
+      if (isRecord(edits) || typeof edits === "string") return { kind: "ok" };
+      return { kind: "bad" };
+    }
+    // 这四档上面已经返回过了,永远走不到;列在这里是为了让 switch 对 `ToolName` 穷尽——
+    // 「永不走到的分支」在这条判据里是编译期钉子,不是死代码。
+    case "check":
+    case "probe":
+    case "evaluate":
+    case "finish":
+      return { kind: "bad" };
+  }
 };
 
 /**
  * 逐字正例:模型下一步照这个形状调用就对了,不需要理解「恰好一次」是什么意思。
  *
- * 四条各一个工具(`bash` / `check` / `evaluate` / `finish`):前两条覆盖「带参数」与「不带参数」
- * 两种形状,后两条是这一步真正会走到的两个收尾动作。
+ * 六条各一个工具(`bash` / `write` / `edit` / `check` / `evaluate` / `finish`):前三组覆盖「带参数」
+ * 的三种形状(一条命令串 / 一个整份内容 / 一组替换块),后三条都是收尾与不带参数的形状。
  */
 const POSITIVE_EXAMPLES = [
   `bash {"command": "ls /workspace"}`,
+  `write {"content": "export const name = \\"hi\\";\\n"}`,
+  `edit {"edits": [{"oldText": "const a = 1;", "newText": "const a = 2;"}]}`,
   `check {}`,
   `evaluate {}`,
   `finish {}`,
@@ -187,15 +270,18 @@ const REJECT_EXAMPLES: readonly RejectExample[] = [
   {
     reason: "unknown-tool",
     rejectedAt:
-      "工具名不认识:被拒的是那个名字。本会话声明的五个是 " +
-      "`bash` / `check` / `probe` / `evaluate` / `finish`,别的名字没有执行体。",
+      "工具名不认识:被拒的是那个名字。本会话声明的七个是 " +
+      "`bash` / `write` / `edit` / `check` / `probe` / `evaluate` / `finish`,别的名字没有执行体。",
     sample: `shell {"command": "ls /workspace"}`,
   },
   {
     reason: "malformed-arguments",
     rejectedAt:
       "参数坏了:被拒的是 `arguments` 那串字节——它不是合法 JSON,或者形状不符合该工具的声明。" +
-      '`bash` 只收 `{"command": "<一条命令串>"}`,另外四个不收参数(`{}` 或空)。',
+      '`bash` 只收 `{"command": "<一条命令串>"}`,`write` 只收 `{"content": "<整份文件内容>"}`,' +
+      '`edit` 收 `{"edits": [{"oldText": "…", "newText": "…"}, …]}`(或顶层摊开的 ' +
+      '`{"oldText": "…", "newText": "…"}`,两者都会走一次同样的判据),`check` / `probe` / ' +
+      "`evaluate` / `finish` 不收参数(`{}` 或空)。",
     sample: `bash {"command": }`,
   },
 ];
@@ -238,7 +324,7 @@ const correctionOf = (reason: ActionRejectReason, detail: RejectDetail): string 
       : reason === "multiple-tool-calls"
         ? `这一步一次性发起了 ${String(detail.count ?? 0)} 次工具调用,而一步恰好一次,所以一次都没有被执行。`
         : reason === "unknown-tool"
-          ? `这一步调用的工具名是 \`${detail.name ?? ""}\`,不在本会话声明的五个里(bash / check / probe / evaluate / finish),所以没有任何动作被执行。`
+          ? `这一步调用的工具名是 \`${detail.name ?? ""}\`,不在本会话声明的七个里(bash / write / edit / check / probe / evaluate / finish),所以没有任何动作被执行。`
           : `这一步调用 \`${detail.tool ?? ""}\` 时给的 arguments 不能用:它不是合法 JSON,或者形状不符合该工具的声明(${excerptOf(detail.excerpt ?? "")})。所以没有任何动作被执行。`;
   const lines = [
     head,

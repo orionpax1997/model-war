@@ -54,6 +54,12 @@ export const documentedArray = (doc: string, name: string, items: readonly strin
 export const documentedString = (doc: string, name: string, value: string): string =>
   `/** ${doc} */\nexport const ${name}: string = ${JSON.stringify(value)};`;
 
+/** 逐行表的分隔符:行内字段之间用它,不再用 `|`。 */
+export const ROW_SEPARATOR = "·";
+
+/** 契约文档里那几组表的版式。**只有 active 契约用逐行形态**,冻结快照保持它当年入库的字节。 */
+export type TableStyle = "markdown" | "rows";
+
 /**
  * 一格 Markdown 表格单元。**竖线要转义**,否则一条带竖线的说明或签名会把整张表拆成两列。
  *
@@ -62,5 +68,32 @@ export const documentedString = (doc: string, name: string, value: string): stri
  * 发现——而分叉的后果是一张表在某一格处悄悄断成两列。
  *
  * 换行不可能出现(说明与签名都是单行常量),所以不必处理它;真出现时先改真源那一侧。
+ *
+ * active 契约的四组表已改成逐行形态(`名字·说明·…`),那一形态**不转义竖线**:它不是 Markdown
+ * 表格,`|` 在里面只是一个普通字符。转义只发生在标板表格那一支上(`tableRow` 的 `markdown`),
+ * 也就是冻结快照里那几段仍按原版式渲染的区块。
  */
 export const tableCell = (text: string): string => text.replaceAll("|", "\\|");
+
+/**
+ * 一组行的一行:`字段·字段·…`(逐行形态)或 `| 字段 | 字段 |`(Markdown 标板表格)。
+ *
+ * 逐行形态替掉了标板表格:同样的载荷,每行少两对 `|` 与两侧空格,`---` 分隔行整行消失
+ * (表头行**留着**——它交代的是「这几格分别是什么」,读说明栏要靠它)。载荷**逐字保留**:
+ * 名字、签名、触发条件、取值、量纲都不在这里改写,本函数只换分隔符。
+ *
+ * ── 为什么版式是个参数,而不是直接切成逐行 ──
+ *
+ * 契约目录里有两份文档:**active** 的那一份(`docs/rules-v2/`)与一份冻结的历史快照
+ * (`docs/rules-v1/`,它记的是那一版契约入库时的字节)。生成器同时产出两份的区块,而
+ * 「收拢 active 契约」不是「改写历史快照」——后者的价值恰在于它没被改过。所以版式跟着落点走:
+ * 只有 active 那份用逐行形态。
+ *
+ * 竖线**不转义**(逐行形态):它不是 Markdown 表格,`|` 是普通字符,转义反而让模型读到反斜杠。
+ */
+export const tableRow = (style: TableStyle, cells: readonly string[]): string =>
+  style === "rows" ? cells.join(ROW_SEPARATOR) : `| ${cells.map(tableCell).join(" | ")} |`;
+
+/** 标板表格的 `---` 分隔行。逐行形态没有它,所以这里返回空行由调用方过滤。 */
+export const tableRule = (style: TableStyle, columns: number): readonly string[] =>
+  style === "rows" ? [] : [`| ${Array.from({ length: columns }, () => "---").join(" | ")} |`];

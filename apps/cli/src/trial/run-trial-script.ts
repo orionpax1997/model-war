@@ -2,20 +2,21 @@
  * 冻结期试跑的执行入口：gen 以子进程调它（与 `validate.ts` 调校验器同形）。
  *
  * 用法：
- * - `node run-trial-script.js --plan --root <安装根> --model <模型 slug>`
+ * - `node run-trial-script.js --plan --root <安装根>`
  *   → 从盘上现算事实、造**评测网格计划**，stdout 打它的 canonical JSON（含 `planSha256`），退出 0。
- * - `node run-trial-script.js <候选产物.js> --root <安装根> --model <模型 slug> [--observations <路径>] [--expected-plan <计划文件>]`
+ * - `node run-trial-script.js <候选产物.js> --root <安装根> [--observations <路径>] [--expected-plan <计划文件>]`
  *   → 同样由仓库现状造计划，**按计划跑满计划里的每一场**，stdout 打面向模型的反馈文本，
  *   退出码回答结论；给了 `--expected-plan` 就必须与现场重建的计划逐字段相等
  *   （不等即 infra，退出 2——那是"计划被换过"或"安装面变了"，不是候选的错）。
- * - `node run-trial-script.js <候选产物.js> --root <安装根> --model <模型 slug> --match-limit <N>`
+ * - `node run-trial-script.js <候选产物.js> --root <安装根> --match-limit <N>`
  *   → **探针模式**：同一份完整计划，只跑**前 N 场**，stdout 打三档占用读数文本，退出码 `0`
  *   （前 N 场没越线）/ `1`（已越线）。**不写观测、不落汇总、不比对计划**（见下节）。
  *
- * ── `--model` 用来解析在位陪练，不是对手参数 ──
+ * ── `--model` 不再是计划的事实 ──
  *
- * 四份陪练里「在位」那份 = **正在被生成的那个模型自己最近一次冻结存档**（没有存档时用代位档）。
- * 所以造计划必须知道「给谁生成」：`--plan` 与执行模式都要它，否则两条路径造出来的计划不同源。
+ * 曾经它用来解析第四份陪练（在位 = 该模型自己的最近一次冻结存档）。对手集合改成只有三份钉死
+ * 身份之后，计划与「给谁生成」无关，所以它**不需要**了：入口仍收这个参数（gen 的子进程调用串
+ * 不变，`--plan --model` 也仍是选拔侧 v2 / v1 的分派信号），但造计划不再读它。
  *
  * ── 计划是这条缝的公共语言 ──
  *
@@ -41,7 +42,7 @@
  *
  * ── 跑满，不再早停 ──
  *
- * 网格的观测同时是反馈与分数的原料，所以 32 场一场不少地跑：触限之后仍要跑完并写全部观测，
+ * 网格的观测同时是反馈与分数的原料，所以计划里每一场都跑、一场不少：触限之后仍要跑完并写全部观测，
  * 只是退出码变成 1（拦截）。判定本身仍是零容忍（`verdictOfTrips`），没有软化。
  *
  * ── 探针模式：同一份完整计划的前缀，不是另一条执行路径 ──
@@ -95,6 +96,7 @@ import { trialObservationLines, writeTrialObservations } from "./observations.js
 import {
   WATCHED_TRACKS,
   candidateSeatOfPlan,
+  probeQuotaOf,
   probeReportOf,
   renderTrialFeedback,
   verdictOfTrips,
@@ -102,11 +104,11 @@ import {
 } from "./trial.js";
 
 const USAGE =
-  "用法: node run-trial-script.js <候选产物.js> --root <安装根> --model <模型 slug> " +
+  "用法: node run-trial-script.js <候选产物.js> --root <安装根> " +
   "[--observations <观测文件路径>] [--expected-plan <计划文件>]\n" +
-  "      node run-trial-script.js <候选产物.js> --root <安装根> --model <模型 slug> " +
+  "      node run-trial-script.js <候选产物.js> --root <安装根> " +
   "--match-limit <场数>   （探针模式:只跑前 N 场,只回占用读数,不写观测）\n" +
-  "      node run-trial-script.js --plan --root <安装根> --model <模型 slug>";
+  "      node run-trial-script.js --plan --root <安装根>";
 
 /** 试跑自己的退出码（见文件头：不是 CLI 全局表）。 */
 const TRIAL_PASSED = 0;
@@ -124,10 +126,10 @@ const planOf = (facts: BuildTrialPlanInput): TrialPlan => {
 };
 
 /** `--plan`：打印计划并退出 0（不读候选、不建 VM）。 */
-const printPlan = (root: string, model: string): number => {
+const printPlan = (root: string): number => {
   let plan: TrialPlan;
   try {
-    plan = planOf(trialPlanFactsOf(loadTrialGridInputs(root, model)));
+    plan = planOf(trialPlanFactsOf(loadTrialGridInputs(root)));
   } catch (cause) {
     process.stderr.write(`试跑计划装载失败:${reasonOf(cause)}\n`);
     return TRIAL_INFRA;
@@ -171,6 +173,7 @@ const runProbe = async (
   loaded: LoadedTrial,
   plan: TrialPlan,
   matchLimit: number,
+  quota: { readonly call: number; readonly limit: number } | undefined,
 ): Promise<number> => {
   let ran: Awaited<ReturnType<typeof runTrialGridSubset>>;
   try {
@@ -182,6 +185,7 @@ const runProbe = async (
   }
   const report = probeReportOf({
     plan,
+    ...(quota === undefined ? {} : { quota }),
     // 跑了几场由执行侧回答（早停与否都以此为准），不按入参假定。
     matchCount: ran.matchesRun,
     trips: ran.trips,
@@ -195,19 +199,16 @@ const runProbe = async (
 const main = async (argv: readonly string[]): Promise<number> => {
   const {
     root: rootArg,
-    model,
     observationsPath,
     expectedPlanPath,
     matchLimit,
+    probeCall,
+    probeLimit,
     planMode,
     positional,
   } = splitArgs(argv);
   const root = resolve(rootArg ?? process.cwd());
-  if (model === undefined) {
-    process.stderr.write(`缺 --model（在位陪练随模型而定，造计划必须知道给谁生成）。\n${USAGE}\n`);
-    return TRIAL_INFRA;
-  }
-  if (planMode) return printPlan(root, model);
+  if (planMode) return printPlan(root);
 
   const candidateArg = positional[0];
   if (candidateArg === undefined) {
@@ -218,7 +219,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
   let loaded: LoadedTrial;
   let plan: TrialPlan;
   try {
-    loaded = loadTrialGrid(root, model, resolve(candidateArg));
+    loaded = loadTrialGrid(root, resolve(candidateArg));
     plan = planOf(trialPlanFactsOf(loaded));
     if (expectedPlanPath !== undefined) checkExpectedPlan(resolve(expectedPlanPath), plan);
   } catch (cause) {
@@ -252,7 +253,9 @@ const main = async (argv: readonly string[]): Promise<number> => {
         `试跑注：--match-limit ${String(requested)} 超过计划场数 ${String(plan.matches.length)}，按整张跑。\n`,
       );
     }
-    return await runProbe(loaded, plan, limit);
+    // 「第 N/M 次」的两个数由 gen 的 dispatcher 带下来（计数器在会话里，入口自己数只能是 1）。
+    // 解析（缺一侧 / 非正整数 → 不提次数）归 `trial.ts` 的纯函数，这里只把原文递过去。
+    return await runProbe(loaded, plan, limit, probeQuotaOf(probeCall, probeLimit));
   }
 
   let ran: Awaited<ReturnType<typeof runTrialGrid>>;

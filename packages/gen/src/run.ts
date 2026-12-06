@@ -24,6 +24,7 @@ import { SANDBOX_ROOTFS_DIR, type TrialPlan } from "@model-war/schema";
 import type { AgentPrompt } from "./agent-prompt.js";
 import type { TrialProbe, TrialProbeScript } from "./trial.js";
 import { createHttpModelClient } from "./http/client.js";
+import { createRequestDumper, dumpDirFrom } from "./http/request-dump.js";
 import type { ModelClient } from "./model-client.js";
 import type { RetrySleep } from "./retry.js";
 import { sandbox } from "./agent/sandbox/index.js";
@@ -91,7 +92,7 @@ export type GenerationRequest = {
   /**
    * 评测网格计划的搬运缝(一次会话一张)。缺席即 spawn 试跑入口的 `--plan` 模式现场搬。
    *
-   * 注入它的地方只有测试:搬计划要读盘算摘要(规则集/地图/四份陪练字节),而单测的临时根里
+   * 注入它的地方只有测试:搬计划要读盘算摘要(规则集/地图/三份陪练字节),而单测的临时根里
    * 没有安装面。生产路径永远走真入口——**不提供「不比对计划」这一档**,因为计划是网格的身份。
    */
   readonly trialPlan?: (options: { readonly root: string; readonly model: string }) => TrialPlan;
@@ -136,8 +137,31 @@ export type GenerationOptions = {
   readonly preflight?: () => void;
 };
 
+/** 旁录的默认目录(`MODELWAR_DUMP_REQUESTS=1` 时的取值),与 `archive/` 同层、不入库。 */
+const REQUESTS_DIR = ".requests";
+
 const messageOf = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
+
+/**
+ * 出站请求旁录的开关。返回 `undefined` 即关(默认)。
+ *
+ * 开关的取值与目录解析归 `request-dump.ts`(那里也是「为什么默认关」的论证);这里只回答
+ * 「这一跑的默认目录在哪」。
+ */
+const dumperOf = (options: {
+  readonly root: string;
+  readonly runId: string;
+  readonly slug: string;
+}): ReturnType<typeof createRequestDumper> | undefined => {
+  const dir = dumpDirFrom({
+    value: process.env["MODELWAR_DUMP_REQUESTS"],
+    defaultDir: join(options.root, REQUESTS_DIR),
+  });
+  return dir === undefined
+    ? undefined
+    : createRequestDumper({ dir, runId: options.runId, slug: options.slug });
+};
 
 /** 一批里出没出错之外没有别的信息,进程退出码只回答"全成 / 有败"。 */
 const EXIT_OK = 0;
@@ -212,7 +236,14 @@ export const runGeneration = async (options: GenerationOptions): Promise<number>
   const createClient =
     options.createClient ??
     ((config: ModelConfig): ModelClient =>
-      createHttpModelClient(config, { sessionId: sessionIdOf(runId, config.slug) }));
+      createHttpModelClient(config, {
+        sessionId: sessionIdOf(runId, config.slug),
+        // 一个模型一份录制器(目录里那一层就是 slug):`attempt` 因此在本模型的会话内连续,
+        // 不会因为另一模型开跑而跳号。
+        ...((dumper) => (dumper === undefined ? {} : { dumper }))(
+          dumperOf({ root, runId, slug: config.slug }),
+        ),
+      }));
   const request: GenerationRequest = {
     root,
     runId,

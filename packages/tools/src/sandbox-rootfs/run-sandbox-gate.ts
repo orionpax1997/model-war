@@ -24,8 +24,10 @@
  * 5. **命令真能用**:`sed` / `head` / `tail` / `wc` 各跑一条最小调用,并各断言 stdout 逐字节
  *    相符。这条判据的形状与其余六条不同:它不问「文件在不在」(那是 `gate:rootfs`
  *    的事),它问「模型敲下去之后能不能拿到它想要的字节」——`sed -i` 改得动文件、`sed -n`
- *    取得到 `api.md` 的中间段。没有它们时,`cat` 只能吐出 16 KiB 截断后的首尾两段,中间那
- *    一半模型**结构性读不到**;而「文件在库里」与「模型读得到」是两件事。
+ *    取得到 `api.md` 的中间段。没有它们时,`cat` 只能吐出「截断后的首尾两段」,中间那
+ *    一半模型**结构性读不到**——这里不引单步观测上限的数(它在
+ *    `packages/gen/src/agent/truncate.ts`):本判据问的是「中间段取不取得到」,不是那道上限有多大。
+ *    而「文件在库里」与「模型读得到」是两件事。
  * 6. **沙箱里没有宿主工具**:`check` / `evaluate` / `finish` / `probe` 在沙箱的 PATH 上都敲不到,
  *    且 `/bin` 的内容物与入库清单逐个相等。它取代了旧版的「薄壳通道」那条判据(通道与薄壳
  *    已删除):判的不是「那条缝接上没有」,而是「那条路不存在」。
@@ -215,13 +217,20 @@ const networkOutcome = async (workspaceDir: string): Promise<Outcome> => {
  * ── 它取代了旧版的「薄壳通道」那条判据 ──
  *
  * 旧版在沙箱里 `echo` 一次薄壳,断言宿主收到恰好一行 JSON——那条判据测的是 fd 3 本身,而 fd 3
- * 已整套删除(票 03)。换来的这条测的是**删除后的主张**:`check` / `evaluate` / `finish` 在沙箱里
- * 连名字都没有,`/bin` 的内容物与清单逐个相等。
+ * 已整套删除。换来的这条测的是**删除后的主张**:六个宿主工具(`write` / `edit` /
+ * `check` / `probe` / `evaluate` / `finish`)在沙箱里连名字都没有,`/bin` 的内容物与清单逐个相等。
  *
  * 它为什么不是空转:模型在沙箱里能敲的东西就是 `ls /bin` 的这份清单。少一个(清单说有、盘上没有)
- * 与多一个(盘上有、清单没有)都会让「模型看见的世界 == 入库的那棵树」不再成立;而那三个名字
+ * 与多一个(盘上有、清单没有)都会让「模型看见的世界 == 入库的那棵树」不再成立;而那些名字
  * 一旦重新出现在 `bin/` 里,「宿主是唯一执行者」立刻退回旧世界的脆弱版本——一条 `#!/bin/sh`
  * 的脚本能做的事,和一条命令能做的一样多。
+ *
+ * ── 为什么那条断言只有一份,不另给 `write` / `edit` 添一条 ──
+ *
+ * 「它们不在 `bin/` 里」由两件事同时覆盖:上面那条逐个 `command -v` 的探针(它证明敲不到),与
+ * `/bin` 与入库清单**逐个相等**(它证明清单里没有它们)。再加一条「`ls /bin` 里没有 `write`」
+ * 只是同一事实的第二个家。新工具接进来时唯一要动的是那两处的名字列表——那是这一条判据的输入,
+ * 不是它的副本。
  */
 const noHostPathOutcome = async (workspaceDir: string): Promise<Outcome> => {
   const failures: string[] = [];
@@ -232,7 +241,7 @@ const noHostPathOutcome = async (workspaceDir: string): Promise<Outcome> => {
     wallClockMs: 30_000,
     command: [
       // `command -v` 只看 PATH 与可执行位:它与模型敲下去之后的解析是同一条判据。
-      "for t in check evaluate finish probe; do",
+      "for t in write edit check probe evaluate finish; do",
       `  if command -v "$t" >/dev/null 2>&1; then printf 'present:%s\\n' "$t"; fi`,
       "done",
       // 分隔行用 `%s` 而不是把它写进格式串:`printf '---\\n'` 会把 `--` 当成选项前缀。
@@ -285,7 +294,8 @@ const noHostPathOutcome = async (workspaceDir: string): Promise<Outcome> => {
   return failures.length === 0
     ? {
         line:
-          `✓ 沙箱里没有宿主工具:\`check\` / \`evaluate\` / \`finish\` / \`probe\` 在 PATH 上都敲不到,` +
+          "✓ 沙箱里没有宿主工具:" +
+          "`write` / `edit` / `check` / `probe` / `evaluate` / `finish` 在 PATH 上都敲不到," +
           `\`/bin\` 的 ${String(expected.length)} 个名字与入库清单逐个相等`,
         failures,
       }
@@ -401,8 +411,8 @@ type CommandProbe = {
  * 一条 `if [ -x /bin/sed ]` 的探针会把这三件全放过,所以这里每条都断言**输出字节**。
  *
  * 期望值不手抄:`sed` 那条取的是 `/contract/api.md` 的第 120–121 行(现算),其余三条取的是
- * 探针自己写下的字节。前者顺带证明「中间段可达」那处能力洞真的补上了——`cat` 在 16 KiB 上限
- * 下吐不出那一段。
+ * 探针自己写下的字节。前者顺带证明「中间段可达」那处能力洞真的补上了——`cat` 在任何一条截断
+ * 上限下都吐不出那一段(它只保留开头与结尾),而 `sed -n` 取得到。
  */
 const coreutilsOutcome = async (workspaceDir: string): Promise<Outcome> => {
   const failures: string[] = [];
@@ -432,7 +442,7 @@ const coreutilsOutcome = async (workspaceDir: string): Promise<Outcome> => {
       stdout: "a\nB\n",
     },
     {
-      // 中间段:这就是 `cat` 在 16 KiB 截断下读不到的那一半。
+      // 中间段:这就是 `cat` 在截断下读不到的那一半(它只保留开头与结尾)。
       tool: "sed(中间段)",
       command: "sed -n '120,121p' /contract/api.md",
       stdout: apiSlice,
@@ -491,7 +501,7 @@ const coreutilsOutcome = async (workspaceDir: string): Promise<Outcome> => {
     ? {
         line:
           "✓ coreutils 真能用:`sed -n` / `sed -i` / `head -c` / `tail -n` / `wc -l` 各跑一条最小调用," +
-          "stdout 逐字节相符(`sed -n '120,121p' /contract/api.md` 取到了 16 KiB 截断下读不到的中间段)",
+          "stdout 逐字节相符(`sed -n '120,121p' /contract/api.md` 取到了 `cat` 截断下读不到的中间段)",
         failures,
       }
     : { line: "✗ coreutils 真能用", failures };

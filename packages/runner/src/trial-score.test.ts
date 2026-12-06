@@ -44,34 +44,34 @@ const ranksTiedWithCandidate = (match: TrialPlanMatch, rank: number): readonly n
   });
 };
 
-it("全胜：32 场都是第一名 → 32 × 3 = 96，均分 3，分母恒等于计划场数", () => {
+it("全胜：每场都是第一名 → 场数 × 3，均分 3，分母恒等于计划场数", () => {
   const score = scoreTrialGrid(plan, gridReadingsFixture(plan));
   expect(score).toEqual({
-    totalPoints: 96,
+    totalPoints: 3 * TRIAL_MATCHES_PER_CANDIDATE,
     averagePoints: 3,
     countedMatches: TRIAL_MATCHES_PER_CANDIDATE,
   });
 });
 
-it("四方全并列：每场每人 (3+2+1+0)/4 = 1.5 → 48，均分 1.5", () => {
+it("四方全并列：每场每人 (3+2+1+0)/4 = 1.5，均分 1.5", () => {
   const score = scoreTrialGrid(
     plan,
     gridReadingsFixture(plan, () => [1, 1, 1, 1]),
   );
   expect(score).toEqual({
-    totalPoints: 48,
+    totalPoints: 1.5 * TRIAL_MATCHES_PER_CANDIDATE,
     averagePoints: 1.5,
     countedMatches: TRIAL_MATCHES_PER_CANDIDATE,
   });
 });
 
-it("混合口径（含 timeout / 全灭 / 零交付）与手工算术逐位一致：24 + 12 + 16 + 0 = 52", () => {
-  // 按场序每 8 场一组，各组的候选名次结构不同（候选座位在网格里轮转，所以按座位算）：
-  //   0..7   候选独占第 1  → 3 分 × 8 = 24（victory）
-  //   8..15  候选与一人并列第 2 → (2+1)/2 = 1.5 × 8 = 12（timeout，且这一组是零交付局）
-  //   16..23 三人并列第 1 → (3+2+1)/3 = 2 × 8 = 16（all-eliminated，四方全灭）
-  //   24..31 候选末位 → 0 分 × 8 = 0
-  const group = (index: number): number => Math.floor(index / 8);
+it("混合口径（含 timeout / 全灭 / 零交付）与手工算术逐位一致：6 + 3 + 4 + 0 = 13", () => {
+  // 按场序每 2 场一组，各组的候选名次结构不同（候选座位在网格里轮转，所以按座位算）：
+  //   0..1  候选独占第 1  → 3 分 × 2 = 6（victory）
+  //   2..3  候选与一人并列第 2 → (2+1)/2 = 1.5 × 2 = 3（timeout，且这一组是零交付局）
+  //   4..5  三人并列第 1 → (3+2+1)/3 = 2 × 2 = 4（all-eliminated，四方全灭）
+  //   6..7  候选末位 → 0 分 × 2 = 0
+  const group = (index: number): number => Math.floor(index / 2);
   const reasons = ["victory", "timeout", "all-eliminated", "timeout"] as const;
   const readings = gridReadingsFixture(
     plan,
@@ -94,11 +94,11 @@ it("混合口径（含 timeout / 全灭 / 零交付）与手工算术逐位一�
     },
     (match) => reasons[group(match.matchIndex)] ?? "victory",
   );
-  // 前两组来自字面数字，第三组确认这条用例真的包含了「后场也跑满」（32 条读数）。
+  // 前两组来自字面数字，第三组确认这条用例真的包含了「后场也跑满」（整张网格的读数）。
   expect(readings).toHaveLength(TRIAL_MATCHES_PER_CANDIDATE);
   expect(scoreTrialGrid(plan, readings)).toEqual({
-    totalPoints: 24 + 12 + 16 + 0,
-    averagePoints: (24 + 12 + 16 + 0) / TRIAL_MATCHES_PER_CANDIDATE,
+    totalPoints: 6 + 3 + 4 + 0,
+    averagePoints: (6 + 3 + 4 + 0) / TRIAL_MATCHES_PER_CANDIDATE,
     countedMatches: TRIAL_MATCHES_PER_CANDIDATE,
   });
 });
@@ -163,9 +163,9 @@ it("读数不属于这一格即拒：种子不符、座位身份不符、名次�
   expect(() =>
     scoreTrialGrid(
       plan,
-      patch(7, (summary) => ({ ...summary, seed: summary.seed + 1 })),
+      patch(1, (summary) => ({ ...summary, seed: summary.seed + 1 })),
     ),
-  ).toThrow(/第 7 场的终局种子/);
+  ).toThrow(/第 1 场的终局种子/);
 
   expect(() =>
     scoreTrialGrid(
@@ -185,7 +185,7 @@ it("读数不属于这一格即拒：种子不符、座位身份不符、名次�
   expect(() =>
     scoreTrialGrid(
       plan,
-      patch(9, (summary) => {
+      patch(3, (summary) => {
         const ranks = [1, 1, 2, 4];
         return {
           ...summary,
@@ -198,7 +198,7 @@ it("读数不属于这一格即拒：种子不符、座位身份不符、名次�
         };
       }),
     ),
-  ).toThrow(/第 9 场：名次 1\/1\/2\/4 不是四座竞争排名/);
+  ).toThrow(/第 3 场：名次 1\/1\/2\/4 不是四座竞争排名/);
 });
 
 it("计划里没有候选座位时拒绝（不把「候选 0 场」算成均分 0）", () => {
@@ -218,13 +218,13 @@ it("计划里没有候选座位时拒绝（不把「候选 0 场」算成均分 
 });
 
 it("候选在每个座位各坐一次时仍按座位取分（座位是每场参数，不是身份）", () => {
-  // 座位 s 固定拿第 s+1 名；候选在每个座位各 8 场 → 8×(3+2+1+0) = 48。
+  // 座位 s 固定拿第 s+1 名；候选在每个座位各坐 2 场 → 2×(3+2+1+0) = 12。
   const score = scoreTrialGrid(
     plan,
     gridReadingsFixture(plan, (match) => match.seats.map((_, seat) => seat + 1)),
   );
   expect(score).toEqual({
-    totalPoints: 48,
+    totalPoints: 12,
     averagePoints: 1.5,
     countedMatches: TRIAL_MATCHES_PER_CANDIDATE,
   });

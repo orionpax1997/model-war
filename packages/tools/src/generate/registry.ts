@@ -31,7 +31,6 @@
 import { apiOutcomeTable, apiSurfaceTables } from "./api-surface.ts";
 import { builtinGlobalsAllowlist } from "./builtin-globals.ts";
 import type { GeneratedArtifact } from "./artifact.ts";
-import { contractMinimalSkeleton } from "./minimal-skeleton.ts";
 import {
   apiV2ValueTable,
   apiValueTable,
@@ -54,9 +53,14 @@ import { scriptSurfaceNames } from "./script-surface.ts";
  * 展开成当前 active 契约与历史快照两份(v2 / v1):API 面与规则集取值无关,内容逐字节相同,
  * 但两份都必须被漂移检查覆盖——模型读的是 active 那一份。
  *
- * 末尾一件是**跨文件派生**:`/contract` 里那份最小骨架从 API 文档 §6 的围栏块抽出,真源是
- * 另一份**同样受本表管辖**的文档。它的真源不是代码也不是数据文件,而是契约散文;这类派生的
- * 一致性只能由构造保证(抽出来的字节就是 §6 那一块),判据落在 `minimal-skeleton.ts`。
+ * ── 骨架**不在**这张表里 ──
+ *
+ * `/contract/examples/minimal.ts` 以前是本表末尾那件跨文件派生:从 API 文档 §6 的围栏块抽出。
+ * 那条路已经撤掉。骨架存两份(文档 §6 一份、`.ts` 一份)、靠「逐字节相等」把两份钉住,代价是
+ * **改骨架得先改散文再跑生成**,而模型读的又是生成的那份——「哪份才算真源」被推给了工具。
+ *
+ * 现在骨架**就是** `docs/rules-v2/examples/minimal.ts`:它自己就是真源,`api.md` §6 只指向它、
+ * 不复述它的字节。它因此重新成为一份**人手写、被门禁编译**的文件,而不是生成物。
  */
 export const GENERATED_ARTIFACTS: readonly GeneratedArtifact[] = [
   builtinGlobalsAllowlist,
@@ -67,5 +71,4 @@ export const GENERATED_ARTIFACTS: readonly GeneratedArtifact[] = [
   apiV2ValueTable,
   ...apiSurfaceTables,
   ...apiOutcomeTable,
-  contractMinimalSkeleton,
 ];

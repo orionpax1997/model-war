@@ -4,7 +4,7 @@
  * ── 分数只有一种定义 ──
  *
  * `totalPoints` = Σ 每场名次积分；`averagePoints` = `totalPoints / countedMatches`；
- * `countedMatches` **恒等于计划声明的场数**（`plan.matchesPerCandidate`，网格当前 32）。
+ * `countedMatches` **恒等于计划声明的场数**（`plan.matchesPerCandidate`）。
  * 于是「候选有多好」在试跑、存档、选拔三处是同一个数，不再各有一把尺子。
  *
  * ── 算术不在这里，也不许在这里另写一套 ──

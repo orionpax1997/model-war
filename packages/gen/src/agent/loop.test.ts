@@ -71,6 +71,14 @@ const OK: AgentExecResult = { stdout: "", stderr: "", exitCode: 0 };
  */
 const FINISHED: AgentExecResult = { ...OK, done: true };
 
+/**
+ * 每一步回显末尾那行**预算读数**的形状:`[剩余墙钟 28 分 30 秒 · 步数余 8 步 | …]`。
+ *
+ * 三个捕获组是判据落点:墙钟的分钟与秒(单位把「分/秒」和「步」分开,读数不会被读成步数)、
+ * 剩余步数(次要信息)。处方那一段不在这里捕——它是给模型读的话,措辞会改,而前三个数是读数。
+ */
+const BUDGET_LINE = /\[剩余墙钟 (\d+) 分 (\d{2}) 秒 · 步数余 (\d+) 步 \| [^\]]+\]/u;
+
 /** 手控时钟:只在测试显式推进时前进,于是墙钟边界是确定的。 */
 const clockOf = () => {
   let elapsed = 0;
@@ -128,24 +136,33 @@ it("被拒的 `finish` 不是收工:会话照常往下走", async () => {
   expect(result.steps).toHaveLength(2);
 });
 
-it("`action.kind` 是工具名的投影:check / probe / evaluate 各归各档", async () => {
+it("`action.kind` 是工具名的投影:write / edit / check / probe / evaluate 各归各档", async () => {
+  // 五档一条:`write` / `edit` 是**真的落地**的两档(它们不是 `none`,也不是借用 `bash`),
+  // 后面三档各自一档。`action.kind` 是 `toolCall.name` 的投影而不是从命令文本猜的——这条断言
+  // 是那个投影的唯一落点,新工具进来时它必须跟着长。
   const model = stubClient([
+    toolCall("write", '{"content":"const a = 1;\\n"}'),
+    toolCall("edit", '{"edits":[{"oldText":"const a = 1;","newText":"const a = 2;"}]}'),
     toolCall("check", "{}"),
     toolCall("probe", "{}"),
     toolCall("evaluate", "{}"),
   ]);
-  const executor = fakeExecutor([OK, OK, OK]);
+  const executor = fakeExecutor([OK, OK, OK, OK, OK]);
   const result = await runAgentSession(
-    requestOf({ model, executor: executor.executor, maxSteps: 3 }),
+    requestOf({ model, executor: executor.executor, maxSteps: 5 }),
   );
   expect(result.steps.map((step) => step.action)).toEqual([
+    { kind: "write" },
+    { kind: "edit" },
     { kind: "check" },
     { kind: "probe" },
     { kind: "evaluate" },
   ]);
-  // 三者都不经 `bash -c`:执行器收到的是**工具名 + 参数原文**,`command` 那一格缺席
+  // 五者都不经 `bash -c`:执行器收到的是**工具名 + 参数原文**,`command` 那一格缺席
   // (它只对 `bash` 有值)。
   expect(executor.requests.map((request) => request.call.name)).toEqual([
+    "write",
+    "edit",
     "check",
     "probe",
     "evaluate",
@@ -154,7 +171,36 @@ it("`action.kind` 是工具名的投影:check / probe / evaluate 各归各档", 
     undefined,
     undefined,
     undefined,
+    undefined,
+    undefined,
   ]);
+  // 参数原文逐字落步:`write`/`edit` 的字节就是模型写下的那串,不重编码。
+  expect(result.steps[0]?.toolCall).toEqual({
+    name: "write",
+    argumentsJson: '{"content":"const a = 1;\\n"}',
+  });
+  expect(result.steps[1]?.toolCall?.name).toBe("edit");
+});
+
+it("档案逐字、历史逐字:被取代的 write 在两处都是原文,前缀不被我们改断", async () => {
+  const first = '{"content":"const a = 1;\\n"}';
+  const second = '{"content":"const a = 2;\\n"}';
+  const model = stubClient([toolCall("write", first), toolCall("write", second), FINISH]);
+  const result = await runAgentSession(
+    requestOf({ model, executor: fakeExecutor([OK, OK, FINISHED]).executor }),
+  );
+
+  // 档案:两次 `write` 的字节都逐字在。
+  expect(result.steps[0]?.toolCall).toEqual({ name: "write", argumentsJson: first });
+  expect(result.steps[1]?.toolCall).toEqual({ name: "write", argumentsJson: second });
+
+  // 历史(第三次 send):第一次那份仍是全文逐字——废版占位已被撤,它曾把已发的前缀改断,
+  // 导致三次缓存翻车。
+  const assistants = (model.calls[2]?.messages ?? []).filter((m) => m.role === "assistant");
+  const firstSent = assistants[0]?.toolCalls?.[0]?.argumentsJson ?? "";
+  const secondSent = assistants[1]?.toolCalls?.[0]?.argumentsJson ?? "";
+  expect(firstSent).toBe(first);
+  expect(secondSent).toBe(second);
 });
 
 it("`toolCall` 原样落步:`argumentsJson` 逐字不改写,`raw` 可以是空串", async () => {
@@ -183,6 +229,183 @@ it("步数耗尽:max-steps,步号等于上限,不多打一次模型", async () =
   expect(result.atStep).toBe(2);
   expect(result.steps).toHaveLength(2);
   expect(model.calls).toHaveLength(2);
+});
+
+it("每一步回显都带剩余墙钟读数:它不是临近才出现的告示,而是全程的仪表", async () => {
+  // 真档（第二轮的 71 条请求）里模型能读对「第 N/3 次」额度，却**全程看不见**真正终结会话的
+  // 30 分钟墙钟——「还剩 N 步」绑在 120 步的 10% 上，而那场会话二十几步就吃满了墙钟。所以判据
+  // 不是「临近时有没有提醒」，是**每一步**（含被拒、含截断）的 stdout 末尾都有一行读数，且读数
+  // 里的墙钟随时间递减。
+  const clock = clockOf();
+  const model = stubClient(Array.from({ length: 4 }, () => ACTION));
+  const executor = fakeExecutor([
+    () => {
+      clock.advance(90_000);
+      return OK;
+    },
+    () => {
+      clock.advance(90_000);
+      return OK;
+    },
+    () => {
+      clock.advance(90_000);
+      return OK;
+    },
+    () => {
+      clock.advance(90_000);
+      return OK;
+    },
+  ]);
+  const result = await runAgentSession(
+    requestOf({
+      model,
+      executor: executor.executor,
+      maxSteps: 10,
+      totalWallClockMs: 30 * 60 * 1_000,
+      now: clock.now,
+    }),
+  );
+
+  // 四步都看得见，而且形如 `[剩余墙钟 28 分 30 秒 · 步数余 8 步 | …]`：墙钟在前、步数在后，
+  // 单位把两者分开（「分 秒」不会被读成步数）。
+  const readings = result.steps.map((step) => BUDGET_LINE.exec(step.stdout ?? ""));
+  expect(readings.every((match) => match !== null)).toBe(true);
+  expect(readings.map((match) => `${match?.[1]} 分 ${match?.[2]} 秒`)).toEqual([
+    "30 分 00 秒",
+    "28 分 30 秒",
+    "27 分 00 秒",
+    "25 分 30 秒",
+  ]);
+  // 步数是**次要信息**：它在同一行里，但墙钟先说话。
+  expect(readings.map((match) => match?.[3])).toEqual(["9", "8", "7", "6"]);
+});
+
+it("旧轮的形状（最后 13 轮零 evaluate）:读数全程都在，尾段换祈使", async () => {
+  // 回归 (a)：上一轮真档的最后 13 轮一直在改脚本、一次 evaluate 都没再发（R48），而旧 harness
+  // 在这 13 轮里**一个字都没说**——它的阈值是「还剩 12 步」，而那场会话二十几步就吃满了墙钟，
+  // 离 120 步还远。这里用墙钟复现同一段尾段：每一步 2 分钟，预算 30 分钟。
+  const clock = clockOf();
+  const model = stubClient([...Array.from({ length: 14 }, () => ACTION), FINISH]);
+  const executor = fakeExecutor([
+    ...Array.from({ length: 14 }, () => () => {
+      clock.advance(2 * 60 * 1000);
+      return OK;
+    }),
+    FINISHED,
+  ]);
+  const result = await runAgentSession(
+    requestOf({
+      model,
+      executor: executor.executor,
+      totalWallClockMs: 30 * 60 * 1_000,
+      now: clock.now,
+    }),
+  );
+
+  expect(result.termination).toBe("done");
+  // 尾段那 14 步每一步都在，而且剩的是**墙钟**（分 / 秒）而不是步数。
+  const tails = result.steps.slice(0, 14).map((step) => step.stdout ?? "");
+  expect(tails.filter((stdout) => BUDGET_LINE.test(stdout))).toHaveLength(14);
+  // 前 12 步是常态处方：把「哪一件事做完之后该做什么」说清，而不是中性的「建议 evaluate」。
+  for (const stdout of tails.slice(0, 12)) {
+    expect(stdout).toContain("小改完先 check");
+  }
+  // 第 13 / 14 步（剩余墙钟 6 分 / 4 分，进了 20% 的档）换成祈使。
+  for (const stdout of tails.slice(12)) {
+    expect(stdout).toContain("现在就把手上这版送去 evaluate");
+  }
+  // 读数确实进了墙钟的 20% 档（30 分钟 × 20% = 6 分钟），而步数还余 106 步。
+  const last = BUDGET_LINE.exec(tails.at(-1) ?? "");
+  expect(`${last?.[1]} 分 ${last?.[2]} 秒`).toBe("4 分 00 秒");
+  expect(Number(last?.[3])).toBe(106);
+});
+
+it("现轮的形状（32 轮零 evaluate）:每一条回显都报剩余墙钟,墙钟才是那个把门人", async () => {
+  // 回归 (b)：第二轮真档里 32 轮零 evaluate、8 次 write 白烧 73,869 token（占总量 50.9%），
+  // 而会话是被**墙钟**关掉的——不是被 120 步。判据因此是「32 条回显里有没有那行墙钟读数」，
+  // 以及「最后几步的处方是不是祈使」。步数上限用真值（120），于是那条尾巴不可能是步数逼出来的。
+  const clock = clockOf();
+  const model = stubClient([...Array.from({ length: 32 }, () => ACTION), FINISH]);
+  const executor = fakeExecutor([
+    ...Array.from({ length: 32 }, () => () => {
+      clock.advance(50_000);
+      return OK;
+    }),
+    FINISHED,
+  ]);
+  const result = await runAgentSession(
+    requestOf({
+      model,
+      executor: executor.executor,
+      totalWallClockMs: 30 * 60 * 1_000,
+      now: clock.now,
+    }),
+  );
+
+  const tails = result.steps.slice(0, 32).map((step) => step.stdout ?? "");
+  // 三十二条里一条不缺：这就是「全程可见」的读数面。
+  expect(tails.filter((stdout) => BUDGET_LINE.test(stdout))).toHaveLength(32);
+  // 32 × 50 s = 26 分 40 秒用掉，缺口就在墙钟上；步数还剩 88 步，离 120 步很远。
+  const last = BUDGET_LINE.exec(tails.at(-1) ?? "");
+  expect(`${last?.[1]} 分 ${last?.[2]} 秒`).toBe("4 分 10 秒");
+  expect(Number(last?.[3])).toBe(88);
+  // 只有最后三步进 pressure 档（剩余墙钟 ≤ 6 分钟 = 30 分钟的 20%）。
+  expect(tails.filter((stdout) => stdout.includes("现在就把手上这版送去 evaluate"))).toHaveLength(
+    3,
+  );
+  // 而且那条尾巴**不是**因为步数临近才出现的：整场离步数墙还有 88 步。
+  expect(tails.every((stdout) => !stdout.includes("步数余 0 步"))).toBe(true);
+});
+
+it("收工那一步不缀读数:会话在这一步结束,再提醒一次是错的话", async () => {
+  const model = stubClient([ACTION, ACTION, ACTION]);
+  const executor = fakeExecutor([OK, OK, { ...OK, done: true }]);
+  const result = await runAgentSession(
+    requestOf({ model, executor: executor.executor, maxSteps: 4 }),
+  );
+  expect(result.termination).toBe("done");
+  // 前两步真跑了动作 → 有读数；收工那一步没有。
+  expect(result.steps[1]?.stdout).toMatch(BUDGET_LINE);
+  expect(result.steps[2]?.stdout).toBe("");
+});
+
+it("读数在截断之后拼：顶到 stdout 上限的输出照样看得见剩余墙钟", async () => {
+  // 先截断再缀（`observationOf` 头注里的那个判断）:反过来做的话,输出恰好顶满上限时后缀会
+  // 连同尾部一起被吃掉——而那正是模型最需要看到它的一步。
+  const huge = "x".repeat(40_000);
+  const model = stubClient([ACTION, ACTION]);
+  const executor = fakeExecutor([{ stdout: huge, stderr: "", exitCode: 0 }, OK]);
+  const result = await runAgentSession(
+    requestOf({ model, executor: executor.executor, maxSteps: 13 }),
+  );
+  const first = result.steps[0]?.stdout ?? "";
+  expect(first).toContain("[观测被截断]");
+  expect(
+    first.endsWith("| 小改完先 check;这版明显强于上一版就立刻 evaluate,额度攒着不会变多]"),
+  ).toBe(true);
+  expect(BUDGET_LINE.test(first)).toBe(true);
+});
+
+it("连续被拒的步也带读数:白烧一步的那一步最需要看见预算（US15「每一步」）", async () => {
+  // 用户故事 15 说的是**每一步**都看得见预算。被拒那一步曾经不缀，理由是「纠正消息已经说了
+  // 这一步计入步数」——但那正是最需要看见预算的一步：模型在烧预算、什么都没产出，而那条理由
+  // 描述的正是 R48 的形状（最后 13 轮一直在动作、一次 evaluate 都没再发）。
+  const model = stubClient([toolCall("bash", "{oops"), ACTION, toolCall("bash", "{oops"), ACTION]);
+  const executor = fakeExecutor([OK, OK]);
+  const result = await runAgentSession(
+    requestOf({ model, executor: executor.executor, maxSteps: 4 }),
+  );
+  // 被拒的两步（第 1 / 第 3 步）都带读数，而且步数余得对（剩 3 / 1 步）。
+  expect(result.steps[0]?.exitCode).toBe(ACTION_REJECT_EXIT_CODE);
+  expect(BUDGET_LINE.exec(result.steps[0]?.stdout ?? "")?.[3]).toBe("3");
+  expect(BUDGET_LINE.exec(result.steps[2]?.stdout ?? "")?.[3]).toBe("1");
+  // 读数只缀 stdout：纠正消息在 stderr 上原样留着，两路不混（读侧逐字节读得到）。
+  expect(result.steps[0]?.stderr).toContain("arguments 不能用");
+  expect(result.steps[0]?.stderr).not.toContain("剩余墙钟");
+  expect(result.steps[2]?.stderr).not.toContain("剩余墙钟");
+  // 真跑了的第 2 步同样带读数（剩 2 步）；最后一步（剩 0 步）也在——它是这一场最后一条回显。
+  expect(BUDGET_LINE.exec(result.steps[1]?.stdout ?? "")?.[3]).toBe("2");
+  expect(BUDGET_LINE.exec(result.steps[3]?.stdout ?? "")?.[3]).toBe("0");
 });
 
 it("总墙钟耗尽:下一步开始前就停下,不把已跑完的步算丢", async () => {
@@ -263,7 +486,10 @@ it("调用被总墙钟中止:终止原因是 wall-clock,而那一行日志照旧
 
 it("上下文守卫:上一轮读数到窗口 80% 即停,不是估算", async () => {
   const model = stubClient([
-    reply("", { toolCalls: ACTION_TOOL_CALLS, usage: { prompt_tokens: 8_000 } }),
+    reply("", {
+      toolCalls: ACTION_TOOL_CALLS,
+      usage: { prompt_tokens: 8_000 },
+    }),
     ACTION,
   ]);
   const executor = fakeExecutor([OK]);
@@ -285,12 +511,20 @@ it("上下文守卫:上一轮读数到窗口 80% 即停,不是估算", async () 
 
 it("读数没到 80% 时不触发守卫", async () => {
   const model = stubClient([
-    reply("", { toolCalls: ACTION_TOOL_CALLS, usage: { prompt_tokens: 7_999 } }),
+    reply("", {
+      toolCalls: ACTION_TOOL_CALLS,
+      usage: { prompt_tokens: 7_999 },
+    }),
     ACTION,
   ]);
   const executor = fakeExecutor([OK, OK]);
   const result = await runAgentSession(
-    requestOf({ model, executor: executor.executor, contextLength: 10_000, maxSteps: 2 }),
+    requestOf({
+      model,
+      executor: executor.executor,
+      contextLength: 10_000,
+      maxSteps: 2,
+    }),
   );
   expect(result.termination).toBe("max-steps");
   expect(result.steps).toHaveLength(2);
@@ -314,7 +548,10 @@ it("连续三次 `malformed-arguments` 即停:每步都是 none + 退出码 64,�
   expect(executor.requests).toHaveLength(0);
   for (const step of result.steps) {
     // 被拒的**哪一档**是档案里的一格,不只是纠正消息里的一段散文:三次都是 `malformed-arguments`。
-    expect(step.action).toEqual({ kind: "none", rejectReason: "malformed-arguments" });
+    expect(step.action).toEqual({
+      kind: "none",
+      rejectReason: "malformed-arguments",
+    });
     expect(step.exitCode).toBe(ACTION_REJECT_EXIT_CODE);
     expect(step.stderr).toContain("arguments 不能用");
     // 被拒的那一次调用的字节仍落档:读侧看得见模型当时写的到底是什么。
@@ -352,7 +589,10 @@ it("四档拒绝各自计一步,并且都回纠正消息", async () => {
   expect(result.steps[2]?.stderr).toContain("`shell`");
   // 多次调用的那一步没有「那一次」可指,所以不记 `toolCall`。
   expect(result.steps[1]?.toolCall).toBeUndefined();
-  expect(result.steps[2]?.toolCall).toEqual({ name: "shell", argumentsJson: '{"command":"ls"}' });
+  expect(result.steps[2]?.toolCall).toEqual({
+    name: "shell",
+    argumentsJson: '{"command":"ls"}',
+  });
 });
 
 it("解析失败不是「连续」时清零:两次失败一次成功,不会停在第三次失败上", async () => {
@@ -401,11 +641,19 @@ it("截断重试并入同一步:第二次成功就照常执行,attempts 是 2", 
   // 时钟冻结:`sendMs` 的断言是「这一行记了模型的耗时」,不是「耗时恰好不是 0」——
   // 拿真钟去断言 0 会让这条用例在机器忙的时候随机红(两次 `Date.now()` 之间过了 1 ms)。
   const result = await runAgentSession(
-    requestOf({ model, executor: executor.executor, maxSteps: 1, now: () => 0 }),
+    requestOf({
+      model,
+      executor: executor.executor,
+      maxSteps: 1,
+      now: () => 0,
+    }),
   );
 
   expect(result.steps).toHaveLength(1);
-  expect(result.steps[0]?.action).toEqual({ kind: "bash", command: "ls /contract" });
+  expect(result.steps[0]?.action).toEqual({
+    kind: "bash",
+    command: "ls /contract",
+  });
   expect(result.turns).toEqual([
     {
       kind: "response",
@@ -437,7 +685,10 @@ it("第二次仍截断:转格式反馈,不执行也不退避,步照记", async (
   expect(result.steps[0]?.stderr).toBe(TRUNCATED_RESPONSE_FEEDBACK);
   expect(result.steps[0]?.exitCode).toBe(ACTION_REJECT_EXIT_CODE);
   expect(executor.requests).toHaveLength(0);
-  expect(result.turns[0]).toMatchObject({ attempts: 2, finishReason: "length" });
+  expect(result.turns[0]).toMatchObject({
+    attempts: 2,
+    finishReason: "length",
+  });
   expect(result.termination).toBe("max-steps");
 });
 
@@ -557,7 +808,10 @@ it("结果侧证据原样落步,没有结果时不写空壳", async () => {
   const result = await runAgentSession(
     requestOf({ model, executor: executor.executor, maxSteps: 2 }),
   );
-  expect(result.steps[0]?.result).toEqual({ kind: "tsc", errorCodes: ["TS2322"] });
+  expect(result.steps[0]?.result).toEqual({
+    kind: "tsc",
+    errorCodes: ["TS2322"],
+  });
   expect("result" in (result.steps[1] ?? {})).toBe(false);
 });
 
@@ -565,7 +819,12 @@ it("原文与发回去的字节同源:病态保护生效时两处仍是同一份
   const huge = "x".repeat(70_000);
   const calls: (readonly ChatMessage[])[] = [];
   const responses: ModelResponse[] = [
-    { text: huge, finishReason: "stop", usage: {}, toolCalls: ACTION_TOOL_CALLS },
+    {
+      text: huge,
+      finishReason: "stop",
+      usage: {},
+      toolCalls: ACTION_TOOL_CALLS,
+    },
     {
       text: "",
       finishReason: "tool_calls",
@@ -588,8 +847,8 @@ it("原文与发回去的字节同源:病态保护生效时两处仍是同一份
   expect(raw).toContain("病态保护上限");
   // 落盘的那一份与下一步发回去的那一份逐字节相同(不是「两份都各自 clamp 过」)。
   expect(calls[1]?.[2]?.content).toBe(raw);
-  // 观测仍是完整跑出来的输出,没有被原文的病态保护牵连。
-  expect(result.steps[0]?.stdout).toBe("");
+  // 观测仍是完整跑出来的输出,没有被原文的病态保护牵连（那一行只有预算读数本身）。
+  expect(result.steps[0]?.stdout).toMatch(BUDGET_LINE);
 });
 
 it("推理随消息带走但不落过程记录", async () => {
@@ -600,7 +859,13 @@ it("推理随消息带走但不落过程记录", async () => {
   };
   const calls: (readonly ChatMessage[])[] = [];
   const responses: ModelResponse[] = [
-    { text: "", finishReason: "tool_calls", usage: {}, toolCalls: ACTION_TOOL_CALLS, reasoning },
+    {
+      text: "",
+      finishReason: "tool_calls",
+      usage: {},
+      toolCalls: ACTION_TOOL_CALLS,
+      reasoning,
+    },
     {
       text: "",
       finishReason: "tool_calls",
@@ -668,7 +933,12 @@ it("atMs 是相对会话起点的偏移,harnessMs 是 sendMs 的补集", async (
   const model = {
     send: async (): Promise<ModelResponse> => {
       clock.advance(100);
-      return { text: "", finishReason: "tool_calls", usage: {}, toolCalls: ACTION_TOOL_CALLS };
+      return {
+        text: "",
+        finishReason: "tool_calls",
+        usage: {},
+        toolCalls: ACTION_TOOL_CALLS,
+      };
     },
   };
   const executor = fakeExecutor([
@@ -682,7 +952,12 @@ it("atMs 是相对会话起点的偏移,harnessMs 是 sendMs 的补集", async (
     },
   ]);
   const result = await runAgentSession(
-    requestOf({ model, executor: executor.executor, maxSteps: 2, now: clock.now }),
+    requestOf({
+      model,
+      executor: executor.executor,
+      maxSteps: 2,
+      now: clock.now,
+    }),
   );
 
   // 第一步:起点 0,模型 100ms,沙箱 30ms。

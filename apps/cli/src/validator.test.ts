@@ -46,11 +46,7 @@ import type {
   TrialObservationLine,
   UnitStats,
 } from "@model-war/schema";
-import {
-  TRIAL_GRID_MAP_NAMES,
-  TRIAL_SPARRING_LADDER,
-  TRIAL_SPARRING_SUBSTITUTE,
-} from "@model-war/schema";
+import { TRIAL_GRID_MAP_NAMES, TRIAL_SPARRING_LADDER } from "@model-war/schema";
 import { buildTrialPlan } from "@model-war/runner";
 import { expect, it } from "vitest";
 
@@ -942,25 +938,17 @@ it("优化存档在 match 读入端拒绝阶段倒序，不能只校验字段形
 });
 
 /**
- * v2（评测网格）优化档：计划 + 四份陪练身份 + 每候选的网格分数与场数。
+ * v2（评测网格）优化档：计划 + 三份陪练身份 + 每候选的网格分数与场数。
  *
- * 计划用 runner 的 `buildTrialPlan` 现造（同一张 32 场网格），不手抄一份场次表——
+ * 计划用 runner 的 `buildTrialPlan` 现造（同一张满网格），不手抄一份场次表——
  * 抄一份就等于给「网格长什么样」留了第二个家。
  */
-const GRID_SCRIPTS = [
-  ...TRIAL_SPARRING_LADDER.map((identity) => ({
-    id: `${identity.role}:${identity.id}`,
-    role: identity.role,
-    source: `archive:${identity.id}/${identity.runId}`,
-    scriptSha256: identity.scriptSha256,
-  })),
-  {
-    id: `incumbent:${TRIAL_SPARRING_SUBSTITUTE.id}`,
-    role: "incumbent" as const,
-    source: `archive:${TRIAL_SPARRING_SUBSTITUTE.id}/${TRIAL_SPARRING_SUBSTITUTE.runId}#substitute`,
-    scriptSha256: TRIAL_SPARRING_SUBSTITUTE.scriptSha256,
-  },
-];
+const GRID_SCRIPTS = TRIAL_SPARRING_LADDER.map((identity) => ({
+  id: `${identity.role}:${identity.id}`,
+  role: identity.role,
+  source: `archive:${identity.id}/${identity.runId}`,
+  scriptSha256: identity.scriptSha256,
+}));
 
 const GOOD_GRID_META: ArchiveMeta = {
   ...GOOD_META,
@@ -986,8 +974,8 @@ const GOOD_GRID_META: ArchiveMeta = {
       scriptFile: `observed-run-round-${String(stage + 1)}.jsonl.candidate.js`,
       observationsFile: `observed-run-round-${String(stage + 1)}.jsonl`,
       scriptSha256: GOOD_META.scriptSha256,
-      score: { totalPoints: 48, averagePoints: 1.5, countedMatches: 32 },
-      matchCount: 32,
+      score: { totalPoints: 12, averagePoints: 1.5, countedMatches: 8 },
+      matchCount: 8,
       // 同字节：后两阶段复用第 0 阶段的网格（v2 装载判据要求同字节必须复用）。
       ...(stage === 0 ? {} : { reusedFromStage: 0 as const }),
     })),

@@ -12,13 +12,13 @@
  *
  * ── 计划在这条缝里是**搬运**的，不是造的 ──
  *
- * 造计划要读盘算摘要（规则集 / 两张地图 / 四份陪练脚本字节），那条边会把装载与执行链并进
+ * 造计划要读盘算摘要（规则集 / 两张地图 / 三份陪练脚本字节），那条边会把装载与执行链并进
  * 生成管线的 program（门禁禁止）。所以本包只：`--plan --model` 拿一次 expected plan，
  * 每次执行把它写成临时文件、以 `--expected-plan` 交回入口；入口按现场事实重建的计划必须与它
  * 逐字相等，不等即 infra（「计划被换过」不是候选的错）。
  *
- * `--model` 不是对手参数：四份陪练里「在位」那份是**该模型自己最近一次冻结存档**，所以造计划
- * 必须知道给谁生成。
+ * `--model` 不是对手参数，也不再是计划的事实：对手集合是钉死的那三份，与「给谁生成」无关。
+ * 调用串仍带着它（选拔侧的 v2 / v1 分派看它），但造计划不读它。
  *
  * ── `--observations` 是同一个私有协议的第三个参数 ──
  *
@@ -54,7 +54,7 @@ export type TrialResult = {
 /** 试跑探针：一处可注入的缝（生产走真子进程，测试走桩）。 */
 export type TrialProbe = (options: {
   readonly root: string;
-  /** 正在被生成的模型 slug（在位陪练 = 它自己最近一次冻结存档）。 */
+  /** 正在被生成的模型 slug（只进调用串；试跑计划不读它）。 */
   readonly model: string;
   readonly artifactPath: string;
   /**
@@ -66,7 +66,7 @@ export type TrialProbe = (options: {
    * 计划逐字相等（入口 `--expected-plan`），写回的 `.grid.json` 也必须与它一致。
    *
    * 缺省 = 只跑不比对（未开启事实优化的路径不读观测，也没有 expected plan）。
-   * 测试桩拿它写 32 行观测与汇总，不需要自己造计划。
+   * 测试桩拿它写满网格的观测与汇总，不需要自己造计划。
    */
   readonly plan?: TrialPlan;
 }) =>
@@ -94,6 +94,14 @@ export type TrialProbeScript = (options: {
   readonly artifactPath: string;
   /** 跑计划的前几场（真源是 `@model-war/schema` 的 `PROBE_MATCH_LIMIT`）。 */
   readonly matchLimit: number;
+  /**
+   * 这是本会话第几次探针（1 起）与它的上限：入口把它们写成「第 N/M 次探针」。
+   *
+   * 计数器在 gen 的 dispatcher（会话级状态），入口是一次子进程、看不到本会话的历史，所以
+   * 两个数只能由这一侧带下去。两个都给才会印那句话（见 `--probe-call` / `--probe-limit`）。
+   */
+  readonly call?: number;
+  readonly limit?: number;
 }) => TrialResult | Promise<TrialResult>;
 
 /** 试跑入口在安装根下的位置（`apps/cli` 的构建产物，调用约定见那份入口的头注）。 */
@@ -138,7 +146,7 @@ export const runTrialScript = (options: {
   readonly plan?: TrialPlan;
 }): TrialResult => {
   const entry = join(options.root, TRIAL_ENTRY);
-  // 计划走文件而不走参数：它是 32 场的完整身份（几十 KB），入口按 `--expected-plan` 逐字段比。
+  // 计划走文件而不走参数：它是整张网格的完整身份（几十 KB），入口按 `--expected-plan` 逐字段比。
   // 临时目录建在系统临时区（不进安装根，也不进存档面），跑完即删。
   const args = [
     entry,
@@ -161,7 +169,9 @@ export const runTrialScript = (options: {
   try {
     writeFileSync(planPath, JSON.stringify(options.plan));
     return resultOf(
-      spawnSync(process.execPath, [...args, "--expected-plan", planPath], { encoding: "utf8" }),
+      spawnSync(process.execPath, [...args, "--expected-plan", planPath], {
+        encoding: "utf8",
+      }),
       `观测 ${options.observationsPath}`,
     );
   } finally {
@@ -181,8 +191,15 @@ export const runTrialProbeScript = (options: {
   readonly model: string;
   readonly artifactPath: string;
   readonly matchLimit: number;
+  readonly call?: number;
+  readonly limit?: number;
 }): TrialResult => {
   const entry = join(options.root, TRIAL_ENTRY);
+  // 「第 N/M 次」只在两个数都在时传：少一个就不带那两个 flag，入口退回不提次数的那一档。
+  const quotaArgs =
+    options.call === undefined || options.limit === undefined
+      ? []
+      : ["--probe-call", String(options.call), "--probe-limit", String(options.limit)];
   return resultOf(
     spawnSync(
       process.execPath,
@@ -195,6 +212,7 @@ export const runTrialProbeScript = (options: {
         options.model,
         "--match-limit",
         String(options.matchLimit),
+        ...quotaArgs,
       ],
       { encoding: "utf8" },
     ),

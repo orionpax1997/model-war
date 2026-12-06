@@ -45,6 +45,15 @@ const repoRoot = here("../../../");
 const TSC = here("../../../node_modules/.bin/tsc");
 const API_DOC = here("../../../docs/rules-v2/api.md");
 
+/**
+ * 起手骨架。它是 `/contract` 四条之一,**自己就是真源**(不再从 API 文档 §6 抽出)。
+ *
+ * 它比文档里的片段更该被编译:模型拿它当第一版脚本改,而它里面有 `getObjectById` 的联合类型
+ * 收窄、`readonly` 数组、`noUncheckedIndexedAccess` 下的下标判空——这几处正是散文讲不清、
+ * 而编译器一句话就判死的地方。
+ */
+const SKELETON = here("../../../docs/rules-v2/examples/minimal.ts");
+
 /** 全仓库唯一那份参赛脚本编译配置。示例就是按它编译的,不多不少。 */
 const SCRIPT_CONFIG = `${repoRoot}tsconfig.scripts.json`;
 
@@ -127,9 +136,17 @@ it("API 文档里至少有一个可运行示例,否则下面两条断言会在�
 });
 
 it("每个可运行示例都真编译过,差异只有「API 名字还没有类型声明」这一件", () => {
-  for (const [index, source] of runnableExamples().entries()) {
+  const examples: readonly { readonly where: string; readonly source: string }[] = [
+    ...runnableExamples().map((source, index) => ({
+      where: `API 文档第 ${String(index + 1)} 个可运行示例`,
+      source,
+    })),
+    // 骨架单列一条:它不在 §6 的围栏块里(那一节现在只有指针),但它比任何片段都更要紧。
+    { where: "起手骨架 examples/minimal.ts", source: readFileSync(SKELETON, "utf8") },
+  ];
+
+  for (const { where, source } of examples) {
     const { status, output } = compileExample(source);
-    const where = `API 文档第 ${index + 1} 个可运行示例`;
 
     if (TYPE_SURFACE_BACKFILLED) {
       // 零诊断而不是「零退出」:本配置刻意不设 `noEmitOnError`,所以退出码还会受别的原因影响,

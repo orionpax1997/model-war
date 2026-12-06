@@ -43,7 +43,7 @@ import {
 import type { Ruleset, RulesetKey, RulesetKeyCalibration, UnitStats } from "@model-war/schema";
 
 import { sectionMarker } from "./section.ts";
-import { tableCell } from "./emit.ts";
+import { tableRow, tableRule, type TableStyle } from "./emit.ts";
 import type { GeneratedArtifact, Section, SectionArtifact } from "./artifact.ts";
 
 /** 取值文件(相对仓库根)。v1 与 v2 各一份,注册表里各挂两件生成物。 */
@@ -143,10 +143,10 @@ const spawnTicksOf = (key: RulesetKey, stats: UnitStats, truthRelativePath: stri
   return derived;
 };
 
-/** 参数取值表。行序即键清单的键序,不另定一处(键清单头注就是这么定的)。 */
-const parameterTable = (truth: Ruleset, truthRelativePath: string): string[] => [
-  "| 键 | 值 | 量纲 | 说明 |",
-  "| --- | --- | --- | --- |",
+/** 参数取值。行序即键清单的键序,不另定一处(键清单头注就是这么定的)。 */
+const parameterTable = (style: TableStyle, truth: Ruleset, truthRelativePath: string): string[] => [
+  tableRow(style, ["键", "值", "量纲", "说明"]),
+  ...tableRule(style, 4),
   ...RULESET_KEYS.filter((key) => RULESET_KEY_CATALOG[key].valueType === "integer").map((key) => {
     const entry = RULESET_KEY_CATALOG[key];
     // **判据是 `calibration.state`,不是「值是不是 0」**:`worker.damage` 就是真的 0,
@@ -155,17 +155,16 @@ const parameterTable = (truth: Ruleset, truthRelativePath: string): string[] => 
       entry.calibration.state === "undetermined"
         ? UNDETERMINED_LABEL
         : `${integerOf(truth, key, truthRelativePath)}`;
-    return `| \`${key}\` | ${shown} | ${entry.unit} | ${tableCell(entry.description)} |`;
+    return tableRow(style, [`\`${key}\``, shown, entry.unit, entry.description]);
   }),
 ];
 
-/** 兵种表:四条兵种线的六项属性取自四个兵种键,生产耗时一列现算。 */
-const unitTable = (truth: Ruleset, truthRelativePath: string): string[] => {
-  const header = UNIT_STAT_COLUMNS.map((column) => column.label).join(" | ");
-  const separator = UNIT_STAT_COLUMNS.map(() => "---").join(" | ");
+/** 兵种属性:四条兵种线的六项属性取自四个兵种键,生产耗时一列现算。 */
+const unitTable = (style: TableStyle, truth: Ruleset, truthRelativePath: string): string[] => {
+  const header = UNIT_STAT_COLUMNS.map((column) => column.label);
   return [
-    `| 兵种 | ${header} | 说明 |`,
-    `| --- | ${separator} | --- |`,
+    tableRow(style, ["兵种", ...header, "说明"]),
+    ...tableRule(style, header.length + 2),
     ...RULESET_UNIT_KEYS.map((key) => {
       const stats = unitStatsOf(truth, key, truthRelativePath);
       const columns = UNIT_STAT_COLUMNS.map((column) =>
@@ -173,7 +172,7 @@ const unitTable = (truth: Ruleset, truthRelativePath: string): string[] => {
           ? `${spawnTicksOf(key, stats, truthRelativePath)}`
           : `${stats[column.field]}`,
       );
-      return `| \`${key}\` | ${columns.join(" | ")} | ${tableCell(RULESET_KEY_CATALOG[key].description)} |`;
+      return tableRow(style, [`\`${key}\``, ...columns, RULESET_KEY_CATALOG[key].description]);
     }),
   ];
 };
@@ -195,17 +194,23 @@ const isUndetermined = (calibration: RulesetKeyCalibration): boolean =>
  * 把它塞进取值文件,则多一个能填错、且没有任何第二个数会对的格子(键清单头注)。
  * 取值取自真源包的派生常量,系数与真值都不在这份文档里另抄。
  */
-const derivedTable = (truth: Ruleset, truthRelativePath: string): string[] => [
-  "| 派生量 | 公式 | 值 |",
-  "| --- | --- | --- |",
+const derivedTable = (style: TableStyle, truth: Ruleset, truthRelativePath: string): string[] => [
+  tableRow(style, ["派生量", "公式", "值"]),
+  ...tableRule(style, 3),
   // 软阈跟着它依赖的那个键走:那个键还是未定值时软阈也渲染成「未定」,
   // 而不是把系数乘未定值占位算出一个看着像真的 0。
-  `| 内存软阈 | \`MEMORY_SOFT_THRESHOLD_RATIO × memoryTickCeiling\` | ${
+  tableRow(style, [
+    "内存软阈",
+    "`MEMORY_SOFT_THRESHOLD_RATIO × memoryTickCeiling`",
     isUndetermined(RULESET_KEY_CATALOG.memoryTickCeiling.calibration)
       ? UNDETERMINED_LABEL
-      : `${Math.floor(MEMORY_SOFT_THRESHOLD_RATIO * integerOf(truth, "memoryTickCeiling", truthRelativePath))}`
-  } |`,
-  `| 单基地满产烧钱率 | \`FULL_PRODUCTION_COST_RATE\` | ${FULL_PRODUCTION_COST_RATE} |`,
+      : `${Math.floor(MEMORY_SOFT_THRESHOLD_RATIO * integerOf(truth, "memoryTickCeiling", truthRelativePath))}`,
+  ]),
+  tableRow(style, [
+    "单基地满产烧钱率",
+    "`FULL_PRODUCTION_COST_RATE`",
+    `${FULL_PRODUCTION_COST_RATE}`,
+  ]),
 ];
 
 /**
@@ -213,7 +218,7 @@ const derivedTable = (truth: Ruleset, truthRelativePath: string): string[] => [
  * 生成头的写法对齐 `emit.ts` 那三件套(勿手改 / 真源在哪 / 为什么规则层读的是生成物),
  * 只是载体从 `.ts` 换成 markdown:区块形态的正文就在这两行定界标记之间。
  */
-const valueTableContent = (truthRelativePath: string): string => {
+const valueTableContent = (style: TableStyle, truthRelativePath: string): string => {
   const truth = readTruth(truthPathOf(truthRelativePath));
   return (
     [
@@ -224,33 +229,39 @@ const valueTableContent = (truthRelativePath: string): string => {
       "",
       "**参数取值**",
       "",
-      ...parameterTable(truth, truthRelativePath),
+      ...parameterTable(style, truth, truthRelativePath),
       "",
       "**兵种属性**",
       "",
-      ...unitTable(truth, truthRelativePath),
+      ...unitTable(style, truth, truthRelativePath),
       "",
       "生产耗时一列按 `⌈造价 × SPAWN_TICKS_COEFFICIENT⌉` **现算**,不是抄进表的第二份取值。",
       "",
       "**派生量(入表,不入键清单)**",
       "",
-      ...derivedTable(truth, truthRelativePath),
+      ...derivedTable(style, truth, truthRelativePath),
     ].join("\n") + "\n"
   );
 };
 
-const sectionOf = (id: string, path: string, truthRelativePath: string): SectionArtifact => ({
+const sectionOf = (
+  style: TableStyle,
+  id: string,
+  path: string,
+  truthRelativePath: string,
+): SectionArtifact => ({
   id,
   form: "section",
   path,
   produce: (): Section => ({
     marker: sectionMarker(id),
-    content: valueTableContent(truthRelativePath),
+    content: valueTableContent(style, truthRelativePath),
   }),
 });
 
 /** 机制文档里的那张数值表。落点是 `docs/rules-v1/rules.md` §10。 */
 export const rulesValueTable: GeneratedArtifact = sectionOf(
+  "markdown",
   "rules-v1-value-table",
   "docs/rules-v1/rules.md",
   TRUTH_V1_RELATIVE_PATH,
@@ -258,6 +269,7 @@ export const rulesValueTable: GeneratedArtifact = sectionOf(
 
 /** API 文档里的那张数值常量表。**与上面那份逐字节相同**,出自同一个生产函数。 */
 export const apiValueTable: GeneratedArtifact = sectionOf(
+  "markdown",
   "api-v1-value-table",
   "docs/rules-v1/api.md",
   TRUTH_V1_RELATIVE_PATH,
@@ -265,6 +277,7 @@ export const apiValueTable: GeneratedArtifact = sectionOf(
 
 /** v2 机制文档的数值表。落点是 `docs/rules-v2/rules.md` §10,取值自 `rulesets/v2.json`。 */
 export const rulesV2ValueTable: GeneratedArtifact = sectionOf(
+  "rows",
   "rules-v2-value-table",
   "docs/rules-v2/rules.md",
   TRUTH_V2_RELATIVE_PATH,
@@ -272,6 +285,7 @@ export const rulesV2ValueTable: GeneratedArtifact = sectionOf(
 
 /** v2 API 文档的数值常量表。**与上面那份逐字节相同**,出自同一个生产函数。 */
 export const apiV2ValueTable: GeneratedArtifact = sectionOf(
+  "rows",
   "api-v2-value-table",
   "docs/rules-v2/api.md",
   TRUTH_V2_RELATIVE_PATH,

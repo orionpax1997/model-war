@@ -1,5 +1,5 @@
 /**
- * 网格计分测试用的夹具：一张 32 场的真计划 + 任意名次结构的终局事实。
+ * 网格计分测试用的夹具：一张满网格的真计划 + 任意名次结构的终局事实。
  *
  * 放在独立文件里（不是 `.test.ts`）是为了让「试跑计划的汇总」与「网格计分」两份测试共用同一套
  * 夹具，又不互相触发对方的用例。它只造数据，不跑对局、不写盘。
@@ -8,7 +8,6 @@
 import {
   TRIAL_GRID_MAP_NAMES,
   TRIAL_SPARRING_LADDER,
-  TRIAL_SPARRING_SUBSTITUTE,
   type TrialPlan,
   type TrialPlanMatch,
   type TrialPlanScript,
@@ -20,23 +19,15 @@ import { DEFAULT_RANK_POINTS, perMatchScores } from "./ranker.js";
 import { buildTrialPlan, type BuildTrialPlanInput } from "./trial-plan.js";
 import type { TrialGridReading } from "./trial-score.js";
 
-/** 四份陪练的事实（与 `loadSparringPool` 交回的形状一致）。 */
-const sparringScripts: readonly TrialPlanScript[] = [
-  ...TRIAL_SPARRING_LADDER.map((identity) => ({
-    id: `${identity.role}:${identity.id}`,
-    role: identity.role,
-    source: `archive:${identity.id}/${identity.runId}`,
-    scriptSha256: identity.scriptSha256,
-  })),
-  {
-    id: `incumbent:${TRIAL_SPARRING_SUBSTITUTE.id}`,
-    role: "incumbent" as const,
-    source: `archive:${TRIAL_SPARRING_SUBSTITUTE.id}/${TRIAL_SPARRING_SUBSTITUTE.runId}#substitute`,
-    scriptSha256: TRIAL_SPARRING_SUBSTITUTE.scriptSha256,
-  },
-];
+/** 三份陪练的事实（与 `loadSparringPool` 交回的形状一致）。 */
+const sparringScripts: readonly TrialPlanScript[] = TRIAL_SPARRING_LADDER.map((identity) => ({
+  id: `${identity.role}:${identity.id}`,
+  role: identity.role,
+  source: `archive:${identity.id}/${identity.runId}`,
+  scriptSha256: identity.scriptSha256,
+}));
 
-/** 生产形状的 32 场计划（4 组合 × 4 座位 × 2 图）。 */
+/** 生产形状的满网格计划（4 座位 × 2 图）。 */
 export const trialGridPlanFixture = (): TrialPlan =>
   buildTrialPlan({
     ruleset: "v2",

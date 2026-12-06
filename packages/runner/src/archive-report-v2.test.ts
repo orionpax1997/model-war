@@ -2,10 +2,10 @@
  * 归档报告的两版口径：v2（评测网格）与 v1（历史档）。
  *
  * 三条要读得出来的事实，JSON 投影与 markdown 渲染两路都断言：
- * 1. **三类分数不互相替代**：生成阶段（网格平均名次积分，分母 32）／选拔复算（只作校验读数）／
+ * 1. **三类分数不互相替代**：生成阶段（网格平均名次积分，分母 = 计划场数）／选拔复算（只作校验读数）／
  *    赛季（属赛季报告口径，恒写「不适用」）。
- * 2. **陪练身份与计划指针**：四份陪练（id / role / source / scriptSha256）、计划版本与
- *    `planSha256`、每组合轮空谁 / 坐哪 / 哪张图——计划正文留在档里，报告只给指针，不搬 32 场明文。
+ * 2. **陪练身份与计划指针**：三份陪练（id / role / source / scriptSha256）、计划版本与
+ *    `planSha256`、每张图覆盖哪几个座位 / 哪几场——计划正文留在档里，报告只给指针，不搬逐场明文。
  * 3. **同字节复用直读**：每候选一行给 `stage` / `scriptSha256` / `reusedFromStage`。
  *
  * v1 历史档不改写、不迁移：三场单图、无计划、无分数，12 场选拔、种子 401–403、三份基准、
@@ -182,7 +182,7 @@ type GridCandidateFixture = {
 /**
  * v2 存档夹具：stage0 / stage1 编译产物字节相同（stage1 复用 stage0），stage2 换脚本。
  *
- * 分数：stage0/stage1 全胜（3 分/场 × 32），stage2 全败（0 分）。字符串排在 stage1 之后，
+ * 分数：stage0/stage1 全胜（3 分/场 × 计划场数），stage2 全败（0 分）。字符串排在 stage1 之后，
  * 所以决胜选 stage1（同分较晚阶段），报告里正好读出「胜者复用 stage0」。
  */
 const gridCandidatesOf = (): readonly GridCandidateFixture[] => [
@@ -217,7 +217,7 @@ const writeGridArchive = (
     const observationsFile = `observed-${runId}-round-${String(protocolRound)}.jsonl`;
     writeFileSync(join(directory, `${observationsFile}.candidate.js`), candidate.product);
     writeFileSync(join(directory, `${observationsFile}.candidate.ts`), candidate.source);
-    // 32 场逐场一行：种子/座位/四座身份都由计划给（网格口径）。
+    // 逐场一行：种子/座位/四座身份都由计划给（网格口径）。
     writeFileSync(
       join(directory, observationsFile),
       plan.matches
@@ -463,8 +463,16 @@ it("v2 网格档：三类分数分列、陪练身份与计划指针、复用来�
       stage: 0,
       scriptSha256: shaOf(gridCandidatesOf()[0]!.product),
       reusedFromStage: null,
-      generation: { state: "recorded", averagePoints: 3, countedMatches: 32 },
-      selection: { state: "recorded", averagePoints: 3, countedMatches: 32 },
+      generation: {
+        state: "recorded",
+        averagePoints: 3,
+        countedMatches: TRIAL_MATCHES_PER_CANDIDATE,
+      },
+      selection: {
+        state: "recorded",
+        averagePoints: 3,
+        countedMatches: TRIAL_MATCHES_PER_CANDIDATE,
+      },
       season: { state: "not-applicable", averagePoints: null },
       agreement: "identical",
     },
@@ -481,7 +489,7 @@ it("v2 网格档：三类分数分列、陪练身份与计划指针、复用来�
       agreement: "identical",
     },
   ]);
-  // 陪练身份四份、计划版本与摘要、组合轮空谁都在报告里（计划正文留在档里）。
+  // 陪练身份三份、计划版本与摘要、每张图的覆盖都在报告里（计划正文留在档里）。
   expect(report?.plan).toMatchObject({
     kind: "grid",
     version: plan.version,
@@ -496,13 +504,11 @@ it("v2 网格档：三类分数分列、陪练身份与计划指针、复用来�
       scriptSha256,
     })),
   });
-  expect(report?.plan?.combos).toHaveLength(4);
-  for (const combo of report!.plan!.combos) {
-    expect(combo.matchCount).toBe(8);
-    expect(combo.candidateSeats).toEqual([0, 1, 2, 3]);
-    expect(combo.maps).toHaveLength(TRIAL_GRID_MAP_NAMES.length);
-    // 每个组合恰好轮空一份陪练，且是计划里那份身份的 id。
-    expect(plan.scripts.map((script) => script.id)).toContain(combo.sitOut);
+  // 每张图一组覆盖：座位铺满 0..3，场数是整张网格的一半。
+  expect(report?.plan?.coverage.map((entry) => entry.map)).toEqual([...TRIAL_GRID_MAP_NAMES]);
+  for (const entry of report!.plan!.coverage) {
+    expect(entry.matchCount).toBe(TRIAL_MATCHES_PER_CANDIDATE / TRIAL_GRID_MAP_NAMES.length);
+    expect(entry.candidateSeats).toEqual([0, 1, 2, 3]);
   }
   // 选拔复算与生成阶段是同一张计划：planSha256 相同，但正文指针指向选拔自己那一栏。
   expect(report?.selection).toMatchObject({
@@ -529,14 +535,18 @@ it("v2 网格档：三类分数分列、陪练身份与计划指针、复用来�
       `${script.id}（role=${script.role}；source=${script.source}；scriptSha256=${script.scriptSha256}）`,
     );
   expect(markdown).toContain(`planSha256=${plan.planSha256}`);
-  expect(markdown).toContain(`均分 3（总分 96 / 分母 32）（与生成阶段逐位相同）`);
+  expect(markdown).toContain(
+    `均分 3（总分 ${String(3 * TRIAL_MATCHES_PER_CANDIDATE)} / 分母 ${String(TRIAL_MATCHES_PER_CANDIDATE)}）（与生成阶段逐位相同）`,
+  );
   expect(markdown).toContain(`| 1 | 2 | ${shaOf(gridCandidatesOf()[1]!.product)} |`);
   expect(markdown).toContain("| stage0 |");
   expect(markdown).toContain("不适用");
-  // 32 场明文不进 markdown：计划正文留档，报告只写「场次首号 + 场数」。
+  // 逐场明文不进 markdown：计划正文留档，报告只写「场次首号 + 场数」。
   expect(markdown).not.toContain(`matchIndex`);
-  expect(markdown).toContain("场次 0–7");
-  // JSON 里也不搬 32 场明文：组合摘要有，逐场座位表没有。
+  // 每图覆盖：首号 + 场数（场序是座位轮转 → 地图，所以两图交错）。
+  expect(markdown).toContain("图 corridor-split；候选座位 0/1/2/3；场次 0–3");
+  expect(markdown).toContain("图 open-clash；候选座位 0/1/2/3；场次 1–4");
+  // JSON 里也不搬逐场明文：每图覆盖有，逐场座位表没有。
   expect(markdown).not.toContain(`"seats"`);
   expect(await readJson(root)).not.toContain(`"seats"`);
 });

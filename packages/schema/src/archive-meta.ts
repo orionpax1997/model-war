@@ -74,7 +74,6 @@ import {
 import { EVALUATE_CALL_LIMIT } from "./tool-channel.js";
 import { TRIAL_GRID_SCORE_JSON_SCHEMA, type TrialGridScore } from "./trial-grid-summary.js";
 import {
-  TRIAL_MATCHES_PER_CANDIDATE,
   TRIAL_PLAN_JSON_SHAPE,
   TRIAL_PLAN_SCRIPT_JSON_SCHEMA,
   TRIAL_SEEDS,
@@ -91,7 +90,7 @@ import type { JsonValue } from "./index.js";
  *
  * `OPTIMIZATION_VERSION`（v1）= 三场单图试跑：种子是三个固定值，没有计划、没有陪练清单，
  * 候选也没有分数。`OPTIMIZATION_GRID_VERSION`（v2）= 评测网格（每候选整张网格）：计划、
- * 四份陪练身份、每个候选的网格分数与场数、同字节复用的来源都进档。
+ * 三份陪练身份、每个候选的网格分数与场数、同字节复用的来源都进档。
  *
  * v1 是**历史档的形状**，不是「待迁走的旧东西」：`archive/` 里已冻结的档不迁移、不回填，
  * 读入端按 `version` 分派（见 runner 的 `validateArchiveCandidateRelations` 与
@@ -140,8 +139,16 @@ export const OPTIMIZATION_CANDIDATE_LIMIT = EVALUATE_CALL_LIMIT;
  *
  * v3 档**照旧可读、不迁移、不回填**：`archive/` 下已经有真档，它们是校准 harness 的证据，
  * 改写它们的形状等于改证据。两个版本的差别只有一条，而且判据只有一处（见 runner 的
- * `archiveShapeIssuesOf` 的 `archive-step-shape`）：**v3 的步里不许出现 `check` / `probe`，
- * 也不许带 `toolCall` 或 `action.rejectReason`**——那时这三样在世界里根本不存在。
+ * `archiveShapeIssuesOf` 的 `archive-step-shape`）：**v3 的步里不许出现 `check` / `probe` /
+ * `write` / `edit`，也不许带 `toolCall` 或 `action.rejectReason`**——那时这些在世界里根本不存在。
+ *
+ * ── 加档不升版本：`write` / `edit` 是并集扩展 ──
+ *
+ * v4 定形状之后又多了 `write` / `edit` 两档动作，而 `ARCHIVE_SCHEMA_VERSION` **仍然记 4**。
+ * 理由是判别联合的**并集**扩展：老档一个字节都不用改，它们不会有这两档，读侧照样认得；
+ * 而「v3 不许有它们」由 `V4_ONLY_STEP_ACTION_KINDS` 在装载期拒读，不需要第二个版本号。
+ * 升一次版本的真实代价是**所有旧档要被读侧重新分类**，而这次没有任何旧档的形状被改动——
+ * 为此升号等于用一次伪断代换一句「这次真的改了形状」。
  *
  * 所以常量分两件：`ARCHIVE_SCHEMA_VERSION` 是**写侧**写的那个数，`ARCHIVE_SCHEMA_VERSIONS`
  * 是**读侧**认的那些数。写成一件（`enum` 里含本版的 const）会让「新档写哪个」变成一个巧合。
@@ -174,7 +181,7 @@ export type ArchiveOptimizationCandidate = {
    */
   readonly score?: TrialGridScore;
   /**
-   * v2 起必填：这张网格的场数（= 计划声明的场数，当前 32）。
+   * v2 起必填：这张网格的场数（= 计划声明的场数）。
    * 与 `score.countedMatches` 双存，装载期断言两者相等——「少跑几场凑个好看的均分」在形状层就写不出来。
    */
   readonly matchCount?: number;
@@ -185,7 +192,7 @@ export type ArchiveOptimizationCandidate = {
   readonly reusedFromStage?: (typeof OPTIMIZATION_STAGES)[number];
 };
 
-/** 计划里的一份陪练身份（四份陪练写进存档时原样搬过来）。 */
+/** 计划里的一份陪练身份（三份陪练写进存档时原样搬过来）。 */
 export type ArchiveOptimizationSparring = Pick<
   TrialPlanScript,
   "id" | "role" | "source" | "scriptSha256"
@@ -211,7 +218,7 @@ export type ArchiveOptimizationGrid = {
   readonly feedbackRounds: typeof OPTIMIZATION_FEEDBACK_ROUNDS;
   /** 完整试跑计划（含 `planSha256`）：这批候选跑的是哪张网格，只由它回答。 */
   readonly plan: TrialPlan;
-  /** 四份陪练身份（与 `plan.scripts` 同形，装载期逐项比对）。 */
+  /** 陪练身份（与 `plan.scripts` 同形，装载期逐项比对）。 */
   readonly sparring: readonly ArchiveOptimizationSparring[];
   readonly candidates: readonly ArchiveOptimizationCandidate[];
 };
@@ -260,10 +267,27 @@ export type ArchiveStepAction =
    * 可以含换行），原样交给一次 `bash -c`。
    *
    * 它是**派生值**，逐字字节的家是 `steps[i].toolCall.argumentsJson`。v4 起这一档的语义收窄成
-   * 「真的跑了一个 shell」：`check` / `probe` / `evaluate` / `finish` 都有自己的档，模型调它们
-   * 时不再借道 `bash`（新世界里没有一次 `bash -c` 跑过它们）。
+   * 「真的跑了一个 shell」：`write` / `edit` / `check` / `probe` / `evaluate` / `finish` 都有自己的档，
+   * 模型调它们时不再借道 `bash`（新世界里没有一次 `bash -c` 跑过它们）。
    */
   | { readonly kind: "bash"; readonly command: string }
+  /**
+   * 这一步调用了 `write` 工具：把 `/workspace/script.ts` **整份覆盖**成本次给的 `content`。
+   *
+   * **v4 后续新增（不升版本）**。独立成档而不记成 `bash` 或 `none`：那是让档案说谎——新世界里
+   * 没有一次 `bash -c` 跑过 `write`，而它确实写了一份文件。内容本身不进这一格：逐字字节的家
+   * 是 `steps[i].toolCall.argumentsJson`，落盘事实在 `steps[i].stdout`（第一行 `(N chars, M lines)`，
+   * 第二行是版本指纹与相对上一版的差异量）。
+   * v3 档**拒读**这一档（那时世界里没有这个工具）。
+   */
+  | { readonly kind: "write" }
+  /**
+   * 这一步调用了 `edit` 工具：在当前的 `/workspace/script.ts` 上做多块替换（全命中或零改写）。
+   *
+   * **v4 后续新增（不升版本）**，理由同 `write`。改了几块、失败在第几块都在 `steps[i].stdout` /
+   * `steps[i].stderr` 里，那一格不进档案形状。v3 档**拒读**这一档。
+   */
+  | { readonly kind: "edit" }
   /**
    * 这一步调用了 `check` 工具：tsc + 静态校验，一个候选都不产出。
    *
@@ -575,8 +599,30 @@ const OPTIMIZATION_CANDIDATE_PROPERTIES = {
   },
   // v2 起必填（见 `OPTIMIZATION_CANDIDATE_GRID_JSON_SCHEMA`）：分数逐字来自该轮 `.grid.json`。
   score: TRIAL_GRID_SCORE_JSON_SCHEMA,
-  // v2 起必填：这张网格的场数（= 计划声明的场数）。
-  matchCount: { type: "integer", const: TRIAL_MATCHES_PER_CANDIDATE },
+  // v2 起必填：这张网格跑了多少场。
+  //
+  // ── 为什么这里是正整数域，不是 `const TRIAL_MATCHES_PER_CANDIDATE` ──
+  //
+  // 因为**有入库档会被读死**，这不是推论而是可验的事实：`fixtures/archive/v3-glyph-cluster/`
+  // 与 `v4-tool-call/` 冻结在 32 场的网格上、候选写着 `matchCount: 32`，而它们的 `meta` 里
+  // **没有 `plan`**（v3 起计划搬到候选旁挂的 `.grid.json`）。钉成当前常量（8 场）之后，
+  // 这两份档在形状层就被拒，`archive-shape-versions.test.ts` 的「v3/v4 照旧读得出来」当场红。
+  // `archive/` 的纪律是「新档写、老档不迁移、照旧可读」，所以形状这一格只管**类型**。
+  //
+  // ── 那真关系在哪判 ──
+  //
+  // 不在形状层，在**装载期**，而且分两条路：
+  // - `plan` 在档里那一版（v2 网格档）：`runner` 的 `checkGridRelations` 逐候选核
+  //   `matchCount === plan.matchesPerCandidate`，不一致就指名拒。
+  // - `plan` 不在档里那一版（v3 起）：计划搬到了候选旁挂的 `.grid.json`，写入端由
+  //   `packages/gen/src/trial-grid.ts` 的 `parseTrialGridSummary` 拿它与 expected plan 逐字比，
+  //   连 `countedMatches` 一起核（不缩分母）；档案这一格由 `checkAgentCandidateRelations`
+  //   核步号、独占文件与末位 hash——它**不**比场数，因为 v3 起那件事已经不在 `meta` 里了。
+  //
+  // 另有一条**不相干**的路：计划**自身**的形状（`trial-plan.ts` 的 `TRIAL_PLAN_JSON_SCHEMA`）
+  // 用 `const TRIAL_PLAN_VERSION` 与「能否由事实重建」把异代计划明着拒掉——那是为了在报告里
+  // 指名「这份档属于另一条规则」，与候选这一格的可读性无关，别把两件事读成一件。
+  matchCount: { type: "integer", minimum: 1 },
   // v2：同字节复用的来源阶段；缺席 = 本轮自己跑了网格。
   reusedFromStage: { type: "integer", enum: OPTIMIZATION_STAGES },
 } as const;
@@ -626,7 +672,7 @@ const OPTIMIZATION_V1_JSON_SCHEMA = {
   },
 } as const;
 
-/** v2 的优化旁证：评测网格（计划 + 四份陪练身份 + 每候选的分数与场次 + 复用来源）。 */
+/** v2 的优化旁证：评测网格（计划 + 陪练身份 + 每候选的分数与场次 + 复用来源）。 */
 const OPTIMIZATION_GRID_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -652,7 +698,8 @@ const OPTIMIZATION_GRID_JSON_SCHEMA = {
 } as const;
 
 /**
- * 一步的动作：判别联合，六档（`bash` / `check` / `probe` / `evaluate` / `done` / `none`）。
+ * 一步的动作：判别联合，八档（`bash` / `write` / `edit` / `check` / `probe` / `evaluate` /
+ * `done` / `none`）。
  *
  * ── 为什么这里只有**一套** schema，不并排两套（v3 与 v4）──
  *
@@ -661,7 +708,7 @@ const OPTIMIZATION_GRID_JSON_SCHEMA = {
  * 条件 schema（`if/then/else` 直接报错）。并排两套进 `oneOf` 也不行：`oneOf` 要**恰好一条**匹配，
  * 而 v4 的 `bash` 分支是 v3 的 `bash` 分支的超集，两个分支会同时命中。
  *
- * 所以形状这一层收**并集**（六档 + 可选 `toolCall`），按版本的排除写在装载期那一条判据里
+ * 所以形状这一层收**并集**（八档 + 可选 `toolCall`），按版本的排除写在装载期那一条判据里
  * （runner 的 `archiveShapeIssueOf` / `archiveShapeIssuesOf` 的 `archive-step-shape`，CLI 它渲染成
  * 诊断、runner 它抛成拒读）。代价是「v3 档塞 `{kind:"check"}`」由装载期而不是 ajv 拒；收益是
  * 判据只有一处，而且它能**点名** `check`——ajv 的 `oneOf` 失败给不出这个名字。
@@ -676,6 +723,18 @@ const ARCHIVE_STEP_ACTION_JSON_SCHEMA = {
         kind: { type: "string", const: "bash" },
         command: { type: "string", minLength: 1 },
       },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["kind"],
+      properties: { kind: { type: "string", const: "write" } },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["kind"],
+      properties: { kind: { type: "string", const: "edit" } },
     },
     {
       type: "object",
@@ -715,8 +774,13 @@ const ARCHIVE_STEP_ACTION_JSON_SCHEMA = {
   ],
 } as const;
 
-/** v4 新增、v3 世界里不存在的那两档动作。装载期按形状版本拒读 v3 里的它们。 */
-export const V4_ONLY_STEP_ACTION_KINDS = ["check", "probe"] as const;
+/**
+ * v4 新增、v3 世界里不存在的那几档动作。装载期按形状版本拒读 v3 里的它们。
+ *
+ * 名字跟着声明走而不是按时间分拨:`check` / `probe` 是换协议那一次加的，`write` / `edit` 是
+ * 后续加的两档——对 v3 来说它们同一件事:那时这个世界里没有它们，所以一视同仁地拒读。
+ */
+export const V4_ONLY_STEP_ACTION_KINDS = ["check", "probe", "write", "edit"] as const;
 
 /**
  * 一步发起的那一次工具调用（v4 新增）：逐字字节的家。
@@ -788,7 +852,10 @@ export const ARCHIVE_OPTIMIZATION_CANDIDATE_AGENT_JSON_SCHEMA = {
       description: "这一次 `evaluate` 时实际发出的生成参数（端点原生形状，原样落档）。",
     },
     score: TRIAL_GRID_SCORE_JSON_SCHEMA,
-    matchCount: { type: "integer", const: TRIAL_MATCHES_PER_CANDIDATE },
+    // 同 v2：场数归计划，不钉形状（历史档留在旧网格上，形状必须跨规则修订稳定）。
+    // 这一条**是承重的**：v3 / v4 的入库档冻结在 32 场、且 `meta` 里没有 `plan`，钉成当前常量
+    // 就会把它们读死；理由与真关系在哪判，见上面 `OPTIMIZATION_CANDIDATE_PROPERTIES.matchCount`。
+    matchCount: { type: "integer", minimum: 1 },
   },
 } as const;
 

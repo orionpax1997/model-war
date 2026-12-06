@@ -119,6 +119,50 @@ export type TrialTerminalPlayer = {
   readonly eliminatedAtTick: number | null;
 };
 
+/**
+ * 一局里候选座位领土分量的**峰值**：逐 tick 扫，取各分量各自的最大值。
+ *
+ * ── 为什么终局读数不够，非要峰值 ──
+ *
+ * 淘汰时名下点位**全部回归中立**（`processor/outcome.ts` 那条推论），所以已淘汰者的终局
+ * `territoryScore` 恒为 0。于是终局读数把两种完全不同的局面压成同一个 0:「一个点都没占到」
+ * 与「占到 5 个点、后来被打光」。这两件事对「下一版该改什么」指向相反的方向，而它们在终局
+ * 读数里长得一模一样。峰值把这层区分补上。
+ *
+ * ── 三个分量为什么不合成一个数 ──
+ *
+ * `bases` / `resources` / `units` 是与 `score` 同名同口径的三项（见 `TrialTerminalPlayer.score`），
+ * 各自由 `weights` 加权后相加得到 `territoryScore`。分开记是因为它们指向三条不同的策略：
+ * 基地靠推进、资源靠经济、单位靠保存实力。一个「基地 0、单位 80」的脚本和一个「基地 4、单位 0」
+ * 的脚本成败原因完全不同，合成一个数就把这个区别丢了。
+ *
+ * ── 峰值不与终局配对解释 ──
+ *
+ * 三个分量各自独立取最大，**不保证同时发生**（基地峰值可能在第 40 tick、单位峰值在第 120 tick）。
+ * 想读「某一刻的完整局面」时看 `tick` 与 `territoryScore` 那一对：它们是同一 tick 的读数。
+ */
+export type TrialTerritoryPeak = {
+  /** 控制基地数的峰值（**毛值**，含开局自带的那一个）。 */
+  readonly bases: number;
+  /** 控制资源点数的峰值（**毛值**，含开局自带的那一个）。 */
+  readonly resources: number;
+  /**
+   * 扣掉开局基线之后的基地净增峰值。
+   *
+   * 每方开局就带 1 个基地 + 1 个资源点，所以 `bases` 的峰值恒 ≥ 1——一个站着不动的脚本也能
+   * 拿到「基地 1」。这一栏回答的是另一个问题：**除开局之外，它自己挣到了几个**。
+   */
+  readonly baseGain: number;
+  /** 扣掉开局基线之后的资源点净增峰值（同上）。 */
+  readonly resourceGain: number;
+  /** 存活单位造价折算分的峰值（`floor(unitCost / unitCostDivisor)`，与 `score.units` 同口径）。 */
+  readonly units: number;
+  /** 领土分的峰值（同一 tick 的 `bases + resources + units` 加权和的最大值）。 */
+  readonly territoryScore: number;
+  /** `territoryScore` 峰值**首次**出现的那一 tick。 */
+  readonly tick: number;
+};
+
 /** completed 的纯数据投影。跨字段复算与身份校验归 consumer；缺失表示未知，不能补零。 */
 export type TrialTerminalSummary = {
   readonly version: 1;
@@ -151,6 +195,13 @@ export type TrialObservationLine = {
   readonly noScoreSource: boolean;
   readonly actionFacts?: TrialActionFacts;
   readonly terminalSummary?: TrialTerminalSummary;
+  /**
+   * 候选座位的领土分量峰值（只记候选，与 `actionFacts` 同一条纪律）。
+   *
+   * 缺席 = 整场一帧快照都没采到（作废场），不补零。终局读数区分不了「没占到」与「占到又丢光」
+   * （理由见 `TrialTerritoryPeak` 的头注），这一栏就是补那个区分的。
+   */
+  readonly territoryPeak?: TrialTerritoryPeak;
 };
 
 const COUNT_JSON_SCHEMA = {
@@ -268,6 +319,28 @@ export const TRIAL_OBSERVATION_JSON_SCHEMA = {
     captures: { type: "integer", minimum: 0 },
     noScoreSource: { type: "boolean" },
     terminalSummary: TRIAL_TERMINAL_SUMMARY_JSON_SCHEMA,
+    territoryPeak: {
+      type: "object",
+      additionalProperties: false,
+      required: [
+        "bases",
+        "resources",
+        "baseGain",
+        "resourceGain",
+        "units",
+        "territoryScore",
+        "tick",
+      ],
+      properties: {
+        bases: { type: "integer", minimum: 0 },
+        resources: { type: "integer", minimum: 0 },
+        baseGain: { type: "integer", minimum: 0 },
+        resourceGain: { type: "integer", minimum: 0 },
+        units: { type: "integer", minimum: 0 },
+        territoryScore: { type: "integer", minimum: 0 },
+        tick: { type: "integer", minimum: 0 },
+      },
+    },
     actionFacts: {
       type: "object",
       additionalProperties: false,
