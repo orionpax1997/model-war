@@ -102,6 +102,181 @@
           "height": 190
         }
       }
+    },
+    "claude": {
+      "aliases": ["claude", "anthropic", "opus"],
+      "displayName": "Claude Opus 5.5",
+      "file": "portraits/claude.png",
+      "large": "portraits/claude-large.png",
+      "anchor": [46, 179],
+      "width": 95,
+      "height": 180,
+      "poses": {
+        "victory": {
+          "file": "portraits/claude-victory.png",
+          "large": "portraits/claude-victory-large.png",
+          "anchor": [47, 179],
+          "width": 96,
+          "height": 180
+        },
+        "eliminated": {
+          "file": "portraits/claude-eliminated.png",
+          "large": "portraits/claude-eliminated-large.png",
+          "anchor": [47, 179],
+          "width": 87,
+          "height": 180
+        }
+      }
+    },
+    "gemini": {
+      "aliases": ["gemini", "google", "argon"],
+      "displayName": "Gemini 4 Argon",
+      "file": "portraits/gemini.png",
+      "large": "portraits/gemini-large.png",
+      "anchor": [58, 179],
+      "width": 110,
+      "height": 180,
+      "poses": {
+        "victory": {
+          "file": "portraits/gemini-victory.png",
+          "large": "portraits/gemini-victory-large.png",
+          "anchor": [57, 179],
+          "width": 109,
+          "height": 180
+        },
+        "eliminated": {
+          "file": "portraits/gemini-eliminated.png",
+          "large": "portraits/gemini-eliminated-large.png",
+          "anchor": [57, 179],
+          "width": 110,
+          "height": 180
+        }
+      }
+    },
+    "glm": {
+      "aliases": ["glm", "zhipu", "chatglm"],
+      "displayName": "GLM 5.3 Flash",
+      "file": "portraits/glm.png",
+      "large": "portraits/glm-large.png",
+      "anchor": [50, 179],
+      "width": 101,
+      "height": 180,
+      "poses": {
+        "victory": {
+          "file": "portraits/glm-victory.png",
+          "large": "portraits/glm-victory-large.png",
+          "anchor": [49, 179],
+          "width": 101,
+          "height": 180
+        },
+        "eliminated": {
+          "file": "portraits/glm-eliminated.png",
+          "large": "portraits/glm-eliminated-large.png",
+          "anchor": [48, 179],
+          "width": 100,
+          "height": 180
+        }
+      }
+    },
+    "kimi": {
+      "aliases": ["kimi", "moonshot"],
+      "displayName": "Kimi K3.1 Pro",
+      "file": "portraits/kimi.png",
+      "large": "portraits/kimi-large.png",
+      "anchor": [52, 179],
+      "width": 103,
+      "height": 180,
+      "poses": {
+        "victory": {
+          "file": "portraits/kimi-victory.png",
+          "large": "portraits/kimi-victory-large.png",
+          "anchor": [51, 179],
+          "width": 103,
+          "height": 180
+        },
+        "eliminated": {
+          "file": "portraits/kimi-eliminated.png",
+          "large": "portraits/kimi-eliminated-large.png",
+          "anchor": [52, 179],
+          "width": 103,
+          "height": 180
+        }
+      }
+    },
+    "mimo": {
+      "aliases": ["mimo", "xiaomi"],
+      "displayName": "MiMo V2.6",
+      "file": "portraits/mimo.png",
+      "large": "portraits/mimo-large.png",
+      "anchor": [57, 179],
+      "width": 111,
+      "height": 180,
+      "poses": {
+        "victory": {
+          "file": "portraits/mimo-victory.png",
+          "large": "portraits/mimo-victory-large.png",
+          "anchor": [55, 179],
+          "width": 115,
+          "height": 180
+        },
+        "eliminated": {
+          "file": "portraits/mimo-eliminated.png",
+          "large": "portraits/mimo-eliminated-large.png",
+          "anchor": [57, 179],
+          "width": 114,
+          "height": 180
+        }
+      }
+    },
+    "minimax": {
+      "aliases": ["minimax"],
+      "displayName": "MiniMax M3.1",
+      "file": "portraits/minimax.png",
+      "large": "portraits/minimax-large.png",
+      "anchor": [42, 179],
+      "width": 81,
+      "height": 180,
+      "poses": {
+        "victory": {
+          "file": "portraits/minimax-victory.png",
+          "large": "portraits/minimax-victory-large.png",
+          "anchor": [40, 179],
+          "width": 79,
+          "height": 180
+        },
+        "eliminated": {
+          "file": "portraits/minimax-eliminated.png",
+          "large": "portraits/minimax-eliminated-large.png",
+          "anchor": [33, 179],
+          "width": 71,
+          "height": 180
+        }
+      }
+    },
+    "muse": {
+      "aliases": ["muse", "muse-ember", "muse-spark"],
+      "displayName": "Muse",
+      "file": "portraits/muse.png",
+      "large": "portraits/muse-large.png",
+      "anchor": [45, 179],
+      "width": 89,
+      "height": 180,
+      "poses": {
+        "victory": {
+          "file": "portraits/muse-victory.png",
+          "large": "portraits/muse-victory-large.png",
+          "anchor": [53, 179],
+          "width": 103,
+          "height": 180
+        },
+        "eliminated": {
+          "file": "portraits/muse-eliminated.png",
+          "large": "portraits/muse-eliminated-large.png",
+          "anchor": [41, 179],
+          "width": 81,
+          "height": 180
+        }
+      }
     }
   },
   "c2": {
