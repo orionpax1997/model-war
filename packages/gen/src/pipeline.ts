@@ -92,6 +92,7 @@ import { harnessIdentity } from "./agent/identity.js";
 import { AGENT_MAX_STEPS, AGENT_TOTAL_WALL_CLOCK_MS, WallClockExhausted } from "./agent/limits.js";
 import { createBudgetClock } from "./agent/budget-clock.js";
 import { runAgentSession, type AgentLoopResult } from "./agent/loop.js";
+import { BASH_GUARD_EXIT_CODE, guardBash, type BashGuardVerdict } from "./agent/bash-guard.js";
 import { sandbox } from "./agent/sandbox/index.js";
 import { createCheckService } from "./agent/host/check-service.js";
 import {
@@ -368,6 +369,8 @@ const observeServices = (options: {
     evaluate: async (request: {
       readonly workspaceDir: string;
       readonly call: number;
+      /** `evaluate` 的会话上限(dispatcher 执行的那个数);服务用它拼「第 N/M 次」。 */
+      readonly limit: number;
       readonly step: number;
     }) => {
       let outcome: Awaited<ReturnType<typeof evaluate>>;
@@ -375,6 +378,7 @@ const observeServices = (options: {
         outcome = await evaluate({
           workspaceDir: request.workspaceDir,
           call: request.call,
+          limit: request.limit,
           // 步号由执行器请求带进来(dispatcher 把它绑进这一步的应答端),不经过任何槽。
           step: request.step,
         });
@@ -430,24 +434,35 @@ const createExecutor =
     // 两条路各交回自己的形状,在这里归一成「这一步跑了什么」。不并成一种中间类型的理由:
     // 沙箱的 `timedOut` 只对命令有意义,宿主的 `isError` / `result` 只对工具调用有意义,
     // 压成一个「什么都有」的桶就等于把两种语义混成一种。
+    const guard: BashGuardVerdict =
+      request.call.name === "bash" ? guardBash(request.command ?? "") : { kind: "ok" };
     const executed =
-      request.call.name === "bash"
-        ? // `bash` 且命令串只有空白:不起一次只为退出 0 的 `bash`。动作层已经拒掉了**空**
-          // `command`(归 `malformed-arguments`),所以这里只剩「一串空白」这一种。
-          (request.command ?? "").trim() === ""
-          ? { stdout: "", stderr: "", exitCode: 0, timedOut: false, isError: undefined }
-          : {
-              ...(await sandbox.run({
-                command: request.command ?? "",
-                workspaceDir: options.workspaceDir,
-                ...(options.rootfsDir === undefined ? {} : { rootfsDir: options.rootfsDir }),
-                ...(options.stepWallClockMs === undefined
-                  ? {}
-                  : { wallClockMs: options.stepWallClockMs }),
-              })),
-              isError: undefined,
-            }
-        : await options.tools.dispatch(request.step, request.call);
+      guard.kind === "refused"
+        ? // 闸拒的那一步**不跑** ``bash`:那一步一步也没执行,回一句处方(判据见 `bash-guard.ts`)。
+          {
+            stdout: "",
+            stderr: `${guard.message}\n`,
+            exitCode: BASH_GUARD_EXIT_CODE,
+            timedOut: false,
+            isError: true as const,
+          }
+        : request.call.name === "bash"
+          ? // `bash` 且命令串只有空白:不起一次只为退出 0 的 `bash`。动作层已经拒掉了**空**
+            // `command`(归 `malformed-arguments`),所以这里只剩「一串空白」这一种。
+            (request.command ?? "").trim() === ""
+            ? { stdout: "", stderr: "", exitCode: 0, timedOut: false, isError: undefined }
+            : {
+                ...(await sandbox.run({
+                  command: request.command ?? "",
+                  workspaceDir: options.workspaceDir,
+                  ...(options.rootfsDir === undefined ? {} : { rootfsDir: options.rootfsDir }),
+                  ...(options.stepWallClockMs === undefined
+                    ? {}
+                    : { wallClockMs: options.stepWallClockMs }),
+                })),
+                isError: undefined,
+              }
+          : await options.tools.dispatch(request.step, request.call);
     const facts = options.facts.current;
     // 宿主侧报告基础设施失败:这一刻才大声失败(loop 的 executor reject 是 infra 的专用通道),
     // 而不是把它折成模型的一次手滑。既然这次会话的网格身份已经不可信,后面的步也没意义了。

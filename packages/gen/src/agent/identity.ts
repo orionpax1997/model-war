@@ -37,11 +37,12 @@ import {
   SANDBOX_ROOTFS_FILES,
 } from "@model-war/schema";
 
+import { BASH_GUARD_SCOPE } from "./bash-guard.js";
 import { ACTION_REJECT_REASONS, type ActionRejectReason } from "./action.js";
 import { AGENT_MAX_STEPS, AGENT_TOTAL_WALL_CLOCK_MS, CONTEXT_GUARD } from "./limits.js";
 import { bwrapArgv } from "./sandbox/argv.js";
 import { DEFAULT_STEP_WALL_CLOCK_MS } from "./sandbox/execute.js";
-import { HOST_SERVICE_TOOLS, TOOL_NAMES, acceptsArgumentsOf } from "./tools.js";
+import { AGENT_TOOLS, HOST_SERVICE_TOOLS, TOOL_NAMES, acceptsArgumentsOf } from "./tools.js";
 import {
   OBSERVATION_LIMITS,
   RAW_PATHOLOGICAL_LIMIT_BYTES,
@@ -110,6 +111,16 @@ export type HarnessManifest = {
     readonly observationRole: "tool";
     /** 被拒的形状族:真源在 `action.ts` 的 `ACTION_REJECT_REASONS`,清单不另抄一份。 */
     readonly rejects: readonly ActionRejectReason[];
+    /**
+     * `bash` 的**前置闸**:哪一种命令串会在执行前就被拦下。
+     *
+     * 它不是工具面的拒绝档(那四条在 `rejects` 里),而是**执行面前置检查**:调用合法、但宿主
+     * 选择不跑。模型面对的世界真的多了一道墙,所以它属于身份。
+     *
+     * 取值是一个描述而不是清单:`sed -i` 对交付片段的**就地编辑**被拦,而 `sed -n` 读段、
+     * 改自己所建的中间结果都不在它的辖区。判据真源在 `bash-guard.ts`。
+     */
+    readonly bashGuard: typeof BASH_GUARD_SCOPE;
   };
   /**
    * 收工工具这一格:它是模型发起的一次**工具调用**,不是沙箱里的命令、也不是文本标记。
@@ -144,8 +155,13 @@ export type HarnessManifest = {
    * 它进清单的理由与别的格一样——它是模型面对的世界的一部分:工具名、谁收参数、并行调用被拒、
    * 探针回什么形状的读数。这些都在 API 层写得下,比叙述文档里一段散文更硬。
    *
-   * 三格各自回答一件事:
+   * 四格各自回答一件事:
    * - `tools` / `acceptsArguments`:声明了什么(`AGENT_TOOLS` 派生,不手写第二份);
+   * - `descriptions`:声明里那七段**给模型读的散文**(`AGENT_TOOLS` 派生)。它在清单里是因为
+   *   它是模型认知面里最直接的那一层:`edit` 的「区间相接是允许的」与「几块相邻请合并成一块」
+   *   是两套处方,模型照着后者去拼块,行为就不一样。所以描述文本与工具名同档——改一段描述
+   *   就是换了一个模型面对的世界,旧成绩不跨这个点可比(与 `tools.ts` 头注「描述是协议的一部分」
+   *   同一句判据;两处曾经不一致:那边说它进 digest,这边根本没进);
    * - `parallelCalls`:一步多次调用的**判据**是拒绝(不是排版偏好);
    * - `probe`:探针的读数事实。它属于**工具面**而不是配额面:模型要知道的不是「能调几次」,
    *   而是「它回的是最坏占用读数、不是二值判定」——后者把「探针绿 = 整张网格通过」变成了
@@ -154,6 +170,7 @@ export type HarnessManifest = {
   readonly toolSurface: {
     readonly tools: readonly string[];
     readonly acceptsArguments: Readonly<Record<string, boolean>>;
+    readonly descriptions: Readonly<Record<string, string>>;
     readonly parallelCalls: "rejected";
     readonly probe: {
       readonly matchLimit: number;
@@ -233,6 +250,7 @@ export const harnessManifest = (): HarnessManifest => {
       multiLine: "one-command-string",
       observationRole: "tool",
       rejects: ACTION_REJECT_REASONS,
+      bashGuard: BASH_GUARD_SCOPE,
     },
     finish: {
       command: "finish",
@@ -253,6 +271,8 @@ export const harnessManifest = (): HarnessManifest => {
       acceptsArguments: Object.fromEntries(
         TOOL_NAMES.map((name) => [name, acceptsArgumentsOf(name)]),
       ),
+      // 描述也派生自声明(不手抄):它就是模型在请求里读到的那几段字节。
+      descriptions: Object.fromEntries(AGENT_TOOLS.map((tool) => [tool.name, tool.description])),
       parallelCalls: "rejected",
       probe: {
         matchLimit: PROBE_MATCH_LIMIT,
@@ -341,13 +361,38 @@ export const digestOf = (manifest: HarnessManifest): string =>
  * `{accepted:false, consumesQuota:false}` 换成「哪几个收参数」的集合事实。工具名、谁收参数、
  * 拒什么——模型面对的世界在这三处变了,所以同一串模型下的成绩跨越这个点不可比。
  *
+ * ⚠️ 这一版是**描述进清单那一版**:`toolSurface.descriptions` 补上了七段工具描述,于是
+ * `edit` 的那一句改动(「几块相邻请合并成一块」删掉)真的断代了。之前清单里只有名字与「收不收
+ * 参数」,而 `tools.ts` 与上一段都写着「描述是协议的一部分:它进 digest」——那句话当时是假的:
+ * 改一段模型每天读到的处方,digest 一个字节都不动。判据以那句头注为准,补上这一格。
+ *
+ * ⚠️ 这一版是**write 回显可测量那一版**:`write` 的声明多了一句它成功后回什么——两行(读数 + 版本
+ * 指纹与相对上一版的差异量)。模型面对的世界多了一件事:写完当场就知道「这一版是什么、比上一版变
+ * 了多少」,而不是回头用 `bash` 去把自己刚写下的文件找回来。回显是模型读到的那一层字节(与描述
+ * 同档),所以同一个称号下的成绩跨越这个点不可直接比较。
+ *
+ * ⚠️ 这一版是**改几行就用 `edit` 那一版**:三处同一方向的改动,都在回写「哪一种改法该用哪个工具」——
+ * `write` 的描述改成「首写与整段重发」并在非局部两档显式指向 `edit`,`edit` 的描述改成「改已有
+ * 片段的默认就是它」,`write` 的回显在部分重写 / 整份重写时多回一行 `advice`。理由是一轮 64 步的
+ * 实测:12 次 `write` 里 9 次整份重写、`edit` 只用了 4 次,另有 8 次 `bash sed -i`;而整份写入的
+ * 内容会跟在之后每一轮历史里,那是 completion 与 prompt 的双重支付。**描写真的变了**(不只是措辞
+ * 整理):声明里多了一条「该用哪个工具」的判据、回显多了一种行。
+ *
+ * ⚠️ 这一版是**`sed -i` 被闸住那一版**:`bash` 在执行前多了一道前置检查——命令串里有
+ * `sed -i` / `--in-place` 在改**交付片段**时那一步不跑,只回一句改用什么(`actionSyntax.bashGuard`
+ * 是清单里的那一格)。以前那只是一句提示词里的劝阻,而实测里劝阻赢不了:同样一轮 64 步的会话
+ * 里 `sed -i` 用了 8 次、其中一次把文件改坏。**模型面对的世界变了**:一条它以前能执行的命令
+ * 现在直接被拒,同一称号下的成绩跳越这个点不可直接比较。闸的判据只认「就地编辑」+「点名交付
+ * 片段」两件同时成立;`sed -n` 读段与改自建中间结果仍然放行,所以首条消息教的两步法一直是通的。
+ *
+ *
  * `HARNESS_VERSION` **不动**:`tool-call/1.0` 说的是**协议形状**(一步一次原生工具调用),
  * 而工具面增删不改协议形状——仍然是「一步一个调用、恰好一次」。代号是给人看的叙事,它只该在
  * 协议换代时换。
  *
  * 票 07 的五场真会话必须附上**这一个数**:工具面或提示词任何一处再动,它们就全部作废。
  */
-export const HARNESS_DIGEST = "4b62f76e5fb77e2fc65f163b5f8cca976cac6802fcf2d886c36505809fb982af";
+export const HARNESS_DIGEST = "c6ea41de672c5e69a0bcc00c5ec29f6f6c38bd1025eebd61e41a602ced016c7b";
 
 /** 现算的身份:`harnessVersion` + `harnessDigest`,落进档案的就是这两个。 */
 export const harnessIdentity = (): { version: string; digest: string } => ({

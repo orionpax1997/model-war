@@ -788,6 +788,33 @@ it("头条文案带「第 N/3 次」与分母；一场都不可用时写未知�
   expect(renderScoreHeadline(noTerminal, gridPlan, 1, 3)).toContain("第 1/3 次");
 });
 
+it("总分的写法:整数原样、半数一位(`47.5` 不是 `47.50`),均分才是两位", () => {
+  // 总分是「Σ 每场名次积分」,场数与单场分值都固定,所以它只可能是整数或 x.5——两位小数在这一
+  // 格里没有信息量。头注一直这么写,而实现曾经是 `toFixed(2)`,于是 47.5 印成 47.50。
+  const gridPlan = gridPlanFixture();
+  const full = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
+  // 32 场四方并列第一 → 每场 (3+2+1+0)/4 = 1.5 分,总分 48(整数)。
+  expect(renderScoreHeadline(full, gridPlan, 1, 3)).toContain("本次总分 48（");
+  // 四方全并列的那一场:每方 1.5 分(区间均分),所以那一场的 Σ 就是 1.5 —— 半数,
+  // 印 `1.5` 而不是 `1.50`。
+  const first = gridPlan.matches[0]!;
+  const tied: TrialObservationLine[] = [
+    {
+      matchIndex: first.matchIndex,
+      delivered: 0,
+      captures: 0,
+      noScoreSource: true,
+      terminalSummary: terminalSummaryFixture(first.seed, "timeout", first.seats),
+    },
+  ];
+  expect(scoreHeadlineOf(tied, gridPlan).totalPoints).toBe(1.5);
+  const half = renderScoreHeadline(tied, gridPlan, 1, 3);
+  expect(half).toContain("本次总分 1.5（");
+  expect(half).not.toContain("1.50（");
+  // 均分仍走两位小数:它才是 `1.4583` 那一种,不是半数能表达的。
+  expect(half).toContain("名次积分平均 1.50");
+});
+
 it("导航行说清落在哪个文件、分哪几节、怎么取某一节", () => {
   const nav = renderObservationsNav("/workspace/.observations/2.md");
   expect(nav).toContain("完整观测:/workspace/.observations/2.md");

@@ -69,6 +69,7 @@ const stdoutOfEvaluate = async (): Promise<string> => {
   const outcome = await createEvaluateService(deps)({
     workspaceDir,
     call: 1,
+    limit: 3,
     step: 1,
   });
   expect(outcome.exitCode).toBe(0);

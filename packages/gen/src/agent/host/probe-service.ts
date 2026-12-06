@@ -60,8 +60,10 @@ export type ProbeRequest = {
   /**
    * 第几次探针(1 起,由 dispatcher 的计数器在调用**之前**给)与它的上限。
    *
-   * 服务自己不用它,只沿 `deps.probe` 交给试跑入口——那段文案("第 N/M 次探针")住在
-   * `apps/cli/src/trial/trial.ts`,而那个进程看不到本会话的历史。
+   * 两个数服务自己**都用**:`turnNote`(两句拒绝文案的后缀「（这是第 N/M 次探针）」)就是用它
+   * 拼的——一次**尝试**就是一次调用,模型只有在被拒的那一刻才看得见额度是不够的(R48)。
+   * 成功那一路的「第 N/M 次探针」不在这里:那段文案住在 `apps/cli/src/trial/trial.ts`,
+   * 这两个数沿 `deps.probe` 一并交过去,因为那个进程看不到本会话的历史。
    */
   readonly call: number;
   readonly limit: number;

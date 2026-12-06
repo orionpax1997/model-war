@@ -19,7 +19,7 @@
  * 结构化的工具调用。判据的对象不存在了,用例随之消失,而不是「少测了」。
  */
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -72,6 +72,7 @@ const okEvaluate =
     rec.requests.push({
       workspaceDir: request.workspaceDir,
       call: request.call,
+      limit: request.limit,
       step: request.step,
     });
     return {
@@ -213,9 +214,11 @@ describe("步号:随调用绑进来,不经过会话级槽位", () => {
     // 正确性靠「先写进去、执行完再取走」的时序——错位时证据会挂到另一步上,而读侧看不出来。
     const { tools, evaluate } = session();
     await ask(tools, callOf("evaluate"), 7);
+    // 上限也随调用交进来:服务印出的 M 必须是 dispatcher 执行的那个数(注入别的数时不能印 3)。
     expect(evaluate.requests[0]).toEqual({
       workspaceDir: "/tmp/ws",
       call: 1,
+      limit: 3,
       step: 7,
     });
   });
@@ -616,6 +619,49 @@ describe("write / edit:写通路归宿主,落点在 workspaceDir/script.ts", () 
     expect(outcome.isError).toBe(true);
     expect(outcome.stderr).toContain("overlaps");
     expect(readFileSync(scriptOf(workspaceDir), "utf8")).toBe("abcdef\n");
+  });
+
+  it("模型给的 `workspaceDir` 覆盖不了宿主的工作区:路径这一格不在参数面上", async () => {
+    // 托开的写法(`{workspaceDir, ...parsed}`)把**模型的键**放到了宿主键后面,于是
+    // `{"edits": […], "workspaceDir": "/tmp/evil"}` 会直接改到别处去。判据不是「实现里写了什么」,
+    // 而是「工作区外面一个文件都没落下来」。
+    const workspaceDir = workspaceOf("edit-path-escape");
+    const evilDir = join(scratch, "evil-escape");
+    rmSync(evilDir, { recursive: true, force: true });
+    const { tools } = session({ workspaceDir });
+    await ask(tools, writeCall("const a = 1;\n"));
+    const outcome = await ask(tools, {
+      name: "edit",
+      argumentsJson: JSON.stringify({
+        edits: [{ oldText: "const a = 1;", newText: "const a = 2;" }],
+        workspaceDir: evilDir,
+      }),
+    });
+    // 宿主那条路径赢:改写落在真工作区里。
+    expect(outcome.exitCode).toBe(0);
+    expect(readFileSync(scriptOf(workspaceDir), "utf8")).toBe("const a = 2;\n");
+    // 工作区之外**一个文件都没有**:`/tmp/evil` 那个目录根本没被建出来。
+    expect(existsSync(evilDir)).toBe(false);
+  });
+
+  it("`edit` 的块有多余键时在执行侧就被点名(与声明面同一口径)", async () => {
+    // 票 02 曾写过「多余键不影响落盘」,而工具声明里那块写的是 `additionalProperties: false`:
+    // 同一个事实两个家。以声明面为准——多余键回一句可读的失败,不静默按两个键落盘。
+    const workspaceDir = workspaceOf("edit-extra-key");
+    const { tools } = session({ workspaceDir });
+    await ask(tools, writeCall("const a = 1;\n"));
+    const outcome = await ask(tools, {
+      name: "edit",
+      argumentsJson: JSON.stringify({
+        edits: [{ oldText: "const a = 1;", newText: "const a = 2;", extra: 1 }],
+      }),
+    });
+    expect(outcome.isError).toBe(true);
+    expect(outcome.stderr).toContain("第 1 块");
+    expect(outcome.stderr).toContain("多余");
+    expect(outcome.stderr).toContain("extra");
+    // 零改写:文件还是原来那份。
+    expect(readFileSync(scriptOf(workspaceDir), "utf8")).toBe("const a = 1;\n");
   });
 
   it("`argumentsJson` 是坏 JSON 时回一句可读的拒绝:不抛、不写盘、标成 isError", async () => {

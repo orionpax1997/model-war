@@ -41,6 +41,7 @@ import {
   type ToolOutcome,
 } from "@model-war/schema";
 
+import { isRecord } from "../../record.js";
 import { HOST_SERVICE_TOOLS, acceptsArgumentsOf, type ToolCall, type ToolName } from "../tools.js";
 import type { CheckService } from "./check-service.js";
 import type { EvaluateService } from "./evaluate-service.js";
@@ -79,8 +80,14 @@ export const SESSION_EXPIRED_MESSAGE = "工具不可用:会话墙钟已到点,�
 export const UNKNOWN_TOOL_MESSAGE = `工具不可用:不在受限工具白名单里(${HOST_SERVICE_TOOLS.join(" / ")})。`;
 
 /**
- * 工具参数误用时回的那一句用法。**全部工具都有一条**,包括收参数的那三个:模型的参数写坏时,
- * 它需要的是「这个工具的参数格长什么样」而不是「你别传参数」。
+ * 工具参数误用时回的那一句用法。**宿主分派的工具每一个都有一条**,包括收参数的那两个:模型的
+ * 参数写坏时,它需要的是「这个工具的参数格长什么样」而不是「你别传参数」。
+ *
+ * ── 为什么 `bash` 不在这张表里 ──
+ *
+ * 它不是宿主工具:由 loop 交给沙箱执行,参数面(`{command}`)在动作层与沙箱那一侧判,
+ * 宿主根本不碰它的参数——给它写一条「用法」等于声称宿主判过它。这是这张表唯一的例外,
+ * 写在这里而不是靠读者从缺项里猜。
  *
  * ── 为什么要有这一条 ──
  *
@@ -108,6 +115,9 @@ export const TOOL_USAGE = {
     "用法:edit——在当前的 /workspace/script.ts 上做多块替换。" +
     '只收 {"edits": [{"oldText": "…", "newText": "…"}, …]},不传路径,计一步;' +
     "同一份快照上全部块命中才落盘,任一块对不上则零改写。",
+  finish:
+    "用法:finish(不接受参数)——收工。调用它之后不会有下一轮:会话在这一步结束," +
+    "成绩取你最后一次 evaluate 评的那一版。计一步。",
 } as const;
 
 /** 带参数时的拒绝:一句用法 + 点名多出来的参数(不执行、不吃配额)。 */
@@ -148,8 +158,8 @@ const parsedArgumentsOf = (argumentsJson: string): Record<string, unknown> | und
   } catch {
     return undefined;
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
-  return parsed as Record<string, unknown>;
+  if (!isRecord(parsed)) return undefined;
+  return parsed;
 };
 
 /**
@@ -265,10 +275,12 @@ export const createSessionTools = (options: SessionToolsOptions): SessionTools =
       if (tool === "check" || tool === "probe" || tool === "evaluate") {
         return argumentRefusal(tool, call.argumentsJson);
       }
+      // `finish` 是第四个不收参数的:它也走用法句,不自己写一句散文——
+      // 「每个宿主工具都有一条用法」否则在四种里有一种不成立。
       return refusal(
         PROTOCOL_EXIT_CODE,
-        `${tool}: 不接受参数(收到的 arguments 是 ${call.argumentsJson})。` +
-          "它做什么由当前的 /workspace/script.ts 唯一决定。",
+        `finish: ${TOOL_USAGE.finish}\n` +
+          `参数不被接受:${call.argumentsJson}。收工是一次没有参数的调用。`,
       );
     }
 
@@ -284,9 +296,19 @@ export const createSessionTools = (options: SessionToolsOptions): SessionTools =
       case "edit": {
         const parsed = parsedArgumentsOf(call.argumentsJson);
         if (parsed === undefined) return argumentShapeRefusal("edit", call.argumentsJson);
-        // 归一是**服务的**事(票 02 的 `normalizeEdits`):这里只把解析后的参数**摊开**,
-        // 于是顶层 `{oldText,newText}` 与 `{edits}` 两种写法同时到得了服务,不必先判形状。
-        return await file.edit({ workspaceDir: options.workspaceDir, ...parsed });
+        // ── 逐格显式取,不用 `...parsed` 摊开 ──
+        //
+        // 摊开把**模型的键**放到了宿主键后面:模型给 `{"edits": […], "workspaceDir": "/x"}`
+        // 时,后者覆盖宿主的工作区路径,于是「入参里没有路径这一格」这条防护在执行侧被自己
+        // 绕过(`write` 那条只取 `content`,一直是对的)。所以三格逐字点名:`edits` 与摊在顶层
+        // 的 `oldText` / `newText`——票 02 的异形归一仍然在服务里做,只是它拿到的**只有这三格**,
+        // 再也拿不到路径。三格都可以缺席(undefined),服务侧的 `normalizeEdits` 会回一条可读的失败。
+        return await file.edit({
+          workspaceDir: options.workspaceDir,
+          edits: parsed["edits"],
+          oldText: parsed["oldText"],
+          newText: parsed["newText"],
+        });
       }
       case "check":
         return await options.check({ workspaceDir: options.workspaceDir });
@@ -320,6 +342,8 @@ export const createSessionTools = (options: SessionToolsOptions): SessionTools =
         return await options.evaluate({
           workspaceDir: options.workspaceDir,
           call: evaluateCalls,
+          // 上限**交给服务**,不是让它自己读常量:回显里的 M 必须就是这里执行的那个数。
+          limit,
           step,
         });
       }

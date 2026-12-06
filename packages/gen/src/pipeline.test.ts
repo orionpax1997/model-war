@@ -714,17 +714,36 @@ it("配置缺 contextLength 就在请求前拒绝(守卫不能静默跳过)", as
   expect(calls).toBe(0);
 });
 
+it("工作区在首轮是空的:没有预置脚本,必须先 write 才能 check / evaluate", async () => {
+  // 曾经有一版会把六个入门片段播进工作区,让模型从「已经能跑」起步。撤回了:那套多文件编辑面
+  // 把「改一次脚本」的步数乘了 3–6 倍(一轮完整的整份重写从 1 步变成 6–7 步),而省下的只是
+  // 「读一份 60 行的起手代码」。所以现在回到单文件,首轮工作区里什么都没有。
+  const root = mkRoot();
+  const workspaceDir = join(root, "ws");
+  const model = stubClient([toolOf("evaluate"), toolOf("finish")]);
+  const outcome = await generateOneModel(
+    requestWith(root, { workspaceDir, createClient: () => model }),
+    configOf(),
+  );
+  // 没写过就评测:预检把它拦下,于是这一次不产生候选。
+  expect(existsSync(join(workspaceDir, "script.ts"))).toBe(false);
+  expect(outcome.kind).not.toBe("frozen");
+});
+
 it("没有引用的候选条目不写(候选序只装真评出成绩的)", async () => {
   const root = mkRoot();
-  const model = stubClient([toolOf("evaluate")]);
+  const model = stubClient([
+    toolCall("write", '{"content":"invalid source !!!"}'),
+    toolOf("evaluate"),
+  ]);
   const outcome = await withHostBash(
     () => stepOk(),
     () =>
       generateOneModel(
         requestWith(root, {
           createClient: () => model,
-          maxSteps: 1,
-          // 一次 `evaluate` 都没写脚本:提交被服务当场拒掉(不是「评了但零分」)。
+          maxSteps: 2,
+          // 编译失败没有候选。
         }),
         configOf(),
       ),
@@ -1465,13 +1484,16 @@ it("旗梯:整份写入远超单步观测上限也不被拒,回显仍是短句(�
   expect(step?.exitCode).toBe(0);
   expect(step?.toolCall).toEqual({ name: "write", argumentsJson: args });
   expect(readFileSync(join(workspaceDir, "script.ts"), "utf8")).toBe(content);
-  // ② 回显是**读数**：只有那一句，字节数远小于上限，因此这一步**没有**触发截断告示。
+  // ② 回显是**读数**：两行（读数 + 版本指纹），字节数远小于上限，因此这一步**没有**触发截断告示。
   const stdout = step?.stdout ?? "";
-  expect(stdout).toBe(
+  expect(stdout.split("\n")).toHaveLength(3);
+  expect(stdout.split("\n")[0]).toBe(
     `Successfully wrote /workspace/script.ts (${String(content.length)} chars, ${String(
       content.split("\n").length,
-    )} lines).\n`,
+    )} lines).`,
   );
+  // 首版（工作区里还没有 `script.ts`）：第二行明说无上一版可 diff，而不是谎报 0 差异。
+  expect(stdout).toContain("无上一版可 diff");
   expect(Buffer.byteLength(stdout, "utf8")).toBeLessThan(OBSERVATION_LIMITS.stdout.limitBytes);
   expect(stdout).not.toContain("观测被截断");
   // ③ 拿真的截断函数再判一次：这一串字节「本身就在上限之内」，所以落盘的 == 截断后的。
