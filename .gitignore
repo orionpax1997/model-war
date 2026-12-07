@@ -45,6 +45,11 @@ stryker-setup-*.js
 runs/**
 !runs/.gitkeep
 
+# 观战视频落点(`modelwar render ... -o renders/<名>.mp4`):与 runs/ 同理,
+# mp4 与同名 `.frames.manifest.json` 都是本地产物,不入库。
+renders/**
+!renders/.gitkeep
+
 # 脚本生成的工作区(`<slug>/<runId>/`):一个候选一份脚本 + 观测记录,随生成跑一次多一批。
 # 与 `packages/tools/src/scope/test-inputs.ts` 的 `OUTPUT_ROOTS` 同一条判据——那边早就把它
 # 当产物落点,这边不忽略就等于让每次 `gen` 都往工作区里扔一堆未跟踪文件。
