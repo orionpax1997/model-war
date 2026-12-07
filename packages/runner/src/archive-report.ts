@@ -675,15 +675,15 @@ export type ArchiveReport = {
   /**
    * 按外部单价表补录的**估算**成本（只看收敛响应）。
    *
-   * `null` = 这次报告没给单价表：报告不给估算，也就不会凭空多出一列金额。给了表就是
-   * `ReportCostEstimate`（哪怕算不出值：模型不在表里 / 用量缺项时 `costMicroUsd` 是四格全空，
-   * `rounds` 里写明每轮为什么没值）。
+   * **没给单价表时这一格不存在**（不是 `null`）：报告不给估算，`--json` 里也就不出现这个键，
+   * 不会凭空多出一列金额。给了表就是 `ReportCostEstimate`（哪怕算不出值：模型不在表里 /
+   * 用量缺项时 `costMicroUsd` 是四格全空，`rounds` 里写明每轮为什么没值）。
    *
    * 它**与 `totals.costMicroUsd`（渠道自报标价）是两种口径**：这里的是按目录价重算的估算，
    * 两者并列展示、永不相加、永不互相覆盖，也都不参与任何派生指标（命中率、均分、排名）。
    * 归档 `meta.json` 里不会出现它：它只在报告层派生。
    */
-  readonly estimate: ReportCostEstimate | null;
+  readonly estimate?: ReportCostEstimate;
 };
 
 const cacheHitRateTotal = (
@@ -1922,16 +1922,21 @@ const readRecord = (
     /**
      * 估算成本只在**这里**派生（报告层），不回写归档。只看收敛响应，与上面几格同一批轮：
      * 未收敛的 transport 尝试没有可用的完整 usage，把它也算进去只会凭空造出金额。
+     *
+     * 没给单价表就**不产生这个键**（条件展开，而不是写一个 `null`）：报告 JSON 里「没有估算」
+     * 与「估算是 null」不是同一件事，前者连键都不该有——`JSON.stringify` 会跳过 `undefined`，
+     * 于是这一格在没表时于输出里彻底消失。
      */
-    estimate:
-      pricing === undefined
-        ? null
-        : estimateCostOf({
+    ...(pricing === undefined
+      ? {}
+      : {
+          estimate: estimateCostOf({
             model: slug,
             rounds: convergedRounds.map(roundTokenCountsOf),
             expectedRounds: protocolRounds,
             table: pricing,
           }),
+        }),
   };
 };
 
@@ -1959,8 +1964,9 @@ export const readArchiveReports = (
     /** 显式给出本轮标识；未提供时不将任何历史失败认定为本轮失败。 */
     readonly runId?: string;
     /**
-     * 外部单价表：给了就多出一份**估算**读数（只进报告、不写归档）。不给时报告不出现任何估算字段——
-     * 没价格就没估算，不凭空造金额。
+     * 外部单价表：给了就多出一份**估算**读数（只进报告、不写归档）。不给时报告里连估算的键都不
+     * 出现——不是「键在、值为 null」，而是整格不存在（见 `ArchiveReport.estimate`）；没价格就没
+     * 估算，不凭空造金额。
      */
     readonly pricing?: PricingTable;
     readonly onReadIssue?: (issue: ArchiveReportReadIssue) => void;
@@ -2260,8 +2266,8 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
    * 外部目录价重算的估算（不是渠道自报的那个数）、它与自报值是两种口径（分列、不相加）。
    * 表的来源与抓取时刻在这里只写一次，逐档只写命中的条目与没定价的原因。
    */
-  const pricing = reports.find((report) => report.estimate !== null)?.estimate ?? null;
-  if (pricing !== null)
+  const pricing = reports.find((report) => report.estimate !== undefined)?.estimate;
+  if (pricing !== undefined)
     out.push(
       `> 估算成本按外部单价表（来源：${escape(pricing.pricingSource)}；取得：${escape(pricing.pricingRetrievedAt)}）逐类计价：未缓存输入 / 缓存读 / 缓存写（表里分 5m / 1h 就分档）/ 输出，总输入超过长上下文阈值时整轮换用另一组价。它只在报告层派生，**不写回归档**，也不参与命中率、均分、排名等任何派生指标。`,
       "> 估算只算归档里**存在**的收敛记录：失败档、探活与重试的请求不在其中，所以它与渠道后台的账单/用量天然存在差额——那是口径差，不是算错了，不据此对账。",
@@ -2565,9 +2571,9 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
     );
     /**
      * 估算成本与渠道标价 **各占一行**：两种口径，分列、不相加。有自报值时两行都在（估算作对照），
-     * 只有估算时也不会被当成账单。没给单价表时这两行不下发（`estimate` 为 `null`）。
+     * 只有估算时也不会被当成账单。没给单价表时这几行不下发（`estimate` 这一格不存在）。
      */
-    if (report.estimate !== null) {
+    if (report.estimate !== undefined) {
       const estimate = report.estimate;
       out.push(
         `- 估算成本（微美元）：${estimate.costMicroUsd.value ?? "null"}（已记录小计 ${estimate.costMicroUsd.recordedTotal ?? "null"}；覆盖 ${estimate.costMicroUsd.recordedRounds}/${estimate.costMicroUsd.expectedRounds}）`,

@@ -161,12 +161,13 @@ type ReportShape = {
     averagePoints: number;
     rank: number;
   }[];
-  /** 这一季报告用的单价表取证（`null` = 没给 `--pricing`）。 */
-  pricing: { source: string; retrievedAt: string } | null;
+  /** 这一季报告用的单价表取证（**没给 `--pricing` 时这一格不存在**，不是 `null`）。 */
+  pricing?: { source: string; retrievedAt: string };
   generationStats: readonly {
     model: string;
     costMicroUsd: { value: number | null } | null;
-    estimatedCostMicroUsd: { value: number | null; recordedRounds: number } | null;
+    /** 同上：没给表时这一格不存在（不是 `null`）。 */
+    estimatedCostMicroUsd?: { value: number | null; recordedRounds: number } | null;
   }[];
   validationFailures: readonly unknown[];
   matchIssues: readonly {
@@ -241,13 +242,17 @@ it("给了单价表就把估算带进赛季报告(与渠道自报并列);不给�
     ),
   ).toBe(0);
   const bare = readReport(withoutPricing.root);
-  expect(bare.pricing).toBeNull();
-  expect(bare.generationStats.map((stat) => stat.estimatedCostMicroUsd)).toEqual([
-    null,
-    null,
-    null,
-    null,
+  // 没给表 = 键不存在（不是 `null`）：`report.json` 的原文里连这两串都搜不到。
+  expect(bare).not.toHaveProperty("pricing");
+  expect(bare.generationStats.map((stat) => "estimatedCostMicroUsd" in stat)).toEqual([
+    false,
+    false,
+    false,
+    false,
   ]);
+  const bareJson = readFileSync(join(withoutPricing.root, "runs/fixture/report.json"), "utf8");
+  expect(bareJson).not.toContain('"pricing"');
+  expect(bareJson).not.toContain("estimatedCostMicroUsd");
 
   // 给了表：取证记一处，逐档各算各的（未缓存 400 × 1 + 缓存读 600 × 0.1 + 输出 50 × 5 = 710）。
   const { root, configPath } = buildFixture();

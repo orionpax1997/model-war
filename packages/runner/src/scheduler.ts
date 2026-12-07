@@ -706,11 +706,11 @@ export const scheduleSeason = async (
       ],
       options.pricing,
     ),
-    // 单价表的取证(来源 + 抓取时刻)只记一处;没给表就是 `null`(估算列不下发)。
-    pricing:
-      options.pricing === undefined
-        ? null
-        : { source: options.pricing.source, retrievedAt: options.pricing.retrievedAt },
+    // 单价表的取证(来源 + 抓取时刻)只记一处。没给表时这一格**不存在**(不是 `null`):`report.json`
+    // 里连键都不出现,估算列也不下发——「没有表」与「表给了但值是 null」不该同形。
+    ...(options.pricing === undefined
+      ? {}
+      : { pricing: { source: options.pricing.source, retrievedAt: options.pricing.retrievedAt } }),
     // 校验失败名单:扫 archive/<slug>/failed-*.json,只留本季未参赛的 slug
     // (本季已参赛 slug 的历史失败记录不计——口径见 hld §8.3)。
     validationFailures: readFailureRecords(

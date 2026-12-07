@@ -366,7 +366,9 @@ it("不给单价表时报告不出估算，归档 meta 一个字节都不变", (
   const before = readFileSync(join(dir, "meta.json"));
 
   const report = reportOf(root, "glm-5.4", null);
-  expect(report.estimate).toBeNull();
+  // 没给表不是「estimate: null」，而是**这一格不存在**：报告 JSON 里连键都没有。
+  expect(report).not.toHaveProperty("estimate");
+  expect(JSON.stringify(report)).not.toContain("estimate");
 
   // 给了表也一样：估算只在报告层派生，不写回归档。
   reportOf(root, "glm-5.4");
@@ -381,7 +383,11 @@ it("估算不参与任何派生指标：命中率、合计、分数与不给表�
   ]);
   const withPricing = reportOf(root, "glm-5.4");
   const withoutPricing = reportOf(root, "glm-5.4", null);
-  expect({ ...withPricing, estimate: null }).toEqual(withoutPricing);
+  // 摘掉估算那一格之后，两份报告的**每一个字段**都相同：估算不是任何派生指标的输入。
+  const { estimate, ...rest } = withPricing;
+  expect(estimate).toBeDefined();
+  expect(rest).toEqual(withoutPricing);
+  expect(withoutPricing).not.toHaveProperty("estimate");
   expect(withPricing.cacheHitRate).toEqual(withoutPricing.cacheHitRate);
 });
 

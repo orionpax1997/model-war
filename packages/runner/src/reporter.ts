@@ -179,10 +179,12 @@ export type ModelGenerationStat = {
   /**
    * 按外部单价表算的**估算**成本（整数微美元，四格合计），与 `costMicroUsd` 并列、**不相加**。
    *
-   * `null` = 跑这一季时没给单价表：那一列整个不出现，不凭空造金额。给了表但模型不在表里 = 同形
-   * 的全空小计（`value` 与 `recordedTotal` 皆 `null`），渲染成「—」：不猜、不拿其他模型的价兜底。
+   * **跑这一季时没给单价表，这一格就不存在**（不是 `null`）：`report.json` 里连键都不出现，
+   * 那一列也整个不渲染，不凭空造金额。给了表但模型不在表里 = 同形的全空小计（`value` 与
+   * `recordedTotal` 皆 `null`），渲染成「—」：不猜、不拿其他模型的价兜底。给了表却读不出这一档
+   * （占位行）时是 `null`——「给过表、这一档不知道」与「这一跑没有表」是两件事。
    */
-  readonly estimatedCostMicroUsd: ReportTotal | null;
+  readonly estimatedCostMicroUsd?: ReportTotal | null;
 };
 
 /**
@@ -212,10 +214,11 @@ export type SeasonReport = {
   /**
    * 这一季报告用的**外部单价表**（估算成本的取证：哪份目录、哪一时点的价）。
    *
-   * `null` = 跑这一季时没给 `--pricing`：报告不出估算列，不凭空造金额。给了表就把来源与抓取
-   * 时刻记在这里一处，逐档只记命中的条目与四格合计——与归档报告同一个口径。
+   * **没给 `--pricing` 时这一格不存在**（不是 `null`）：`report.json` 里连键都不出现，报告也不
+   * 出估算列，不凭空造金额。给了表就把来源与抓取时刻记在这里一处，逐档只记命中的条目与四格
+   * 合计——与归档报告同一个口径。
    */
-  readonly pricing: { readonly source: string; readonly retrievedAt: string } | null;
+  readonly pricing?: { readonly source: string; readonly retrievedAt: string };
   /** gen 侧 `failed-<runId>.json` 的机器可读字段(校验失败名单;由 `readFailureRecords` 读盘填充)。 */
   readonly validationFailures: readonly FailureRecord[];
   /** §8.4 的崩溃 / 超时 / 内存披露(对局问题清单)。 */
@@ -532,18 +535,21 @@ const generationStatOf = (archiveRef: string, report: ArchiveReport): ModelGener
     startedAt: report.shape.startedAt,
     // 金额那一格恒在 `totals` 里（渠道没报 = 同形的全空小计，`value` 为 `null`，不是 0）。
     costMicroUsd: report.totals.costMicroUsd,
-    // 估算只在给了单价表时存在（`report.estimate === null` = 这一跑没给表）：与上面那一格**并列、
-    // 不相加**。两者都是整数微美元，但一个是渠道自报、一个是按目录价重算的估算。
-    estimatedCostMicroUsd: report.estimate === null ? null : report.estimate.costMicroUsd,
+    // 估算只在给了单价表时存在（`report.estimate === undefined` = 这一跑没给表，这一格就不出现）：
+    // 与上面那一格**并列、不相加**。两者都是整数微美元，但一个是渠道自报、一个是按目录价重算的估算。
+    ...(report.estimate === undefined
+      ? {}
+      : { estimatedCostMicroUsd: report.estimate.costMicroUsd }),
   };
 };
 
 /**
  * 读不到的参赛档：留一行占位，不丢行、不伪造读数。
  *
- * 字段全 `null` 而不是 0：意思是「这一档的生成侧读数未知」。
+ * 字段全 `null` 而不是 0：意思是「这一档的生成侧读数未知」。估算那一格跟着**这一跑给没给表**
+ * 走：没给表就整格不存在（与别的档同形），给了表才是 `null`（给过表、这一档读不出）。
  */
-const unreadableStatOf = (archiveRef: string): ModelGenerationStat => ({
+const unreadableStatOf = (archiveRef: string, priced: boolean): ModelGenerationStat => ({
   archive: archiveRef,
   model: modelLabelOf(archiveRef),
   runId: archiveRef.split("/").at(-1) ?? "",
@@ -557,7 +563,7 @@ const unreadableStatOf = (archiveRef: string): ModelGenerationStat => ({
   cacheHitRate: null,
   startedAt: null,
   costMicroUsd: null,
-  estimatedCostMicroUsd: null,
+  ...(priced ? { estimatedCostMicroUsd: null } : {}),
 });
 
 /**
@@ -574,7 +580,9 @@ export const readGenerationStats = (
 ): readonly ModelGenerationStat[] =>
   participants.map((archiveRef) => {
     const report = readArchiveReportOf(root, archiveRef, pricing);
-    return report === null ? unreadableStatOf(archiveRef) : generationStatOf(archiveRef, report);
+    return report === null
+      ? unreadableStatOf(archiveRef, pricing !== undefined)
+      : generationStatOf(archiveRef, report);
   });
 
 /**
@@ -642,7 +650,7 @@ export const renderReportMarkdown = (input: ReportMarkdownInput): string => {
    * 整个不出现（不留一列恒空的「—」）。
    */
   const pricing = report.pricing;
-  if (pricing !== null)
+  if (pricing !== undefined)
     out.push(
       `> 金额两列口径不同、**不相加**：\`渠道标价\` 是渠道按目录价自报的金额，\`估算\` 是按外部单价表（来源：\`${pricing.source}\`；取得：${pricing.retrievedAt}）逐类计价（未缓存输入 / 缓存读 / 缓存写 / 输出）的估算，与 \`modelwar report --pricing\` 同一份判据。`,
       "> 估算只算归档里**存在**的收敛记录：失败档、探活与重试的请求不在其中，因此与渠道后台的账单/用量天然存在差额，不据此对账；它也不参与排名、均分与命中率。",
@@ -651,8 +659,8 @@ export const renderReportMarkdown = (input: ReportMarkdownInput): string => {
   if (report.generationStats.length === 0) {
     out.push("本节为空:没有可展示的生成侧读数。", "");
   } else {
-    const estimateHeader = pricing === null ? "" : " 估算(微美元) |";
-    const estimateRule = pricing === null ? "" : " ---: |";
+    const estimateHeader = pricing === undefined ? "" : " 估算(微美元) |";
+    const estimateRule = pricing === undefined ? "" : " ---: |";
     out.push(
       "| 模型 | 步数 | 墙钟 | 模型请求耗时 | 沙箱耗时 | 输入 | 输出 | 缓存命中率 | 生成起点 | 渠道标价(微美元) |" +
         estimateHeader,
@@ -665,7 +673,9 @@ export const renderReportMarkdown = (input: ReportMarkdownInput): string => {
           `${renderTotalCell(stat.input)} | ${renderTotalCell(stat.output)} | ` +
           `${renderHitRateCell(stat.cacheHitRate)} | ${stat.startedAt ?? "未记录"} | ` +
           `${renderTotalCell(stat.costMicroUsd)} |` +
-          (pricing === null ? "" : ` ${renderTotalCell(stat.estimatedCostMicroUsd)} |`),
+          (pricing === undefined
+            ? ""
+            : ` ${renderTotalCell(stat.estimatedCostMicroUsd ?? null)} |`),
       );
     }
     out.push("");

@@ -208,7 +208,6 @@ it("renderReportJson 是纯函数:同输入恒同输出、末尾换行且可解�
     ruleset: "v1",
     masterSeed: "seed-1",
     rankPoints: [3, 2, 1, 0] as RankPoints,
-    pricing: null,
     matches: [
       {
         matchId: "c0-arena-s0",
@@ -269,7 +268,6 @@ const emptyReport = (): SeasonReport => ({
   matches: [],
   standings: [],
   generationStats: [],
-  pricing: null,
   validationFailures: [],
   matchIssues: [],
 });
@@ -747,7 +745,9 @@ it("生成侧统计:给了单价表就多一列估算,与渠道自报并列而�
 it("生成侧统计:没给单价表时估算那一列整个不出现(不留一列恒空的占位)", () => {
   const { root } = buildSeasonRoot((model) => agentMetaOf(model));
   const stats = readGenerationStats(root, ["archive/alpha/r1"], undefined);
-  expect(stats[0]?.estimatedCostMicroUsd).toBeNull();
+  // 没给表 = 这一格不存在（不是 `null`）：报告 JSON 里连键都没有。
+  expect(stats[0]).not.toHaveProperty("estimatedCostMicroUsd");
+  expect(JSON.stringify(stats)).not.toContain("estimatedCostMicroUsd");
   const md = renderReportMarkdown({
     report: { ...emptyReport(), generationStats: stats },
     representatives: [],
