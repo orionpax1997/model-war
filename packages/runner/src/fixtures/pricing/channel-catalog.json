@@ -1,0 +1,27 @@
+{
+  "source": "测试夹具：渠道目录单价（数字为示例，不是任何渠道的真实价目）",
+  "retrievedAt": "2026-12-06",
+  "currency": "USD",
+  "priceUnit": "usd_per_million_tokens",
+  "models": {
+    "claude-haiku-5-5": {
+      "input": 1,
+      "cacheRead": 0.1,
+      "cacheWrite": 1.25,
+      "cacheWrite5m": 1.25,
+      "cacheWrite1h": 2,
+      "output": 5,
+      "longContext": {
+        "thresholdInputTokens": 100000,
+        "input": 2,
+        "cacheRead": 0.2,
+        "output": 10
+      }
+    },
+    "glm-5.4": {
+      "input": 0.6,
+      "cacheRead": 0.11,
+      "output": 2.2
+    }
+  }
+}

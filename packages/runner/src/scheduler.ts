@@ -75,6 +75,8 @@ import {
   type MatchInputArchives,
 } from "@model-war/schema";
 import { optimizationMetaOf } from "./archive-optimization.js";
+import type { PricingTable } from "./cost-estimate.js";
+import { readPricingTable } from "./cost-estimate.js";
 import { selectionSeedsOf } from "./selection.js";
 import { enumerateMatchUps, slugOf, type MatchUp } from "./enumerate.js";
 import { DEFAULT_RANK_POINTS, perMatchScores, rankSeason, type MatchStanding } from "./ranker.js";
@@ -129,6 +131,11 @@ export type ScheduleSeasonOptions = {
   readonly configPath: string;
   /** 当前时刻(测试可注入);缺省 `() => new Date()`。runId 与 outputDir 的默认值都由它定。 */
   readonly now?: () => Date;
+  /**
+   * 外部单价表(可选):给了就在报告里多一列估算成本,与渠道自报那一列并列、不相加。
+   * 不给时报告不出现估算列——没价格就没估算,不凭空造金额。
+   */
+  readonly pricing?: PricingTable;
 };
 
 /** 一局的执行结局。 */
@@ -688,12 +695,22 @@ export const scheduleSeason = async (
     standings,
     // 生成侧统计:行序沿排名表(便于与排名对照)。排名表万一漏了某位参赛者就按配置序补在末尾,
     // 行数恒等于参赛档数——一个模型一行,不因读不出或名次缺失而静默掉行。
-    generationStats: readGenerationStats(root, [
-      ...standings.map((entry) => entry.player),
-      ...season.participants.filter(
-        (archiveRef) => !standings.some((entry) => entry.player === archiveRef),
-      ),
-    ]),
+    // 给了 `--pricing` 就多一列估算(与渠道自报那一列并列、不相加)。
+    generationStats: readGenerationStats(
+      root,
+      [
+        ...standings.map((entry) => entry.player),
+        ...season.participants.filter(
+          (archiveRef) => !standings.some((entry) => entry.player === archiveRef),
+        ),
+      ],
+      options.pricing,
+    ),
+    // 单价表的取证(来源 + 抓取时刻)只记一处;没给表就是 `null`(估算列不下发)。
+    pricing:
+      options.pricing === undefined
+        ? null
+        : { source: options.pricing.source, retrievedAt: options.pricing.retrievedAt },
     // 校验失败名单:扫 archive/<slug>/failed-*.json,只留本季未参赛的 slug
     // (本季已参赛 slug 的历史失败记录不计——口径见 hld §8.3)。
     validationFailures: readFailureRecords(
@@ -708,20 +725,27 @@ export const scheduleSeason = async (
   return EXIT_OK;
 };
 
-/** `run` 的两个选项;`-h/--help` 已由 CLI 路由层拦截,不进处理器。 */
+/** `run` 的选项;`-h/--help` 已由 CLI 路由层拦截,不进处理器。 */
 type RunArgs = {
   readonly root: string | undefined;
   readonly config: string | undefined;
+  /** 外部单价表路径(相对根);不给就不出估算列。 */
+  readonly pricing: string | undefined;
 };
 
 /**
- * 解析 `run` 的参数:只认 `--root` / `--config`,**任何位置参数都报错**
- * (照 `packages/gen/src/run.ts` 的 `parseGenArgs`)。`--config` 缺值也报错。
+ * 解析 `run` 的参数:只认 `--root` / `--config` / `--pricing`,**任何位置参数都报错**
+ * (照 `packages/gen/src/run.ts` 的 `parseGenArgs`)。选项缺值也报错。
  */
 const parseRunArgs = (args: readonly string[]): RunArgs => {
-  const parsed: { root: string | undefined; config: string | undefined } = {
+  const parsed: {
+    root: string | undefined;
+    config: string | undefined;
+    pricing: string | undefined;
+  } = {
     root: undefined,
     config: undefined,
+    pricing: undefined,
   };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -737,6 +761,8 @@ const parseRunArgs = (args: readonly string[]): RunArgs => {
       parsed.root = value;
     } else if (arg === "--config") {
       parsed.config = value;
+    } else if (arg === "--pricing") {
+      parsed.pricing = value;
     } else {
       throw new Error(`未知参数:${arg}`);
     }
@@ -796,9 +822,19 @@ export const runSeason = async (args: readonly string[]): Promise<number> => {
     return writeFailure("无法定位 modelwar 可执行路径(process.argv[1] 缺失)");
   }
 
+  // 单价表在跑赛季**之前**读:表坏了就该当场拒跑,而不是跑完一整季才在出报告时失败。
+  let pricing: PricingTable | undefined;
+  if (parsed.pricing !== undefined) {
+    try {
+      pricing = readPricingTable(resolve(root, parsed.pricing));
+    } catch (cause) {
+      return writeFailure(messageOf(cause));
+    }
+  }
+
   try {
     return await scheduleSeason(
-      { root, configPath: parsed.config },
+      { root, configPath: parsed.config, ...(pricing === undefined ? {} : { pricing }) },
       { spawnMatch: (inputPath) => spawnMatchProcess(binPath, root, inputPath) },
     );
   } catch (cause) {

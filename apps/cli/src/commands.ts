@@ -63,7 +63,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   },
   {
     name: "run",
-    usage: "modelwar run --config season.yaml [--root <仓库根>]",
+    usage: "modelwar run --config season.yaml [--root <仓库根>] [--pricing <单价表.json>]",
     summary: "整轮赛季 + 报告",
     provider: "@model-war/runner",
     handler: "runSeason",
@@ -71,7 +71,8 @@ export const COMMANDS: readonly CommandSpec[] = [
   },
   {
     name: "report",
-    usage: "modelwar report [--root <仓库根>] [--model <slug>] [--run-id <本轮标识>] [--json]",
+    usage:
+      "modelwar report [--root <仓库根>] [--model <slug>] [--run-id <本轮标识>] [--pricing <单价表.json>] [--json]",
     summary: "只读归档生成报告",
     provider: "@model-war/runner",
     handler: "runArchiveReport",

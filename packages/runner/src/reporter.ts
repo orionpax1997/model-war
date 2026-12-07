@@ -58,6 +58,7 @@ import {
   type RulesetVersion,
 } from "@model-war/schema";
 import type { RankedEntry, RankPoints } from "./ranker.js";
+import type { PricingTable } from "./cost-estimate.js";
 import {
   percent,
   readArchiveReportOf,
@@ -175,6 +176,13 @@ export type ModelGenerationStat = {
    * `null` 只出现在这一档读不出的占位行（`state: "unreadable"`：连归档都没读出来）。
    */
   readonly costMicroUsd: ReportTotal | null;
+  /**
+   * 按外部单价表算的**估算**成本（整数微美元，四格合计），与 `costMicroUsd` 并列、**不相加**。
+   *
+   * `null` = 跑这一季时没给单价表：那一列整个不出现，不凭空造金额。给了表但模型不在表里 = 同形
+   * 的全空小计（`value` 与 `recordedTotal` 皆 `null`），渲染成「—」：不猜、不拿其他模型的价兜底。
+   */
+  readonly estimatedCostMicroUsd: ReportTotal | null;
 };
 
 /**
@@ -201,6 +209,13 @@ export type SeasonReport = {
    * `report.md` 的那张表与这里**同一份数据**：一套读数、两个面。
    */
   readonly generationStats: readonly ModelGenerationStat[];
+  /**
+   * 这一季报告用的**外部单价表**（估算成本的取证：哪份目录、哪一时点的价）。
+   *
+   * `null` = 跑这一季时没给 `--pricing`：报告不出估算列，不凭空造金额。给了表就把来源与抓取
+   * 时刻记在这里一处，逐档只记命中的条目与四格合计——与归档报告同一个口径。
+   */
+  readonly pricing: { readonly source: string; readonly retrievedAt: string } | null;
   /** gen 侧 `failed-<runId>.json` 的机器可读字段(校验失败名单;由 `readFailureRecords` 读盘填充)。 */
   readonly validationFailures: readonly FailureRecord[];
   /** §8.4 的崩溃 / 超时 / 内存披露(对局问题清单)。 */
@@ -517,6 +532,9 @@ const generationStatOf = (archiveRef: string, report: ArchiveReport): ModelGener
     startedAt: report.shape.startedAt,
     // 金额那一格恒在 `totals` 里（渠道没报 = 同形的全空小计，`value` 为 `null`，不是 0）。
     costMicroUsd: report.totals.costMicroUsd,
+    // 估算只在给了单价表时存在（`report.estimate === null` = 这一跑没给表）：与上面那一格**并列、
+    // 不相加**。两者都是整数微美元，但一个是渠道自报、一个是按目录价重算的估算。
+    estimatedCostMicroUsd: report.estimate === null ? null : report.estimate.costMicroUsd,
   };
 };
 
@@ -539,6 +557,7 @@ const unreadableStatOf = (archiveRef: string): ModelGenerationStat => ({
   cacheHitRate: null,
   startedAt: null,
   costMicroUsd: null,
+  estimatedCostMicroUsd: null,
 });
 
 /**
@@ -550,9 +569,11 @@ const unreadableStatOf = (archiveRef: string): ModelGenerationStat => ({
 export const readGenerationStats = (
   root: string,
   participants: readonly string[],
+  /** 外部单价表：给了就多一列估算（与渠道自报那一列并列，不相加）；不给就没有那一列。 */
+  pricing?: PricingTable,
 ): readonly ModelGenerationStat[] =>
   participants.map((archiveRef) => {
-    const report = readArchiveReportOf(root, archiveRef);
+    const report = readArchiveReportOf(root, archiveRef, pricing);
     return report === null ? unreadableStatOf(archiveRef) : generationStatOf(archiveRef, report);
   });
 
@@ -615,20 +636,36 @@ export const renderReportMarkdown = (input: ReportMarkdownInput): string => {
       "「—」= 这一格没有读数(不补 0);「≈小计(已记轮数/应记轮数)」= 覆盖不全。",
     "",
   );
+  /**
+   * 金额**两列**：渠道自报（按目录价）与按外部单价表算的估算。两种口径分列、不相加：
+   * 「有自报就显示自报」不等于把估算藏起来——并列时估算就是对照值。没给单价表时估算那一列
+   * 整个不出现（不留一列恒空的「—」）。
+   */
+  const pricing = report.pricing;
+  if (pricing !== null)
+    out.push(
+      `> 金额两列口径不同、**不相加**：\`渠道标价\` 是渠道按目录价自报的金额，\`估算\` 是按外部单价表（来源：\`${pricing.source}\`；取得：${pricing.retrievedAt}）逐类计价（未缓存输入 / 缓存读 / 缓存写 / 输出）的估算，与 \`modelwar report --pricing\` 同一份判据。`,
+      "> 估算只算归档里**存在**的收敛记录：失败档、探活与重试的请求不在其中，因此与渠道后台的账单/用量天然存在差额，不据此对账；它也不参与排名、均分与命中率。",
+      "",
+    );
   if (report.generationStats.length === 0) {
     out.push("本节为空:没有可展示的生成侧读数。", "");
   } else {
+    const estimateHeader = pricing === null ? "" : " 估算(微美元) |";
+    const estimateRule = pricing === null ? "" : " ---: |";
     out.push(
-      "| 模型 | 步数 | 墙钟 | 模型请求耗时 | 沙箱耗时 | 输入 | 输出 | 缓存命中率 | 生成起点 | 金额(微美元) |",
+      "| 模型 | 步数 | 墙钟 | 模型请求耗时 | 沙箱耗时 | 输入 | 输出 | 缓存命中率 | 生成起点 | 渠道标价(微美元) |" +
+        estimateHeader,
     );
-    out.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    out.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: |" + estimateRule);
     for (const stat of report.generationStats) {
       out.push(
         `| ${tableCell(stat.model)} | ${stat.steps ?? "—"} | ${stat.sessionWallClockMs ?? "—"} | ` +
           `${renderTotalCell(stat.sendMs)} | ${renderTotalCell(stat.harnessMs)} | ` +
           `${renderTotalCell(stat.input)} | ${renderTotalCell(stat.output)} | ` +
           `${renderHitRateCell(stat.cacheHitRate)} | ${stat.startedAt ?? "未记录"} | ` +
-          `${renderTotalCell(stat.costMicroUsd)} |`,
+          `${renderTotalCell(stat.costMicroUsd)} |` +
+          (pricing === null ? "" : ` ${renderTotalCell(stat.estimatedCostMicroUsd)} |`),
       );
     }
     out.push("");

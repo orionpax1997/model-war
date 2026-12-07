@@ -6,6 +6,7 @@ import type { FailureRecord, ReplayEvent, ReplayLine } from "@model-war/schema";
 import { ReplayReadError } from "@model-war/replay";
 import type { RankPoints } from "./ranker.js";
 import { rankSeason } from "./ranker.js";
+import { parsePricingTable } from "./cost-estimate.js";
 import {
   readFailureRecords,
   readGenerationStats,
@@ -207,6 +208,7 @@ it("renderReportJson 是纯函数:同输入恒同输出、末尾换行且可解�
     ruleset: "v1",
     masterSeed: "seed-1",
     rankPoints: [3, 2, 1, 0] as RankPoints,
+    pricing: null,
     matches: [
       {
         matchId: "c0-arena-s0",
@@ -267,6 +269,7 @@ const emptyReport = (): SeasonReport => ({
   matches: [],
   standings: [],
   generationStats: [],
+  pricing: null,
   validationFailures: [],
   matchIssues: [],
 });
@@ -538,7 +541,7 @@ const dataRowsOf = (markdown: string, header: string): readonly string[] => {
 };
 
 const GENERATION_HEADER =
-  "| 模型 | 步数 | 墙钟 | 模型请求耗时 | 沙箱耗时 | 输入 | 输出 | 缓存命中率 | 生成起点 | 金额(微美元) |";
+  "| 模型 | 步数 | 墙钟 | 模型请求耗时 | 沙箱耗时 | 输入 | 输出 | 缓存命中率 | 生成起点 | 渠道标价(微美元) |";
 
 it("生成侧统计:4 个参赛档各一行,读数与归档报告同一口径(report.json + report.md 同源)", async () => {
   const report = await runAndReadReport(() => 0, agentMetaOf);
@@ -688,6 +691,8 @@ it("生成侧统计:金额只记到部分轮时写≈小计与覆盖轮数（不
     startedAt: "2026-12-06T10:28:58.088Z",
     // 只覆盖 10/12 轮：给部分小计与覆盖轮数，不把不完整的和当成完整的。
     costMicroUsd: { value: null, recordedTotal: 5_412, recordedRounds: 10, expectedRounds: 12 },
+    // 这一季没给单价表：估算那一列整个不出现（不是「估算为 0」）。
+    estimatedCostMicroUsd: null,
   };
   const md = renderReportMarkdown({
     report: { ...emptyReport(), generationStats: [stat] },
@@ -697,6 +702,69 @@ it("生成侧统计:金额只记到部分轮时写≈小计与覆盖轮数（不
   expect(row).toContain("| alpha | 12 | 934221 | 812334 | 121887 | 4211332 | 88123 | 62.3% |");
   expect(row).toContain("2026-12-06T10:28:58.088Z");
   expect(row).toContain("≈5412（已记 10/12 轮）");
+});
+
+/** 一份只给 alpha 的单价表：未缓存输入 1 / 缓存读 0.1 / 输出 5（美元 / 百万 token）。 */
+const PRICING_ALPHA = parsePricingTable({
+  source: "测试目录（示例数字）",
+  retrievedAt: "2026-12-06",
+  currency: "USD",
+  priceUnit: "usd_per_million_tokens",
+  models: { alpha: { input: 1, cacheRead: 0.1, output: 5 } },
+});
+
+it("生成侧统计:给了单价表就多一列估算,与渠道自报并列而不相加", () => {
+  const { root } = buildSeasonRoot((model) => agentMetaOf(model, { costMicroUsdPerRound: 68 }));
+  const stats = readGenerationStats(root, ["archive/alpha/r1"], PRICING_ALPHA);
+  // 每轮：未缓存 400 × 1 + 缓存读 600 × 0.1 + 输出 50 × 5 = 710；三轮全记到才有合计。
+  expect(stats[0]?.estimatedCostMicroUsd).toEqual({
+    value: 2_130,
+    recordedTotal: 2_130,
+    recordedRounds: 3,
+    expectedRounds: 3,
+  });
+  // 渠道自报那一格照旧是它自己的数（68 × 3）：两种口径各在各的字段里。
+  expect(stats[0]?.costMicroUsd?.value).toBe(204);
+
+  const md = renderReportMarkdown({
+    report: {
+      ...emptyReport(),
+      generationStats: stats,
+      pricing: { source: PRICING_ALPHA.source, retrievedAt: PRICING_ALPHA.retrievedAt },
+    },
+    representatives: [],
+  });
+  // 两列并排：自报在左、估算在右，各自是一个数。
+  expect(md).toContain("渠道标价(微美元)");
+  expect(md).toContain("估算(微美元)");
+  expect(md).toContain("| 204 | 2130 |");
+  // 口径写在表前：不相加、不据此对账（失败档 / 探活 / 重试不在归档里）。
+  expect(md).toContain("不相加");
+  expect(md).toContain("失败档、探活与重试的请求不在其中");
+  expect(md).not.toContain("2334");
+});
+
+it("生成侧统计:没给单价表时估算那一列整个不出现(不留一列恒空的占位)", () => {
+  const { root } = buildSeasonRoot((model) => agentMetaOf(model));
+  const stats = readGenerationStats(root, ["archive/alpha/r1"], undefined);
+  expect(stats[0]?.estimatedCostMicroUsd).toBeNull();
+  const md = renderReportMarkdown({
+    report: { ...emptyReport(), generationStats: stats },
+    representatives: [],
+  });
+  expect(md).not.toContain("估算");
+  expect(dataRowsOf(md, GENERATION_HEADER)).toHaveLength(1);
+});
+
+it("readGenerationStats:模型不在单价表里时估算为空(不拿其他模型的价兜底)", () => {
+  const { root } = buildSeasonRoot((model) => agentMetaOf(model));
+  const stats = readGenerationStats(root, ["archive/beta/r1"], PRICING_ALPHA);
+  expect(stats[0]?.estimatedCostMicroUsd).toEqual({
+    value: null,
+    recordedTotal: null,
+    recordedRounds: 0,
+    expectedRounds: 3,
+  });
 });
 
 it("readGenerationStats:读不出的参赛档留占位行,不伪造读数", () => {
