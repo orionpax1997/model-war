@@ -484,12 +484,20 @@ it("冒烟:假端点后端到端跑通一次会话(真网格,有候选即成功�
 /** 死循环惯犯：过得了 tsc 与静态校验，但每 tick 必然触碰事件计数上限。 */
 const HABITUAL_SCRIPT = `function loop() {\n  while (true) {\n  }\n}\n`;
 
+/**
+ * 崩掉的脚本：过得了 tsc 与静态校验，但每 tick 都让 `loop()` 抛出未捕获异常。
+ *
+ * 与上面那份惯犯的区别正是这条用例要钉的东西：**算得慢不判负、崩了才判负**（`rules.md` §8）。
+ */
+const THROWING_SCRIPT = `function loop() {\n  throw new Error("boom");\n}\n`;
+
 it(
-  "试跑拦下惯犯:死循环脚本退出非零,失败记录分类 contract 且诊断含试跑明细",
+  "惯犯不再判死:死循环脚本试跑不拦(超预算只作废那一 tick),零候选仍落失败档",
   { timeout: 120_000 },
   async () => {
-    // 写惯犯脚本 → evaluate(真试跑,满网格照样判拦)。被拦下的一次不产出候选,
-    // 所以这次会话零候选 → 失败档(「失败 = 一个候选都没有」)。
+    // 写惯犯脚本 → evaluate(真试跑,满网格照跑不拦) → done。
+    // 试跑不打回这一版,但及格线会:它一个战斗单位都没造、8 局全垫底且撑不过存活下限。
+    // 于是这次会话仍然零候选 → 失败档(「失败 = 一个候选都没有」),只是拒它的换了人。
     const endpoint = await startFakeEndpoint([
       writeScriptAction("bash", HABITUAL_SCRIPT),
       toolAction("evaluate"),
@@ -498,10 +506,10 @@ it(
     try {
       const root = mkRoot(endpoint.baseUrl);
       const result = await runCli(["gen", "--config", "models.yaml", "--root", root]);
-      // 冻结失败 → 非零退出。网格不再早停：计划里每一场都跑，照样判拦。
+      // 零候选 → 非零退出。走到这里的**不是**试跑:超事件预算只作废那一 tick 的意图,
+      // 整张网格照跑,分数照出。
       expect(result.status, result.stderr).toBe(1);
 
-      // 不建存档目录，只留失败记录（旁证）+ 试跑观测，且记录指明是试跑拦的。
       const slugDir = join(root, "archive", "alpha");
       const names = readdirSync(slugDir);
       const failureName = names.find((name) => name.startsWith("failed-")) as string;
@@ -519,15 +527,25 @@ it(
       expect(record.termination).toBe("done");
       expect(record.steps).toHaveLength(3);
       expect(record.steps[1]?.action.kind).toBe("evaluate");
-      // 那次 evaluate 非零退出（试跑拦下），且**明细在 stdout**（服务的正常输出，不是错误流）。
-      expect(record.steps[1]?.exitCode).not.toBe(0);
-      expect(record.message).toContain("evaluate");
-      // 诊断取自那次 evaluate 的**正常输出**(stdout):服务的 verdict 就是拦下原因。
-      // 只看 `stderr` 会把这条写成空诊断——那是失败档唯一能回答「为什么没成绩」的地方。
-      const diagnostics = record.diagnostics.join("\n");
-      expect(diagnostics).toContain("试跑未通过");
 
-      // 网格真的跑满了一张(拦下是试跑的结论,不是「没跑」)。
+      // ── 新行为就钉在这一行：跑爆预算的脚本试跑**不再**打回 ──
+      //
+      // 旧规则里这一格是非零(「预算触限即拒收」),而那条判据会把新规则拦在试跑阶段:
+      // 现在 evaluate 退出 0,回执里是一次真成绩,不是一句「拦下」。
+      expect(record.steps[1]?.exitCode).toBe(0);
+      const evaluateStdout = record.steps[1]?.stdout ?? "";
+      expect(evaluateStdout).toContain("总分");
+      expect(evaluateStdout).not.toContain("拦下");
+
+      // 拒它的是及格线,不是试跑:理由取自已落盘的逐场事实,并且带支撑数。
+      expect(record.message).toContain("没过及格线");
+      const diagnostics = record.diagnostics.join("\n");
+      expect(diagnostics).toContain("及格线拒收 第 2 步");
+      expect(diagnostics).toContain("都没有造过战斗单位");
+      // 旧判据不再开口:这一版一次都没崩,「试跑未通过」不该出现在任何一处。
+      expect(diagnostics).not.toContain("试跑未通过");
+
+      // 网格真的跑满了一张(结论建立在跑过的读数上,不是「没跑」)。
       const observationsDir = join(workspaceOf(root, record.runId), ".observations");
       expect(readdirSync(observationsDir)).toContain("1.md");
     } finally {
@@ -535,3 +553,39 @@ it(
     }
   },
 );
+
+it("崩了就拦:抛未捕获异常的脚本试跑仍打回,失败档诊断带试跑明细", { timeout: 120_000 }, async () => {
+  // 判负只剩这一条轨(`rules.md` §8),试跑也只在这条轨上打回——所以必须有用例看着它,
+  // 否则「预算轨降级」很容易顺手把「崩了也不拦」一起做出来而没人发现。
+  const endpoint = await startFakeEndpoint([
+    writeScriptAction("bash", THROWING_SCRIPT),
+    toolAction("evaluate"),
+    toolAction("finish"),
+  ]);
+  try {
+    const root = mkRoot(endpoint.baseUrl);
+    const result = await runCli(["gen", "--config", "models.yaml", "--root", root]);
+    expect(result.status, result.stderr).toBe(1);
+
+    const slugDir = join(root, "archive", "alpha");
+    const failureName = readdirSync(slugDir).find((name) => name.startsWith("failed-")) as string;
+    expect(failureName).toBeDefined();
+    const record = JSON.parse(readFileSync(join(slugDir, failureName), "utf8")) as {
+      diagnostics: readonly string[];
+      message: string;
+      steps: readonly { action: { kind: string }; stdout: string; exitCode: number }[];
+    };
+    // 打回发生在试跑:evaluate 非零退出,被拦下的一次不产出候选。
+    expect(record.steps[1]?.action.kind).toBe("evaluate");
+    expect(record.steps[1]?.exitCode).not.toBe(0);
+    // 明细在 **stdout**(服务的正常输出,不是错误流):诊断为空的失败档答不了「为什么没成绩」。
+    // 拦下的话术只有一个出处(`renderBlockedTrip`),所以这里逐字对它的两个特征句。
+    const diagnostics = record.diagnostics.join("\n");
+    expect(diagnostics).toContain("试跑未通过");
+    expect(diagnostics).toContain("抛出了未被吞掉的异常");
+    // 零候选那一路的一句人话:处方是「修掉抛异常的地方」,不是「去跑一次 evaluate」。
+    expect(record.message).toContain("没有产出任何候选");
+  } finally {
+    await endpoint.close();
+  }
+});
