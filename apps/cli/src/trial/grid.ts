@@ -199,8 +199,13 @@ export const runTrialGridSubset = async (
         ? {}
         : { terminalSummary: outcome.terminalSummary }),
       ...(outcome.territoryPeak === undefined ? {} : { territoryPeak: outcome.territoryPeak }),
+      ...(outcome.resourceCurve === undefined ? {} : { resourceCurve: outcome.resourceCurve }),
+      ...(outcome.economyDeadAtTick === undefined
+        ? {}
+        : { economyDeadAtTick: outcome.economyDeadAtTick }),
       actionFacts: {
-        version: 1,
+        // 写侧恒写最新版（v2 = 加兵种分解）；读侧仍要读 v1 的历史行。
+        version: 2,
         scriptSha256,
         seed: match.seed,
         // 座位是每场参数（计划给），不是候选身份：网格里候选四个座位各坐一次。

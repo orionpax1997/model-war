@@ -60,3 +60,43 @@ it("协议适配器对未支持的嵌套关键字和无效约束继续失败安�
   expect(matches("😀")).toBe(true);
   expect(matches("😀😀")).toBe(false);
 });
+
+it("allOf 是合取：每一支都得成立（anyOf 的对偶），条件分支可以并列两条", () => {
+  const matches = compileProtocolSchema({
+    type: "object",
+    additionalProperties: false,
+    required: ["version"],
+    properties: {
+      version: { enum: [1, 2] },
+      // 与共享 Schema 里「version === 2 必有 orders」同形：一个 schema 对象只有一个
+      // if/then/else，两条跨字段条件只能靠 allOf 并列。
+      orders: { type: "integer", minimum: 0 },
+    },
+    allOf: [
+      {
+        if: { properties: { version: { const: 2 } } },
+        // JSON Schema 的条件分支是数据键，不是 Promise 的 thenable 方法。
+        // oxlint-disable-next-line unicorn/no-thenable
+        then: { required: ["orders"] },
+      },
+      {
+        if: { properties: { version: { const: 1 } } },
+        // oxlint-disable-next-line unicorn/no-thenable
+        then: { properties: { orders: { const: 0 } } },
+      },
+    ],
+  });
+  expect(matches({ version: 1 })).toBe(true);
+  expect(matches({ version: 2, orders: 3 })).toBe(true);
+  // 两个分支各自都能单独判假：缺必填、值与版本矛盾。
+  expect(matches({ version: 2 })).toBe(false);
+  expect(matches({ version: 1, orders: 2 })).toBe(false);
+  expect(matches({ version: 3 })).toBe(false);
+});
+
+it("非法 allOf（空数组或非数组）同样失败安全", () => {
+  expect(() => compileProtocolSchema({ allOf: [] })).toThrow("关键字取值未支持");
+  const schema = { allOf: [{ type: "null" }] } as const;
+  Reflect.set(schema.allOf, 0, false);
+  expect(() => compileProtocolSchema(schema)).toThrow("关键字取值未支持");
+});

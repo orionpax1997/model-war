@@ -12,6 +12,10 @@ import {
 } from "./runner/quickjs.js";
 
 import { runMatch, type RunMatchParams } from "./index.js";
+// 效果记录的形状取它的**家**（`processor/action-effects.ts`），不从 `RunMatchParams` 里挖。
+// 写成 inline `type` 而不是 `import type`：`import type` 整句被擦掉，这份**只有类型**的模块就
+// 在依赖图里没有边，`check` 的逐文件探针会把「它改了但没人看」判成确知为零（改一次红一次）。
+import { type ActionEffect } from "./processor/action-effects.js";
 import { stubRunner, type StubStrategy } from "./runner/stub.js";
 
 const ruleset = JSON.parse(
@@ -36,7 +40,7 @@ const players = [0, 1, 2, 3].map((seat) => ({
   archiveRef: `trial/${String(seat)}`,
   seat: seat as 0 | 1 | 2 | 3,
 }));
-type Effect = Parameters<NonNullable<RunMatchParams["actionEffects"]>["record"]>[0];
+type Effect = ActionEffect;
 const play = (options: {
   readonly rules?: Ruleset;
   readonly world?: MapDefinition;
@@ -123,7 +127,8 @@ it("宿主计成功采集/末 tick 交付、占点与订单开始，不把订单
     { seat: 0, kind: "harvestedAmount", amount: 3 },
     { seat: 0, kind: "captureEvents", amount: 1 },
     { seat: 0, kind: "deliveredAmount", amount: 3 },
-    { seat: 0, kind: "productionOrdersStarted", amount: 1 },
+    // 订单带兵种：只记总数读不出「造了二十七个农民」还是「一个兵都没造」。
+    { seat: 0, kind: "productionOrdersStarted", amount: 1, unitType: "worker" },
   ]);
   expect(observed).toEqual(play(options));
   if (observed.outcome.status !== "completed") throw new Error("fixture should complete");

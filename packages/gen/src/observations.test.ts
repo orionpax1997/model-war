@@ -109,7 +109,10 @@ it.each<[string, Record<string, unknown>]>([
   ["其他候选hash", { scriptSha256: "b".repeat(64) }],
   ["错误seed", { seed: match.seed + 1 }],
   ["错误座位", { seat: (match.candidateSeat + 1) % 4 }],
-  ["未知版本", { version: 2 }],
+  // v1 与 v2 都是已知版本；不认识的是 v3。
+  ["未知版本", { version: 3 }],
+  // v2 声称有兵种分解却没写：Schema 的 allOf 条件在读取端也照判。
+  ["v2缺兵种分解", { version: 2 }],
   ["额外诊断字段", { coordinates: [12, 34] }],
   ["负计数", { observedTicks: -1 }],
   ["非整数计数", { observedTicks: 1.5 }],
@@ -155,6 +158,33 @@ it.each<[string, Record<string, unknown>]>([
     }) + "\n",
   );
   expect(() => readTrialObservations(path, candidateHash, plan)).toThrow("行动事实协议");
+});
+
+it("v2 行动事实与新增两栏都读得回来：白名单逐键抄写，不在读取端静默丢掉", () => {
+  const reading = completeActionReading();
+  const actionFacts = {
+    ...reading.actionFacts,
+    version: 2 as const,
+    productionOrders: { worker: 3, melee: 1, ranged: 0, cavalry: 0 },
+  };
+  const withFacts = { ...reading, actionFacts };
+  const row = {
+    ...withFacts,
+    resourceCurve: { min: 2, max: 16, longestStagnationTicks: 4, observedTicks: 11 },
+    economyDeadAtTick: null,
+  };
+  const path = join(actionScratch, "v2-extra-columns.jsonl");
+  writeFileSync(path, JSON.stringify(row) + "\n");
+  // 「写得出、读不回」是这一格最容易犯的错（写侧加了栏而读侧没加，校验全绿、回执永远看不见）。
+  expect(readTrialObservations(path, candidateHash, plan)).toEqual([row]);
+});
+
+it("经济死亡时刻读回来仍是 0：不与「没发生」（null）混成一个值", () => {
+  const reading = completeActionReading();
+  const path = join(actionScratch, "economy-dead-at-zero.jsonl");
+  writeFileSync(path, JSON.stringify({ ...reading, economyDeadAtTick: 0 }) + "\n");
+  const readings = readTrialObservations(path, candidateHash, plan);
+  expect(readings?.[0]?.economyDeadAtTick).toBe(0);
 });
 
 it("不完整事实仍可读，但反馈不把未观测行动写成零或发送部分计数", () => {

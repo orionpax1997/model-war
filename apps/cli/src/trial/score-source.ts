@@ -25,8 +25,9 @@ import {
   type ActionCallCounts,
   type ActionEffects,
   type ActionErrorCounts,
-  type TrialActionFacts,
+  type TrialActionFactsV2,
   type TrialObservationLine,
+  type TrialUnitTable,
 } from "@model-war/schema";
 
 /** 观测所需的最小快照形状（结构类型：引擎的 `Snapshot` 直接满足，不在此 import 引擎）。 */
@@ -92,7 +93,7 @@ export const createScoreSourceTracker = (seat: number): ScoreSourceTracker => {
 
 /** 尚未绑定候选 JS 的逐对局事实；归属由入口用实际已加载字节绑定。 */
 export type TrialActionReading = Omit<
-  TrialActionFacts,
+  TrialActionFactsV2,
   "version" | "scriptSha256" | "seed" | "seat"
 >;
 
@@ -101,6 +102,22 @@ type MutableErrors = {
   -readonly [Name in keyof ActionErrorCounts]: {
     -readonly [Code in keyof ActionErrorCounts[Name]]: number;
   };
+};
+/** 兵种分解的键集与终局单位表同源（四处: 农民 / 近战 / 远程 / 骑兵）。 */
+type MutableProductionOrders = { -readonly [Kind in keyof TrialUnitTable]: number };
+
+/**
+ * 效果出口的结构类型。
+ *
+ * 与 `ScoreSourceSnapshot` 同一条纪律:不 import 引擎,只声明它必需的那几栏。引擎的
+ * `ActionEffect`（联合类型）结构上满足:只有产线订单那一支带 `unitType`。
+ */
+export type RecordedEffect = {
+  readonly seat: number;
+  readonly kind: keyof ActionEffects;
+  readonly amount: number;
+  /** 仅 `productionOrdersStarted` 带:这一单造的兵种。 */
+  readonly unitType?: keyof TrialUnitTable;
 };
 
 /** calls/errors 来自已返回的 runner 载荷，effects 来自独立的宿主结算出口。 */
@@ -121,6 +138,9 @@ export const createActionFactsTracker = (seat: number) => {
     captureEvents: 0,
     productionOrdersStarted: 0,
   };
+  // 订单按兵种分解:与 `effects.productionOrdersStarted` 同一处累加、同一个 `amount`,
+  // 所以两项之和恒等于总数——不另算一份分母。
+  const productionOrders: MutableProductionOrders = { worker: 0, melee: 0, ranged: 0, cavalry: 0 };
   let observedTicks = 0;
   let missingTicks = 0;
   return {
@@ -139,12 +159,13 @@ export const createActionFactsTracker = (seat: number) => {
         }
       }
     },
-    recordEffect: (effect: {
-      readonly seat: number;
-      readonly kind: keyof ActionEffects;
-      readonly amount: number;
-    }): void => {
-      if (effect.seat === seat) effects[effect.kind] += effect.amount;
+    recordEffect: (effect: RecordedEffect): void => {
+      if (effect.seat !== seat) return;
+      effects[effect.kind] += effect.amount;
+      // `unitType` 缺席只可能发生在「不是产线订单」的效果上（引擎侧只有那一支带它）。
+      if (effect.kind === "productionOrdersStarted" && effect.unitType !== undefined) {
+        productionOrders[effect.unitType] += effect.amount;
+      }
     },
     reading: (): TrialActionReading => ({
       complete: missingTicks === 0,
@@ -153,6 +174,7 @@ export const createActionFactsTracker = (seat: number) => {
       calls,
       errors,
       effects,
+      productionOrders,
     }),
   };
 };

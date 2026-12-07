@@ -384,6 +384,37 @@ export const parseTerminalSummary = (
   };
 };
 
+/**
+ * 行动事实的白名单投影。两个版本都原样抄回：v1 只有订单总数，v2 多一栏兵种分解——
+ * 「升号即拒读」在这里不成立（观测行是已归档的事实，见 `TrialActionFacts` 头注）。
+ */
+const actionFactsOf = (facts: TrialActionFacts): TrialActionFacts => {
+  const common = {
+    scriptSha256: facts.scriptSha256,
+    seed: facts.seed,
+    seat: facts.seat,
+    complete: facts.complete,
+    observedTicks: facts.observedTicks,
+    missingTicks: facts.missingTicks,
+    calls: Object.fromEntries(
+      ACTION_API_NAMES.map((name) => [name, facts.calls[name]]),
+    ) as TrialActionFacts["calls"],
+    errors: Object.fromEntries(
+      ACTION_API_NAMES.map((name) => [
+        name,
+        Object.fromEntries(ACTION_ERROR_CODES.map((code) => [code, facts.errors[name][code]])),
+      ]),
+    ) as TrialActionFacts["errors"],
+    effects: Object.fromEntries(
+      ACTION_EFFECT_NAMES.map((name) => [name, facts.effects[name]]),
+    ) as TrialActionFacts["effects"],
+  };
+  // v2 的缺失在读入那道闸就被拒了（`archive-report.ts` 的行动事实校验），这里不再兜底。
+  return facts.version === 2
+    ? { version: 2, ...common, productionOrders: unitsOf(facts.productionOrders) }
+    : { version: 1, ...common };
+};
+
 export type ReportObservationInput = Omit<TrialObservationLine, "terminalSummary"> & {
   readonly terminalSummary?: unknown;
 };
@@ -405,33 +436,34 @@ export const observationEvidenceOf = (
     captures: value.captures,
     noScoreSource: value.noScoreSource,
     ...(summary === undefined ? {} : { terminalSummary: summary }),
-    ...(facts === undefined
+    // 峰值、资源曲线与经济死亡同一条纪律：逐键抄写，不从原观测对象透传。
+    ...(value.territoryPeak === undefined
       ? {}
       : {
-          actionFacts: {
-            version: facts.version,
-            scriptSha256: facts.scriptSha256,
-            seed: facts.seed,
-            seat: facts.seat,
-            complete: facts.complete,
-            observedTicks: facts.observedTicks,
-            missingTicks: facts.missingTicks,
-            calls: Object.fromEntries(
-              ACTION_API_NAMES.map((name) => [name, facts.calls[name]]),
-            ) as TrialActionFacts["calls"],
-            errors: Object.fromEntries(
-              ACTION_API_NAMES.map((name) => [
-                name,
-                Object.fromEntries(
-                  ACTION_ERROR_CODES.map((code) => [code, facts.errors[name][code]]),
-                ),
-              ]),
-            ) as TrialActionFacts["errors"],
-            effects: Object.fromEntries(
-              ACTION_EFFECT_NAMES.map((name) => [name, facts.effects[name]]),
-            ) as TrialActionFacts["effects"],
+          territoryPeak: {
+            bases: value.territoryPeak.bases,
+            resources: value.territoryPeak.resources,
+            baseGain: value.territoryPeak.baseGain,
+            resourceGain: value.territoryPeak.resourceGain,
+            units: value.territoryPeak.units,
+            territoryScore: value.territoryPeak.territoryScore,
+            tick: value.territoryPeak.tick,
           },
         }),
+    ...(value.resourceCurve === undefined
+      ? {}
+      : {
+          resourceCurve: {
+            min: value.resourceCurve.min,
+            max: value.resourceCurve.max,
+            longestStagnationTicks: value.resourceCurve.longestStagnationTicks,
+            observedTicks: value.resourceCurve.observedTicks,
+          },
+        }),
+    ...(Object.hasOwn(value, "economyDeadAtTick")
+      ? { economyDeadAtTick: value.economyDeadAtTick }
+      : {}),
+    ...(facts === undefined ? {} : { actionFacts: actionFactsOf(facts) }),
   };
 };
 
