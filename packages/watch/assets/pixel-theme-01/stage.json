@@ -277,6 +277,56 @@
           "height": 180
         }
       }
+    },
+    "qwen4": {
+      "aliases": ["qwen4", "qwen", "qwen4-max", "tongyi"],
+      "displayName": "Qwen 4 Max",
+      "file": "portraits/qwen4.png",
+      "large": "portraits/qwen4-large.png",
+      "anchor": [47, 179],
+      "width": 98,
+      "height": 180,
+      "poses": {
+        "victory": {
+          "file": "portraits/qwen4-victory.png",
+          "large": "portraits/qwen4-victory-large.png",
+          "anchor": [54, 179],
+          "width": 103,
+          "height": 180
+        },
+        "eliminated": {
+          "file": "portraits/qwen4-eliminated.png",
+          "large": "portraits/qwen4-eliminated-large.png",
+          "anchor": [57, 179],
+          "width": 104,
+          "height": 180
+        }
+      }
+    },
+    "step": {
+      "aliases": ["step", "step-5", "stepfun", "jueyue"],
+      "displayName": "Step 5",
+      "file": "portraits/step.png",
+      "large": "portraits/step-large.png",
+      "anchor": [50, 179],
+      "width": 96,
+      "height": 180,
+      "poses": {
+        "victory": {
+          "file": "portraits/step-victory.png",
+          "large": "portraits/step-victory-large.png",
+          "anchor": [48, 179],
+          "width": 94,
+          "height": 180
+        },
+        "eliminated": {
+          "file": "portraits/step-eliminated.png",
+          "large": "portraits/step-eliminated-large.png",
+          "anchor": [46, 179],
+          "width": 93,
+          "height": 180
+        }
+      }
     }
   },
   "c2": {
