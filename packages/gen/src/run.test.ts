@@ -36,7 +36,7 @@ import { preflightFailureMessage } from "./agent/sandbox/index.js";
 import { fail, stubClient, toolCall, type StubClient } from "./stub-client.js";
 import type { AgentPrompt } from "./agent-prompt.js";
 import { withHostBash, withRealBash } from "./agent/sandbox.fixture.js";
-import { completeGridTrial } from "./trial-grid.fixture.js";
+import { completeGridTrial, fixtureCandidateFacts } from "./trial-grid.fixture.js";
 import { gridPlanFixture } from "./trial-plan.fixture.js";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
@@ -126,6 +126,7 @@ it("顺利路径:一次 evaluate 出成绩就冻结,退出码 0", { timeout: 30_
       evaluateScoring: async () => ({
         score: { totalPoints: 4, averagePoints: 1, countedMatches: 4 },
         matchCount: 4,
+        facts: fixtureCandidateFacts(),
       }),
     }),
   );
@@ -135,6 +136,51 @@ it("顺利路径:一次 evaluate 出成绩就冻结,退出码 0", { timeout: 30_
   expect(entries.some((name) => name.startsWith("failed-"))).toBe(false);
   expect(entries.some((name) => /^\d/u.test(name))).toBe(true);
 });
+
+it(
+  "候选全被及格线拦下:失败档照写(走既有落盘路径),理由能从档案里读出来",
+  { timeout: 30_000 },
+  async () => {
+    const root = writeRoot(modelsYaml(entry("alpha")));
+    const client = clientOf([
+      bashOf(WRITE_SCRIPT(SCRIPT_BODY)),
+      toolOf("evaluate"),
+      toolOf("finish"),
+    ]);
+    const workspaceDir = join(root, "ws");
+    mkdirSync(workspaceDir, { recursive: true });
+    const code = await withRealBash(workspaceDir, () =>
+      runGeneration({
+        root,
+        configPath: "models.yaml",
+        createClient: () => client,
+        agentPrompt: PROMPT,
+        workspaceDir,
+        maxSteps: 3,
+        // 八局全部秒崩:候选能评出成绩,但过不了及格线。
+        trial: completeGridTrial({ profile: { survivalTicks: 110 } }),
+        trialPlan: () => gridPlanFixture(),
+      }),
+    );
+    // 单模型没交出可用候选 → 这一批记失败(退出码 1),但**不抛错**:整批正常收尾。
+    expect(code).toBe(1);
+    const entries = readdirSync(join(root, "archive/alpha"));
+    const failed = entries.find((name) => name.startsWith("failed-"));
+    expect(failed).toBeDefined();
+    // 没有冻档目录:拒收之后不进档案。
+    expect(entries.some((name) => /^\d/u.test(name))).toBe(false);
+    const record = JSON.parse(readFileSync(join(root, "archive/alpha", failed!), "utf8")) as {
+      classification: string;
+      message: string;
+      diagnostics: readonly string[];
+    };
+    // 形状不新开一类:与「零候选」同一条分类与同一条文件。
+    expect(record.classification).toBe("contract");
+    expect(record.message).toContain("没过及格线");
+    expect(record.diagnostics.join("\n")).toContain("及格线拒收");
+    expect(record.diagnostics.join("\n")).toContain("撑不到");
+  },
+);
 
 it("沙箱起不来就整批失败:一个会话都不启动,报错带三种已知成因", async () => {
   // ADR-0033「执行器启动时先自证…失败即 fail-closed,任务直接失败,不回落宿主进程」。
@@ -242,6 +288,7 @@ it("一批两模型一败一成:退出码非零,但成功那个照旧冻结", { 
       evaluateScoring: async () => ({
         score: { totalPoints: 4, averagePoints: 1, countedMatches: 4 },
         matchCount: 4,
+        facts: fixtureCandidateFacts(),
       }),
     }),
   );
