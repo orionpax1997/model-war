@@ -34,6 +34,11 @@ it("本地模型与赛季配置不入库", () => {
   expect(isIgnored("season.example.yaml")).toBe(false);
 });
 
+it("娱乐条线配置不入库:一期一个文件,模板在库", () => {
+  expect(isIgnored("showcase-2026-12-07-ep01.yaml")).toBe(true);
+  expect(isIgnored("showcase.example.yaml")).toBe(false);
+});
+
 it("本地冻结档案不入库:archive/ 下的新产物被忽略", () => {
   expect(isIgnored("archive/.gitkeep")).toBe(true);
   expect(isIgnored("archive/openai/gpt-x/run-0001/script.ts")).toBe(true);

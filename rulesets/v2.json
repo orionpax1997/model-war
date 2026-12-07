@@ -1,5 +1,5 @@
 {
-  "tickLimit": 600,
+  "tickLimit": 1200,
   "captureTicks": 10,
   "initialResources": 16,
   "harvestRate": 1,

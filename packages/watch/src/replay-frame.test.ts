@@ -16,8 +16,10 @@ import type { ReplayMetaLine, ReplayTickLine } from "@model-war/replay";
 
 import {
   assignSeatColors,
+  colorDistance,
   colorOfSeat,
   familyOf,
+  FALLBACK_COLORS,
   findMapByHash,
   KNOWN_COLORS,
   MapLookupError,
@@ -160,6 +162,64 @@ it("模型族:厂商前缀归一,版本尾巴不影响判据", () => {
   expect(familyOf("deepseek-v4.1-flash")).toBe("deepseek");
   expect(familyOf("anthropic/claude-sonnet")).toBe("claude");
   expect(familyOf("gpt-6-luna")).toBe("gpt");
+  expect(familyOf("qwen4-max")).toBe("qwen4");
+  expect(familyOf("step-5")).toBe("step");
+});
+
+/**
+ * 阵营色表的三条判据。
+ *
+ * 「谁有固定色」:固定色只留给「品牌色唯一」的族,其余一律走 `FALLBACK_COLORS`。这不是
+ * 遗漏—— qwen4 / glm / step 三家官方色全在蓝区,曾经各定过一支,现场渲出来是场上三团
+ * 分不出的蓝,已摧回。所以这里反过来钉:这几家**不许**出现在固定色表里。
+ *
+ * 「分不分得开」:固定色**不参与** `MIN_HUE_GAP` 那套间隔检查(那个只给备用量),
+ * 所以两个相近的固定色会一直糊下去。用加权 RGB 距离兜住下限:现有最小的一对
+ * (陶土色对 MiniMax 洋红)是 41111,而「智谱主色 `#3859ff` 对 DeepSeek 蓝」只有 2293——
+ * 正是这条要拦的形状。
+ *
+ * 「备用池也得让着固定色」:池子是死的、固定色也是死的,两边撞了只能靠运行时滤,
+ * 那会白白弄少可用色。所以直接钉表:`FALLBACK_COLORS` 每色与每个固定色都要拉开。
+ * 这条与常量 `MIN_SEAT_DISTANCE` 是同一个数,改一边就得改另一边。
+ */
+it("固定色只给品牌色唯一的族:minimax 在,qwen4/glm/step 走备用池", () => {
+  expect(KNOWN_COLORS[familyOf("minimax-m4")]).toBeDefined();
+  for (const slug of ["qwen4-max", "glm-5.4", "step-5"]) {
+    expect(KNOWN_COLORS[familyOf(slug)], slug).toBeUndefined();
+  }
+});
+
+it("固定阵营色两两分得开", () => {
+  const colors = [...new Set(Object.values(KNOWN_COLORS))];
+  for (let at = 0; at < colors.length; at += 1) {
+    for (let other = at + 1; other < colors.length; other += 1) {
+      const left = colors[at] ?? "";
+      const right = colors[other] ?? "";
+      expect(colorDistance(left, right), `${left} 与 ${right} 太近`).toBeGreaterThanOrEqual(20000);
+    }
+  }
+});
+
+it("备用池每色都与固定色拉得开", () => {
+  for (const fallback of FALLBACK_COLORS) {
+    for (const [family, known] of Object.entries(KNOWN_COLORS)) {
+      expect(
+        colorDistance(fallback, known),
+        `${fallback} 与固定色 ${family}(${known}) 太近`,
+      ).toBeGreaterThanOrEqual(20000);
+    }
+  }
+});
+
+it("备用池内部也不留近似色", () => {
+  const colors = [...FALLBACK_COLORS];
+  for (let at = 0; at < colors.length; at += 1) {
+    for (let other = at + 1; other < colors.length; other += 1) {
+      const left = colors[at] ?? "";
+      const right = colors[other] ?? "";
+      expect(colorDistance(left, right), `${left} 与 ${right} 太近`).toBeGreaterThanOrEqual(20000);
+    }
+  }
 });
 
 it("死者属主:从上一 tick 找回(这一帧单位已经不在表里)", () => {

@@ -78,27 +78,77 @@ export type SeatView = {
 /**
  * 观众对少数模型有固定颜色联想,这些颜色**只按模型族**发,不按座位。
  * 其余座位从 `FALLBACK_COLORS` 里取——不是任意 RGB,而是能在草地上分辨、彼此隔开的一组。
+ *
+ * 这张表故意长得很慢,**只收「品牌色唯一」的族**:厂商只有一种颜色,观众才对应得上人。
+ * qwen4 / glm / step 曾经各定过一支,现场渲出来是场上三团分不出的蓝——三家的官方色全挤在
+ * 蓝区(230°邻域),而它们又总同场。已摧回:它们走备用池拿随机色,随机色至少与本场其他
+ * 座位色拉得开(见 `MIN_SEAT_DISTANCE`),比一个认不出的「品牌色」强。
+ *
+ * 取值取厂商**官方品牌色**,不取立绘里的近似色:
+ *
+ * - `deepseek` `#4d6bfe` DeepSeek 蓝(各家色卡里它唯一的品牌色)
+ * - `claude` / `anthropic` `#d97757` Anthropic 陶土色
+ * - `minimax` `#e2167e` MiniMax 品牌色 1(洋红)。品牌书主推的渐变是珊瑚红,洋红是
+ *   它的姊妹色——两者放一起会糊,只取洋红
+ *
+ * 阶跃星辰的官方形象是**浅蓝发 + 白裙黑外套 + 方块**,不是它官网那支 Azure Radiance;
+ * 但这也说明它的颜色联想不像 DeepSeek 蓝那样唯一,所以不入表。
  */
 export const KNOWN_COLORS: Readonly<Record<string, string>> = {
   deepseek: "#4d6bfe",
   claude: "#d97757",
   anthropic: "#d97757",
+  minimax: "#e2167e",
 };
 
-/** 备用阵营色:亮度与色相都拉开,保证两个座位在地图上分得清。 */
+/**
+ * 备用阵营色:亮度与色相都拉开,保证两个座位在地图上分得清。
+ *
+ * 这张表也得让着 `KNOWN_COLORS`:池里的色是死的、固定色也是死的,两边撞了就只能靠
+ * 运行时过滤,那会白白弄少可用色。以前池里有 `#e852a0`(与 minimax 洋红只差 5°)、
+ * `#e04c50`(与 claude 陶土同色相)、`#ee931b`(与陶土差 19°),已全换掉。
+ *
+ * 池**内**也不留近似色:八个色里会有「黄 40° 与黄 54°」这种对子,单看距离能过闸,
+ * 渲出来却是两家一样的黄。所以收到六个色、色相环上隔开(0/40/86/142/174/271),
+ * 两两最小 redmean 是 24653。测试里两条都钉着:池内两两、池对固定色。
+ */
 export const FALLBACK_COLORS = [
+  "#b91c1c",
   "#ffc857",
-  "#e852a0",
+  "#4d7c0f",
+  "#22c55e",
   "#007c70",
   "#9c62d2",
-  "#e04c50",
-  "#7053a5",
-  "#ee931b",
-  "#007ca5",
 ] as const;
 
 /** 两个阵营色的色相最小间隔。低于它两个座位在草地上会糊成一片。 */
 const MIN_HUE_GAP = 0.12;
+
+/** 加权 RGB 距离(redmean,全整数)。阵营色「分不分得开」的尺子:闸值比较不需要开方。 */
+export const colorDistance = (left: string, right: string): number => {
+  const channels = (hex: string): readonly number[] => [
+    Number.parseInt(hex.slice(1, 3), 16),
+    Number.parseInt(hex.slice(3, 5), 16),
+    Number.parseInt(hex.slice(5, 7), 16),
+  ];
+  const [r1 = 0, g1 = 0, b1 = 0] = channels(left);
+  const [r2 = 0, g2 = 0, b2 = 0] = channels(right);
+  const mean = (r1 + r2) >> 1;
+  const dr = r1 - r2;
+  const dg = g1 - g2;
+  const db = b1 - b2;
+  return (((512 + mean) * dr * dr) >> 8) + 4 * dg * dg + (((767 - mean) * db * db) >> 8);
+};
+
+/**
+ * 两个座位色还要拉开到这么远(redmean)。与 `MIN_HUE_GAP` 分工不同:色相管「看着就是
+ * 同一个颜色」,距离管「同色相、深浅差一大截也一样像同一家」。
+ *
+ * 取 20000 的依据:固定色之间最小的一对(claude 陶土对 minimax 洋红)是 41111,而备用池
+ * 里与某个固定色最像的三个是 `#e04c50` 7640 / `#ee931b` 12002 / `#e852a0` 16933——
+ * 这三个都不该与那个固定色同场;次一个 `#9c62d2` 20556 过关。
+ */
+const MIN_SEAT_DISTANCE = 20000;
 
 /** 模型名 → 模型族(`deepseek-v4.1-flash` → `deepseek`)。族是固定色的判据。 */
 export const familyOf = (model: string): string =>
@@ -121,7 +171,10 @@ const hueOf = (color: string): number => {
  * 本局四个座位的颜色。
  *
  * 判据是「同一个回放重渲一次,颜色完全相同」:洗牌用的种子取自 `meta.seed`,不取随机数、
- * 不看渲染时间。有固定色的模型先占,其余从备用色里挑第一个与已占色相都拉开的。
+ * 不看渲染时间。有固定色的模型先占,其余从备用色里挑第一个与已占色**色相与距离都**拉开的。
+ *
+ * 备用池也要让着固定色:池子里 `#e852a0` 与 minimax 的洋红只差 5° 色相,不拦的话
+ * 「minimax + 抽到这支的选手」会在场上变成两家粉红。
  *
  * 为什么不按座位号写死四色:换一局就换一批选手,而「座位 0 永远是粉红」没有任何含义。
  */
@@ -151,12 +204,26 @@ export const assignSeatColors = (
   const apart = (color: string): boolean =>
     [...used].every((taken) => {
       const gap = Math.abs(hueOf(color) - hueOf(taken));
-      return Math.min(gap, 1 - gap) >= MIN_HUE_GAP;
+      return (
+        Math.min(gap, 1 - gap) >= MIN_HUE_GAP && colorDistance(color, taken) >= MIN_SEAT_DISTANCE
+      );
     });
+  /** 与已占色最近的那一个的距离。 */
+  const clearanceOf = (color: string): number =>
+    Math.min(...[...used].map((taken) => colorDistance(color, taken)));
   players.forEach((_player, seat) => {
     if (chosen.has(seat)) return;
     const index = spare.findIndex(apart);
-    const color = index >= 0 ? spare[index] : spare[0];
+    // 挑不满时宁可退到「离已占色最远的那个」,也不退回池子头部随便拿一个:头部那个
+    // 可能正好是最难分的。这个兼底只在固定色占了多席、可用色真不够时才会走到。
+    const color =
+      index >= 0
+        ? spare[index]
+        : spare.reduce<string | undefined>(
+            (best, candidate) =>
+              best === undefined || clearanceOf(candidate) > clearanceOf(best) ? candidate : best,
+            undefined,
+          );
     if (color === undefined) return;
     chosen.set(seat, color);
     used.add(color);

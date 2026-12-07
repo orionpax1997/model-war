@@ -1,0 +1,48 @@
+# 娱乐条线(showcase)配置模板 —— 复制成 `showcase-<期号>.yaml` 再改。
+#
+# 与排名线(`season.yaml`)是两条互不相干的线:这份配置跑出来的对局**不进任何榜单**,
+# `outputDir` 独立,排名线读不到它。两条线共享的只有 `archive/` 的冻结档案、`maps/` 的地图池
+# 和 `rulesets/` 的规则版本——名册与地图都从这里现取,不在本文件里复制第二份。
+#
+# 一期 ≈ 24 局 ≈ 2 分钟。想多要素材就换 `masterSeed` 再跑一批(同目录重跑即续跑)。
+# 想把某一局剪成视频:`modelwar render runs/<dir>/matches/<对局>/replay.jsonl -o renders/<名>.mp4`。
+# 挑值得剪的局:`python3 scripts/rank-matches.py runs/<dir>`。
+
+# 本期种子。换一期就换这个名字——它决定全部对局的地图与座位。
+masterSeed: "2026-12-07-ep01"
+
+ruleset: v2
+
+concurrency: 8
+
+# 名次积分表,固定 4 项。娱乐线的分数只用于报告表,不参与任何排名。
+rankPoints:
+  - 3
+  - 2
+  - 1
+  - 0
+
+# 地图池,引用 `maps/` 下的 slug。硬约束是 `M × K ≡ 0 (mod 4)`:座位轮换要均摊,
+# 否则同一条脚本会在这个批次里多吃或少吃一个先手位。
+# 6 张 × 4 种子 = 24 局 ✓。
+maps:
+  - corridor-split
+  - fortress-core
+  - open-clash
+  - cross-cut
+  - ring-road
+  - pillars
+
+seeds: 4
+
+# 独立输出目录。与排名线的 `runs/<赛季>` 分开,是「两条线互不干扰」这句话的落点。
+outputDir: runs/showcase-example
+
+# 指定要看的模型,各填 `archive/<slug>/<runId>`。**至少 4 个**(四方对局),
+# 多于 4 个时每 4 个一轮枚举 —— 娱乐线通常只挑 4 个,多了剪不过来。
+# 选档提示:优先取当前赛季排名靠前、且互相能打起来的;全 0 分的档在素材里只是背景板。
+participants:
+  - archive/qwen4-max/2026-12-06T10-32-48-649Z
+  - archive/minimax-m4/2026-12-06T10-46-04-002Z
+  - archive/glm-5.4/2026-12-06T10-28-58-088Z
+  - archive/step-5/2026-12-07T02-39-44-425Z

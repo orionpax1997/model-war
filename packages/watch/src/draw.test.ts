@@ -286,6 +286,13 @@ const troops = (at: number, shift = 0): ReplayTickLine => {
 };
 
 /** 某单位脚下那一小块里出现过多少种颜色。地面上只有两三种绿,剪影自己是多档的。 */
+/**
+ * 逐像素数「一个格子上到底画出了多少种颜色」。
+ *
+ * 纵向只数到脚点**上方 12 像素**:脚下一带是阵营色底光,它是渐变,会扫出一串与色值
+ * 相关的档位（同一个兵换阵营色,底光给的色调数不同）。那条判据看的是剪影本身,
+ * 把底光算进去就不再是「衣裳换了颜色」而是「两种阵营色渐变出了几种中间色」。
+ */
 const colorsAround = (
   surface: Surface,
   cell: readonly [number, number],
@@ -295,7 +302,7 @@ const colorsAround = (
   const x0 = (cell[0] + 103) * 2;
   const y0 = (cell[1] + 2) * 2;
   const seen = new Set<string>();
-  for (let y = y0 - radius.y; y <= y0 + 2; y += 1) {
+  for (let y = y0 - radius.y; y <= y0 - 12; y += 1) {
     for (let x = x0 - radius.x; x <= x0 + radius.x; x += 1) {
       const at = (y * FRAME_WIDTH + x) * 4;
       if ((data[at + 3] ?? 0) <= 127) continue;

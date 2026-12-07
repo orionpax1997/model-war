@@ -72,7 +72,7 @@ export const SANDBOX_ROOTFS_FILES = [
  * 门禁证明「现算 == 这里写的」。它是「模型看见的世界还是不是那份字节」的唯一判据。
  */
 export const SANDBOX_ROOTFS_TREE_HASH =
-  "f04c2aff38efb9378b361d049779b29ea3bca2ae045167d8f9a186577e44eece";
+  "12a24182361fcf50fcffff0b091a3ec0101685a74bdfc035030196a176306f8d";
 
 /** 被挂载的两个顶层目录:沙箱里的 `/bin` 与 `/contract`。 */
 export const SANDBOX_ROOTFS_BIN_DIR = "bin";
