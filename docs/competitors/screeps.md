@@ -436,7 +436,7 @@ spawn.spawnCreep(...)  ─────►     intents['spawnCreep'][spawn.id] = 
 | modding | ✅(`mods.json` + config EventEmitter) | ❌ v0 不计划 |
 | 客户端 | Steam 内嵌 Chrome + PixiJS | **CLI ASCII 回放**(v0);视频内容生产在 v0 外 |
 | 确定性 | 不需要(MMO 持久化,接受 drift) | **必须可复算**(手段见 [hld §4.6](../hld.md)) |
-| 评分 | leaderboard / GCL | **名次积分制为主**(细则见 [hld §8.2](../hld.md)) |
+| 评分 | leaderboard / GCL | **强度主榜(拟合 + 区间)为主**,名次积分作参考列(细则见 [hld §8.2](../hld.md)) |
 | 取分机制 | 玩家自治(没机制) | **领土/资源/经济复合**,四方对称 |
 
 > 关键启示:Screeps 证明了 **"JavaScript + intent 模式 + sandbox + 持久化世界"** 在工程上能撑住一个 9 年仍在运营的商业产品。但 Screeps 的工程重心在"**规模化分布式**"(40 台 dedicated server、Mongo sharding、cross-shard portal),这与 model-war v0 的"**离线评测工具**"形态完全不同。

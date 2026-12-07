@@ -54,10 +54,12 @@ it("有效局数等于该参赛者出现的对局数", () => {
   );
 });
 
-it("任意名次组合都不产出 elo 字段", () => {
+it("任意名次组合都不产出 elo / 强度字段(名次积分的行只记积分)", () => {
   fc.assert(
     fc.property(matchesArb, (matches) => {
-      expect(JSON.stringify(rankSeason(matches, { players }))).not.toContain("elo");
+      const serialized = JSON.stringify(rankSeason(matches, { players }));
+      expect(serialized).not.toContain("elo");
+      expect(serialized).not.toContain("strength");
     }),
   );
 });
