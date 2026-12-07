@@ -9,6 +9,8 @@ type ProtocolSchema = {
   readonly const?: unknown;
   readonly enum?: readonly (string | number | boolean | null)[];
   readonly anyOf?: readonly ProtocolSchema[];
+  /** 同时成立的一组子 schema；`trial-observation.ts` 用它并列两条跨字段条件。 */
+  readonly allOf?: readonly ProtocolSchema[];
   readonly items?: ProtocolSchema;
   readonly minItems?: number;
   readonly maxItems?: number;
@@ -32,6 +34,7 @@ const supportedKeywords = new Set([
   "const",
   "enum",
   "anyOf",
+  "allOf",
   "items",
   "minItems",
   "maxItems",
@@ -71,6 +74,7 @@ export const compileProtocolSchema = (schema: ProtocolSchema): ((value: unknown)
             (typeof value === "number" && Number.isFinite(value)),
         ))) ||
     (schema.anyOf !== undefined && (!Array.isArray(schema.anyOf) || schema.anyOf.length === 0)) ||
+    (schema.allOf !== undefined && (!Array.isArray(schema.allOf) || schema.allOf.length === 0)) ||
     [schema.minItems, schema.maxItems, schema.minLength, schema.maxLength].some(
       (value) => value !== undefined && (!Number.isSafeInteger(value) || value < 0),
     ) ||
@@ -95,6 +99,7 @@ export const compileProtocolSchema = (schema: ProtocolSchema): ((value: unknown)
   const pattern = schema.pattern === undefined ? undefined : new RegExp(schema.pattern);
   const itemMatches = schema.items === undefined ? undefined : compileProtocolSchema(schema.items);
   const alternatives = schema.anyOf?.map((child) => compileProtocolSchema(child));
+  const conjuncts = schema.allOf?.map((child) => compileProtocolSchema(child));
   const condition = schema.if === undefined ? undefined : compileProtocolSchema(schema.if);
   const onTrue = schema.then === undefined ? undefined : compileProtocolSchema(schema.then);
   const onFalse = schema.else === undefined ? undefined : compileProtocolSchema(schema.else);
@@ -102,6 +107,8 @@ export const compileProtocolSchema = (schema: ProtocolSchema): ((value: unknown)
     if (Object.hasOwn(schema, "const") && value !== schema.const) return false;
     if (schema.enum !== undefined && !schema.enum.some((entry) => entry === value)) return false;
     if (alternatives !== undefined && !alternatives.some((matches) => matches(value))) return false;
+    // allOf = 每一支都得成立（anyOf 的合取版）。
+    if (conjuncts !== undefined && !conjuncts.every((matches) => matches(value))) return false;
     if (schema.type === "null" && value !== null) return false;
     if (schema.type === "array" && !Array.isArray(value)) return false;
     if (Array.isArray(value)) {

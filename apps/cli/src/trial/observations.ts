@@ -32,6 +32,7 @@ import { renameSync, rmSync, writeFileSync } from "node:fs";
 export type { TrialObservationLine } from "@model-war/schema";
 import type {
   TrialObservationLine,
+  TrialResourceCurve,
   TrialTerminalSummary,
   TrialTerminalPlayer,
   TrialTerritoryPeak,
@@ -80,6 +81,18 @@ const territoryPeakOf = (peak: TrialTerritoryPeak): TrialTerritoryPeak => ({
   tick: peak.tick,
 });
 
+/**
+ * 资源曲线的白名单投影：逐键抄一遍，不 `...` 展开（与 `territoryPeakOf` 同一条纪律）。
+ *
+ * `economyDeadAtTick` 不需要投影函数：它就是一个 `number | null`，写不进去额外形状。
+ */
+const resourceCurveOf = (curve: TrialResourceCurve): TrialResourceCurve => ({
+  min: curve.min,
+  max: curve.max,
+  longestStagnationTicks: curve.longestStagnationTicks,
+  observedTicks: curve.observedTicks,
+});
+
 /** 白名单投影逐层关闭额外键，不把宿主内部状态作为观测发布。 */
 const terminalSummaryOf = (summary: TrialTerminalSummary): TrialTerminalSummary => ({
   version: summary.version,
@@ -122,6 +135,13 @@ export const trialObservationLines = (
       ...(reading.territoryPeak === undefined
         ? {}
         : { territoryPeak: territoryPeakOf(reading.territoryPeak) }),
+      ...(reading.resourceCurve === undefined
+        ? {}
+        : { resourceCurve: resourceCurveOf(reading.resourceCurve) }),
+      // `null`（本局没发生）也是一个值，只有「整栏缺失」（作废场）才不写。
+      ...(reading.economyDeadAtTick === undefined
+        ? {}
+        : { economyDeadAtTick: reading.economyDeadAtTick }),
     }),
   );
 

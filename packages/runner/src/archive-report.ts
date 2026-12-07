@@ -888,11 +888,13 @@ const cacheHitRateOf = (usage: ReportUsage): number | null => {
   return pair === null ? null : pair.read / pair.input;
 };
 
-// zod 的 JSON Schema 适配暂不支持 if/then/else；完整性关系在读入时检查。
+// zod 的 JSON Schema 适配暂不支持 if/then/else 与 allOf；完整性关系（`complete` 与
+// `missingTicks`、`version` 与 `productionOrders`）在读入时检查。
 // 其余形状（含可选属性、嵌套闭合键和计数范围）均来自共享真源。
+const CONDITIONAL_SCHEMA_KEYS = new Set(["if", "then", "else", "allOf"]);
 const actionFactsShape = Object.fromEntries(
   Object.entries(TRIAL_OBSERVATION_JSON_SCHEMA.properties.actionFacts).filter(
-    ([key]) => key !== "if" && key !== "then" && key !== "else",
+    ([key]) => !CONDITIONAL_SCHEMA_KEYS.has(key),
   ),
 );
 const observationSchema = z.fromJSONSchema(
@@ -1046,6 +1048,9 @@ const observationsOf = (
           facts.seed !== expected.seed ||
           // 座位是每场参数：v1 历史档候选恒 0 号位，v2 网格档逐场由计划给。
           facts.seat !== expected.candidateSeat ||
+          // v2 必带兵种分解。共享 Schema 用 `allOf` 表达这条版本关系，而 zod 那条路把条件
+          // 分支整片丢掉了（见 `actionFactsShape`），所以在这里补判一次。
+          (facts.version === 2 && !Object.hasOwn(facts, "productionOrders")) ||
           ACTION_API_NAMES.some(
             (name) =>
               (facts.observedTicks === 0 && facts.calls[name] > 0) ||
@@ -1053,7 +1058,7 @@ const observationsOf = (
                 facts.calls[name],
           ))
       )
-        throw new Error("行动事实完整性、错误计数或 seed 归属不合法");
+        throw new Error("行动事实完整性、错误计数、版本分解或 seed 归属不合法");
       if (
         facts !== undefined &&
         options.scriptSha256 !== undefined &&
@@ -1080,7 +1085,7 @@ const observationsOf = (
             "观测行形状不合法",
             "观测对局下标不属于试跑计划",
             "观测行缺少可核对的种子、座位或四座身份",
-            "行动事实完整性、错误计数或 seed 归属不合法",
+            "行动事实完整性、错误计数、版本分解或 seed 归属不合法",
             "行动事实与 meta 编译 JS hash 不一致",
             "对局下标重复",
             "noScoreSource 与读数矛盾",

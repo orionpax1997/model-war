@@ -493,6 +493,80 @@ it("部分观测拒计坏行、重复下标和矛盾 noScoreSource；已读对�
   ]);
 });
 
+/** 行动事实 v2 的一份合法夹具：零调用、零错误，订单两项同源。 */
+const actionFactsV2 = (productionOrders: Record<string, number>) => {
+  const names = ["move", "moveTo", "attack", "harvest", "transfer", "spawnUnit"];
+  const codes = [
+    "ERR_NOT_ENOUGH_RESOURCES",
+    "ERR_INVALID_UNIT",
+    "ERR_NOT_OWNER",
+    "ERR_OUT_OF_RANGE",
+    "ERR_INVALID_TARGET",
+    "ERR_INVALID_SITE",
+    "ERR_BAD_ARGS",
+  ];
+  const total = Object.values(productionOrders).reduce((sum, count) => sum + count, 0);
+  return {
+    version: 2,
+    scriptSha256: "a".repeat(64),
+    seed: 101,
+    seat: 0,
+    complete: true,
+    observedTicks: 2,
+    missingTicks: 0,
+    calls: Object.fromEntries(names.map((name) => [name, 0])),
+    errors: Object.fromEntries(
+      names.map((name) => [name, Object.fromEntries(codes.map((code) => [code, 0]))]),
+    ),
+    effects: {
+      movedSteps: 0,
+      harvestedAmount: 0,
+      deliveredAmount: 0,
+      captureEvents: 0,
+      productionOrdersStarted: total,
+    },
+    productionOrders,
+  };
+};
+
+it("重建接受新栏：兵种分解、资源曲线与经济死亡原样进读数，不被白名单丢掉", () => {
+  const root = rootOf();
+  writeRecord(root, "success", [{ round: 1 }]);
+  const row = {
+    matchIndex: 0,
+    delivered: 0,
+    captures: 0,
+    noScoreSource: true,
+    actionFacts: actionFactsV2({ worker: 2, melee: 0, ranged: 0, cavalry: 0 }),
+    resourceCurve: { min: 4, max: 16, longestStagnationTicks: 3, observedTicks: 9 },
+    // 「没发生」写 null：报告必须原样带回，不能写成 0 也不能丢。
+    economyDeadAtTick: null,
+  };
+  writeFileSync(join(root, "archive/alpha/observed-r1.jsonl"), `${JSON.stringify(row)}\n`);
+  expect(readArchiveReports(root)).toMatchObject([
+    { observations: { state: "recorded", observedMatches: 1, readings: [row] } },
+  ]);
+});
+
+it("行动事实 v2 缺兵种分解被拒：共享 Schema 的条件分支在 zod 那条路上丢了，这里补判", () => {
+  const root = rootOf();
+  writeRecord(root, "success", [{ round: 1 }]);
+  const facts: Record<string, unknown> = actionFactsV2({});
+  delete facts["productionOrders"];
+  const row = { matchIndex: 0, delivered: 0, captures: 0, noScoreSource: true, actionFacts: facts };
+  writeFileSync(join(root, "archive/alpha/observed-r1.jsonl"), `${JSON.stringify(row)}\n`);
+  expect(readArchiveReports(root)).toMatchObject([
+    {
+      observations: {
+        state: "partial",
+        observedMatches: 0,
+        readings: [],
+        issues: [{ line: 1, reason: "行动事实完整性、错误计数、版本分解或 seed 归属不合法" }],
+      },
+    },
+  ]);
+});
+
 it("只读 report CLI 从同一归档公共 seam 输出 JSON，--model 只读指定模型", async () => {
   const root = rootOf();
   writeRecord(root, "success", [

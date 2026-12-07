@@ -77,9 +77,8 @@ export const ACTION_EFFECT_NAMES = [
 type ActionEffectName = (typeof ACTION_EFFECT_NAMES)[number];
 export type ActionEffects = Readonly<Record<ActionEffectName, number>>;
 
-/** 一场候选座位的行动事实；所有计数都是非负安全整数。 */
-export type TrialActionFacts = {
-  readonly version: 1;
+/** 两个版本共有的那几栏；计数都是非负安全整数。只在这里拼版本，不对外单列。 */
+type TrialActionFactsCommon = {
   readonly scriptSha256: string;
   readonly seed: number;
   /** 候选在本场坐哪（`0..3`）。座位是每场的参数，不是候选身份；期望值由计划给。 */
@@ -94,12 +93,68 @@ export type TrialActionFacts = {
   readonly effects: ActionEffects;
 };
 
+/**
+ * 一场候选座位的行动事实。**两个版本并存**：读侧要能读历史行，写侧只写最新的那一版。
+ *
+ * ── 为什么 v1 不能被「升号即拒读」掉 ──
+ *
+ * 试跑计划（`TrialPlan`）升版本时可以按版本拒读，因为计划只是**输入**、重跑一次就有了。
+ * 观测行不是:它是**已归档的事实**,旧赛季的档案与被冻结的候选一起留在盘上,重算不出来
+ * （当时的规则集、当时的对手字节都变了）。所以这一格的版本不是「拒读线」而是「有没有这一栏」:
+ * v1 = 只有 `productionOrdersStarted` 总数,v2 = 再加按兵种分解的 `productionOrders`。
+ *
+ * `productionOrders` 四项之和恒等于 `effects.productionOrdersStarted`——两者在写侧
+ * （`createActionFactsTracker`）同一处累加、同一个 `amount`，读侧不重算也不得各记一份。
+ */
+export type TrialActionFacts =
+  | ({ readonly version: 1 } & TrialActionFactsCommon)
+  | ({
+      readonly version: 2;
+      /** 实际开始的产线订单按兵种分解，四个兵种各一栏。 */
+      readonly productionOrders: TrialUnitTable;
+    } & TrialActionFactsCommon);
+
+/** 写侧恒写这一版；读侧两类都要接受（见 `TrialActionFacts` 头注）。 */
+export type TrialActionFactsV2 = Extract<TrialActionFacts, { readonly version: 2 }>;
+
 /** 终局场上未销毁单位的数量/造价表；造价取当局 ruleset，不包含在建订单。 */
 export type TrialUnitTable = {
   readonly worker: number;
   readonly melee: number;
   readonly ranged: number;
   readonly cavalry: number;
+};
+
+/**
+ * 一局里候选座位的**资源曲线摘要**：逐 tick 采 `players[seat].resources` 之后压成的四个数。
+ *
+ * ── 为什么不只给终局资源 ──
+ *
+ * 「钱花不出去」与「从头到尾没钱」在终局读数里同形（都是很小的数），而下一版该改的东西相反:
+ * 前者要把产能接上（造兵、扩点），后者要先解决收入（采集、交付）。
+ * 最低与最高分开给，两条曲线就分得开:全程贴着 0 是后者，一路攒到上限又不花是前者。
+ *
+ * ── 「最长停滞」量的是哪一段 ──
+ *
+ * `longestStagnationTicks` = 相邻两次采样读数相同的最长**连续**次数。采样是每 tick 一次
+ * （步 0 的 `setSnapshot`），所以这个数就是「最长有连续多少 tick 没有变化」——它不区分
+ * 「采满了没花」与「采都没采」（后者的资源也不变），要分清看 `min` 与 `max` 是不是同一个数。
+ *
+ * ── `observedTicks` 为什么必须一起给 ──
+ *
+ * 采样窗口是「候选座位还活着、还被调度」的那些 tick（`step0-dispatch` 淘汰后不再调它），
+ * 于是同一句「最长停滞 3 tick」在 8 tick 的短局与 600 tick 的长局里含义不同。给窗口长度，
+ * 读者才知道这个数该按什么尺度读。整场一帧都没采到时**整栏缺席**，不补零。
+ */
+export type TrialResourceCurve = {
+  /** 采样窗口内的最低资源读数。 */
+  readonly min: number;
+  /** 采样窗口内的最高资源读数。 */
+  readonly max: number;
+  /** 相邻两次采样读数相同的最长连续次数（= 最长连续多少 tick 没有变化）。 */
+  readonly longestStagnationTicks: number;
+  /** 采样到的帧数（= 候选座位被调度的 tick 数）。 */
+  readonly observedTicks: number;
 };
 
 /** 四方按 seat 顺序记录；候选身份恒为 `candidate`，其余是本场座位上的脚本 id（计划给）。 */
@@ -202,6 +257,24 @@ export type TrialObservationLine = {
    * （理由见 `TrialTerritoryPeak` 的头注），这一栏就是补那个区分的。
    */
   readonly territoryPeak?: TrialTerritoryPeak;
+  /**
+   * 候选座位的资源曲线摘要（只记候选，与 `actionFacts` 同一条纪律）。
+   *
+   * 缺席 = 整场一帧快照都没采到（不补零）。采样窗口到候选座位最后一次被调度为止，
+   * 窗口多长看 `TrialResourceCurve.observedTicks`——作废场也可能带着这个窗口的一截，
+   * 所以「作废」不等于「这一栏不在」。
+   */
+  readonly resourceCurve?: TrialResourceCurve;
+  /**
+   * 候选座位的经济死亡时刻（`economy-dead` 事件发的那一 tick；每席每局至多一条）。
+   *
+   * **缺席 ≠ `null`**：缺席 = 未知（作废场连终局都没有，无从得知），`null` = 这一局确实没发生。
+   * 「没发生」与「第 0 tick 发生」必须分得开，所以「没有」不能写成 `0`，也不能写成缺席。
+   *
+   * 它读的是 `finalState.economyDeadAtTick`（引擎的闩）——那个时刻是引擎判定的，
+   * 试跑不自己重算一遍 `isEconomyDead`。
+   */
+  readonly economyDeadAtTick?: number | null;
 };
 
 const COUNT_JSON_SCHEMA = {
@@ -219,6 +292,18 @@ const UNIT_TABLE_JSON_SCHEMA = {
     melee: COUNT_JSON_SCHEMA,
     ranged: COUNT_JSON_SCHEMA,
     cavalry: COUNT_JSON_SCHEMA,
+  },
+} as const;
+const RESOURCE_CURVE_JSON_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["min", "max", "longestStagnationTicks", "observedTicks"],
+  properties: {
+    min: COUNT_JSON_SCHEMA,
+    max: COUNT_JSON_SCHEMA,
+    longestStagnationTicks: COUNT_JSON_SCHEMA,
+    // 采样窗口至少一帧：候选座位每局至少在 tick 0 被调度一次，零帧只能是作废场（整栏缺席）。
+    observedTicks: POSITIVE_COUNT_JSON_SCHEMA,
   },
 } as const;
 const TERMINAL_PLAYER_JSON_SCHEMA = {
@@ -341,6 +426,8 @@ export const TRIAL_OBSERVATION_JSON_SCHEMA = {
         tick: { type: "integer", minimum: 0 },
       },
     },
+    resourceCurve: RESOURCE_CURVE_JSON_SCHEMA,
+    economyDeadAtTick: { anyOf: [COUNT_JSON_SCHEMA, { type: "null" }] },
     actionFacts: {
       type: "object",
       additionalProperties: false,
@@ -357,7 +444,9 @@ export const TRIAL_OBSERVATION_JSON_SCHEMA = {
         "effects",
       ],
       properties: {
-        version: { const: 1 },
+        // v1 = 只有 `productionOrdersStarted` 总数（历史行）；v2 = 再加兵种分解。
+        // 两个版本并存，理由见 `TrialActionFacts` 头注：观测行是已归档的事实，不能按版本拒读。
+        version: { enum: [1, 2] },
         scriptSha256: { type: "string", pattern: "^[0-9a-f]{64}$" },
         seed: COUNT_JSON_SCHEMA,
         seat: { type: "integer", minimum: 0, maximum: 3 },
@@ -402,12 +491,28 @@ export const TRIAL_OBSERVATION_JSON_SCHEMA = {
             productionOrdersStarted: COUNT_JSON_SCHEMA,
           },
         },
+        // 只有 v2 有这一栏（下面的 allOf 第二条把它绑在 version 上）。
+        productionOrders: UNIT_TABLE_JSON_SCHEMA,
       },
-      if: { properties: { missingTicks: { const: 0 } } },
-      // JSON Schema 的条件分支是数据键，不是 Promise 的 thenable 方法。
-      // oxlint-disable-next-line unicorn/no-thenable
-      then: { properties: { complete: { const: true } } },
-      else: { properties: { complete: { const: false } } },
+      // 两条跨字段条件用 allOf 并列：一个 schema 对象只能有一个 if/then/else，
+      // 而「complete ⟺ missingTicks === 0」与「version === 2 ⟹ 有 productionOrders」
+      // 是两件互不相干的事。
+      allOf: [
+        {
+          if: { properties: { missingTicks: { const: 0 } } },
+          // JSON Schema 的条件分支是数据键，不是 Promise 的 thenable 方法。
+          // oxlint-disable-next-line unicorn/no-thenable
+          then: { properties: { complete: { const: true } } },
+          else: { properties: { complete: { const: false } } },
+        },
+        {
+          if: { properties: { version: { const: 2 } } },
+          // v2 必带分解。反方向（v1 不得凭空长出这一栏）由 TypeScript 侧兜住:
+          // 写侧只写 v2，v1 只可能来自历史行，而历史行里没有这个键。
+          // oxlint-disable-next-line unicorn/no-thenable
+          then: { required: ["productionOrders"] },
+        },
+      ],
     },
   },
 } as const;

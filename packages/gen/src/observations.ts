@@ -189,6 +189,7 @@ export const readTrialObservations = (
       // 峰值也走白名单逐键抄写:少抄一栏就是「写得出、读不回」——落盘里有、
       // 回执与观测文件却看不见,而校验不会报错(那一栏只是不在输出里)。
       const peak = reading.territoryPeak;
+      const curve = reading.resourceCurve;
       return {
         matchIndex,
         delivered,
@@ -209,6 +210,20 @@ export const readTrialObservations = (
                 tick: peak.tick,
               },
             }),
+        // 资源曲线与经济死亡同一条纪律：不逐键抄回去就会「写得出、读不回」。
+        ...(curve === undefined
+          ? {}
+          : {
+              resourceCurve: {
+                min: curve.min,
+                max: curve.max,
+                longestStagnationTicks: curve.longestStagnationTicks,
+                observedTicks: curve.observedTicks,
+              },
+            }),
+        ...(reading.economyDeadAtTick === undefined
+          ? {}
+          : { economyDeadAtTick: reading.economyDeadAtTick }),
       };
     });
 };
