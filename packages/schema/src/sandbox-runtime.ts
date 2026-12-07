@@ -41,4 +41,4 @@ export const QUICKJS_WASI_WASM_PATH = "node_modules/quickjs-wasi/quickjs.wasm";
  * 改产物后跑 `pnpm run build:runtime` 重算并手写回这里,门禁负责证明两者一致。
  */
 export const SANDBOX_RUNTIME_HASH =
-  "011cdc90975d2eb555b1a788c4810cc7a7bbeb974e0a3dd41689c8d948b82f30";
+  "2d98f3c42c717326cc56b2f4f497f73ed4e462b98920e148c57a3273ffdcf51e";

@@ -27,9 +27,10 @@
  * - `uncaughtException`(唯一一条计异常轨,常量住在 `runner/index.ts` 的
  *   `UNCAUGHT_EXCEPTION_TRACK`)→ 落一条 `count-exception-tick` 变更,累加该座位的
  *   `exceptionTicks`;
- * - 三条预算键(事件 / API / 内存判罚线)→ **只留观测,不写状态**:该座位本 tick 的意图已经
- *   在执行器侧置空,这就是全部后果。超预算不该共用「脚本崩了」的死刑——一个写得慢但能打的
- *   脚本应该变弱,而不是三 tick 后被判负。
+ * - 三条预算键(事件 / API / 内存判罚线)→ **只留观测,不写异常计数**:该座位本 tick 的意图
+ *   已经在执行器侧置空,这就是全部后果。除此还落一条 `mark-budget-truncation`——它不是判罚,
+ *   而是「上一 tick 被截断」这个**读数**的记忆:脚本下一 tick 靠两个只答自己的查询读到它
+ *   (见 `runner/index.ts` 的 `LastTickBudget`),读到的份只有自己那一段。
  *
  * 另外两类观测(墙钟软限 / 内存压力)原样转发给观测出口(缺席即静默丢弃)。淘汰不在本层:
  * 它落在步 5 的既有淘汰变更上。
@@ -119,7 +120,10 @@ export const step0Dispatch: Step = (context) => {
       continue;
     }
     const runner = runnerOf(context, seat);
-    runner.setSnapshot(snapshot);
+    // 交进 guest 的「上一 tick 预算读数」只有截断那一栏——用量由执行器自己量(它才拿得到
+    // 事件计数)。取 strictly 上一 tick:上一 tick 没被截断就是 false,不把“更早被截断过”读成
+    // “上一 tick 被截断了”。第 0 tick 的 `state.tick - 1` 是 -1,而那一栏恒为 `null`。
+    runner.setSnapshot(snapshot, { truncated: state.truncatedAtTick[seat] === state.tick - 1 });
     const output = runner.drainIntents();
     // 观测在缝上**不重判阈值**:每条 `tripped` 按轨名分两条路——只有未捕获异常落成
     // `count-exception-tick`(唯一写入口),三条预算键只留观测、不写状态(见文件头注)。
@@ -132,6 +136,14 @@ export const step0Dispatch: Step = (context) => {
             seat,
             count: 1,
             track: observation.track,
+          });
+        } else {
+          // 预算三轨:不累加异常,只记下「这一 tick 该座位的意图被作废了」这个时刻。
+          // 它不改任何结算结果,只让下一 tick 的脚本读得到——一条读数,不是一条判决。
+          state = apply(state, context.ruleset.raw, {
+            kind: "mark-budget-truncation",
+            seat,
+            tick: state.tick,
           });
         }
         // 预算三轨的 `tripped` 也进观测文件:它是那一 tick 被截断的取证读数(match 层的问题清单

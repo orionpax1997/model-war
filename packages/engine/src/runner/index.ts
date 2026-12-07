@@ -206,6 +206,34 @@ export type ObservationSink = {
 };
 
 /**
+ * 上一 tick 的预算读数:**随下一 tick 的快照一起交进 guest** 的那一份。
+ *
+ * ── 为什么搭 `setSnapshot` 而不新开一次桥或一个方法 ──
+ *
+ * 脚本要在 `loop()` 里读到它,而 `loop()` 之前宿主与 guest 之间只有这一次调用(hld §4.5)。
+ * 新开一条「取读数」的桥会多一次跨边界调用、且把「哪一 tick 的读数」变成一件靠调用时机隐式
+ * 成立的事;搭在同一份载荷上,「这一 tick 的 `loop()` 读到的是上一 tick 的读数」由**载体**
+ * 保证,不由纪律保证。桥的**个数**没变(仍是那两个),变的是回来那一份载荷的栏数。
+ *
+ * ── 两栏为什么一栏由引擎给、一栏由执行器填 ──
+ *
+ * `truncated` 是**引擎裁决**的事实(步 0 按轨名分轨、落进状态的 `truncatedAtTick`),执行器
+ * 不该自己再判一次;`events` 是**执行器量到**的读数(事件计数器住宿主闭包,外面拿不到),
+ * 引擎不该替它填。所以两栏在同一条载荷上,来源各一处。
+ *
+ * ── 缺席 ≠ 零 ──
+ *
+ * `lastTick` 缺席 = 这是第 0 tick,还没有上一 tick;`events` 缺席 = 那一 tick 没量到事件计数
+ * (本轨未启用)。补 0 会把「没量」写成「用了 0」——与 `PeakUsage` 同一条纪律。
+ */
+export type LastTickBudget = {
+  /** 上一 tick 该席位的**全部**意图是否被一条预算轨(事件 / API 调用 / 内存判罚线)作废。 */
+  readonly truncated: boolean;
+  /** 上一 tick 的控制流事件计数读数与那条轨的上限。缺席 = 本轨未启用,那一 tick 没有读数。 */
+  readonly events?: { readonly used: number; readonly limit: number };
+};
+
+/**
  * 一个座位的一个执行器。**这就是缝的全部**:两个方法,中间没有任何表示。
  *
  * 两个方法的签名就是 hld §4.5 那两次桥调用的签名,不多一栏(没有 `load` / `dispose` / `turn`)。
@@ -213,8 +241,13 @@ export type ObservationSink = {
  * 「这一步该不该调它」要由调用方记着的地方。建 VM 与释放归组装层,缝上不持生命周期。
  */
 export type SeatRunner = {
-  /** 把这一 tick 的只读快照交给执行器。快照下 tick 全部作废,对象身份不跨 tick 保证。 */
-  readonly setSnapshot: (snapshot: Snapshot) => void;
+  /**
+   * 把这一 tick 的只读快照交给执行器。快照下 tick 全部作废,对象身份不跨 tick 保证。
+   *
+   * `lastTick` 是与快照同一次交进去的上一 tick 预算读数(见 `LastTickBudget`)。**可选**:桩执行器
+   * 与单 tick 探针没有这条事实,缺席即「上一 tick 没被截断、也没有读数」——那是第 0 tick 的形态。
+   */
+  readonly setSnapshot: (snapshot: Snapshot, lastTick?: LastTickBudget) => void;
   /**
    * 交回这一 tick 的 intents 与观测。**空数组也是一种合法交回**(这一 tick 什么都不做)。
    * 观测搭同一次载荷回来,不另开一条查询方法(理由见 `ObservationKind` 的注释)。

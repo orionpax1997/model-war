@@ -156,6 +156,7 @@ const makeState = (): GameState => ({
   eliminatedAtTick: [null, null, null, null],
   firstContactTick: null,
   economyDeadAtTick: [null, null, null, null],
+  truncatedAtTick: [null, null, null, null],
 });
 
 /** 三份基准脚本的目录名。 */

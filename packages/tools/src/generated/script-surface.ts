@@ -32,6 +32,8 @@ export const SANDBOX_INJECTED_API_SYMBOLS: readonly string[] = [
   "getRange",
   "getTerrainAt",
   "findPath",
+  "getLastTickTruncated",
+  "getLastTickEventBudget",
   "move",
   "moveTo",
   "attack",

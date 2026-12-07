@@ -191,6 +191,7 @@ const stateOf = ({ units, sites, resources }: StateParts): GameState => ({
   // 非 null:首触事件不参与本文件的任何命题,把它钉成「已发生」免得它挤进状态变化。
   firstContactTick: 0,
   economyDeadAtTick: [null, null, null, null],
+  truncatedAtTick: [null, null, null, null],
 });
 
 /** 一条不变量违规。规则 id 给断言认,细节给人读。 */

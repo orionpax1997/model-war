@@ -105,6 +105,7 @@ const makeState = (units: readonly Unit[], sites: readonly Site[], tick = 0): Ga
   eliminatedAtTick: [null, null, null, null],
   firstContactTick: null,
   economyDeadAtTick: [null, null, null, null],
+  truncatedAtTick: [null, null, null, null],
 });
 
 const SINK = { write: () => {} };

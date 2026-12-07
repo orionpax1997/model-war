@@ -150,9 +150,10 @@ export const createProbeSeat = async (options: ProbeSeatOptions): Promise<ProbeS
   const readings: ProbeTickReading[] = [];
 
   const runner: SeatRunner = {
-    setSnapshot: (snapshot) => {
+    setSnapshot: (snapshot, lastTick) => {
       currentTick = snapshot.tick;
-      session.setSnapshot(snapshot);
+      // 探针与真执行器同构:读数也随快照进去(截断那一栏由调用方给,量到的用量由 session 补)。
+      session.setSnapshot(snapshot, lastTick);
     },
     drainIntents: (): RunnerOutput => {
       session.beginTick();

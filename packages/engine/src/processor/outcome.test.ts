@@ -109,6 +109,7 @@ const makeState = (parts: {
   firstContactTick: 0,
   // 经济死亡的闩:默认四席都没发过,免得干扰步 5 的事件断言。
   economyDeadAtTick: [null, null, null, null],
+  truncatedAtTick: [null, null, null, null],
 });
 
 const idleRunner = () => stubRunner(() => []);

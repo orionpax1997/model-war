@@ -270,7 +270,7 @@ function loop() {
 
 **API 表**
 
-**查询函数**——只读本 tick 的快照副本,不改引擎状态。
+**查询函数**——只读本 tick 的快照副本或上一 tick 的预算读数,不改引擎状态。
 
 | 函数 | 签名 | 一句语义 |
 | --- | --- | --- |
@@ -280,6 +280,8 @@ function loop() {
 | `getRange` | `getRange(ax: number, ay: number, bx: number, by: number): number` | 两点间 Chebyshev 距离;射程心算要读它算出来的那个数值。 |
 | `getTerrainAt` | `getTerrainAt(x: number, y: number): "plain" \| "wall" \| "out"` | 某格地形(`plain`/`wall`/`out`);绕墙寻路之前先读它。 |
 | `findPath` | `findPath(sx: number, sy: number, tx: number, ty: number): { readonly x: number; readonly y: number }[] \| null` | 寻路路径是一串坐标点,读得到的就是值;它计入 API 调用预算,而预算值不归这张表。 |
+| `getLastTickTruncated` | `getLastTickTruncated(): boolean` | 上一 tick 的 `loop()` 是不是被预算截断了(本 tick 全部意图作废);读它是一个布尔,不读快照。 |
+| `getLastTickEventBudget` | `getLastTickEventBudget(): { readonly used: number; readonly limit: number } \| null` | 上一 tick 的控制流事件计数读数与上限(`{ used, limit }`,没有读数时为 `null`);读它就能自己决定降不降频。 |
 
 **动作函数**——收集一条意图 + 参数界检查,不直写引擎。
 

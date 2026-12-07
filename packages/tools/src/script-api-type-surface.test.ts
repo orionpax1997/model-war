@@ -90,19 +90,19 @@ const surface = (): ReturnType<typeof readScriptApiDeclarations> =>
     readFileSync(`${repoRoot}${SCRIPT_API_DECLARATION}`, "utf8"),
   );
 
-// ── 对齐:符号表与声明面 22 条逐条,不多不少 ─────────────────────────────────
+// ── 对齐:符号表与声明面 24 条逐条,不多不少 ─────────────────────────────────
 
 /**
- * **声明面声明的值名 = 注入面符号表那 22 个,逐条同序,不多不少。**
+ * **声明面声明的值名 = 注入面符号表那 24 个,逐条同序,不多不少。**
  *
  * 「不多」这一向由它守住:声明里多声明一个全局值,就多了一个注入面不知道、而脚本调得到的名字——
  * 症状是编译器放行、沙箱里没有,正是这份声明要消灭的那种失败。「不少」那一向由下面那条编译探针守。
  *
  * 反例:往声明里加一条 `declare const fly: "fly";`,本条立刻红。
  */
-it("声明面声明的值名与注入面符号表逐条对齐,22 个不多不少", () => {
+it("声明面声明的值名与注入面符号表逐条对齐,24 个不多不少", () => {
   expect([...surface().valueNames]).toEqual([...SANDBOX_INJECTED_API_SYMBOLS]);
-  expect(SANDBOX_INJECTED_API_SYMBOLS.length, "符号表被改了,数目先对一遍再说").toBe(22);
+  expect(SANDBOX_INJECTED_API_SYMBOLS.length, "符号表被改了,数目先对一遍再说").toBe(24);
 });
 
 /**
@@ -127,15 +127,15 @@ ${typeNames.map((name, at) => `type Probe${String(at)} = ${name};`).join("\n")}
   expect(result.output, `声明里的类型名有引用不到的:\n${result.output}`).toBe("");
 });
 
-// ── 正例:22 个名字全部可调,快照字段全部可读 ─────────────────────────────────
+// ── 正例:24 个名字全部可调,快照字段全部可读 ─────────────────────────────────
 
 /**
- * **注入面那 22 个名字逐个被脚本引用一次,零诊断。**
+ * **注入面那 24 个名字逐个被脚本引用一次,零诊断。**
  *
  * 探针的源码由符号表生成,不另抄一份名单:抄一份就多一处「清单忘了跟上」的地方,而症状是
  * 「声明少了一个名字」这件事静静过去。这条与上面那条一起把「不多不少」两个方向都钉住。
  */
-it("注入面那 22 个名字逐个可引用,零诊断", () => {
+it("注入面那 24 个名字逐个可引用,零诊断", () => {
   const names = SANDBOX_INJECTED_API_SYMBOLS;
   const probe = `function loop(): void {
   const seen: unknown[] = [

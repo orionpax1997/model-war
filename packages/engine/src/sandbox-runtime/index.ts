@@ -58,7 +58,7 @@
  */
 
 import type { Ruleset } from "@model-war/replay";
-import type { ActionTickFacts } from "../runner/index.js";
+import type { ActionTickFacts, LastTickBudget } from "../runner/index.js";
 
 import { findPath as findPathInTerrain, type Point } from "../pathfinding/find-path.js";
 import {
@@ -125,6 +125,17 @@ const rules: VerdictRules | null =
 
 /** 本 tick 的只读快照。`null` = 宿主还没交过。 */
 let snapshot: Snapshot | null = null;
+
+/**
+ * 上一 tick 的预算读数,随 `__setSnapshot` 的第二栏进来。`null` = 还没有上一 tick(第 0 tick)。
+ *
+ * ── 为什么它住在这里而不是快照里 ──
+ *
+ * 快照是 `GameState` 的深拷贝,而「上一 tick 被截断」是**引擎的记账**(`GameState.truncatedAtTick`,
+ * 与 `eliminatedAtTick` 同列),不进快照——快照进回放,加栏会改回放形状(理由见
+ * `world/state.ts` 那一栏的注释)。所以它走**同一次桥的第二栏**:既不进快照,也不新开一个名字。
+ */
+let lastTickBudget: LastTickBudget | null = null;
 
 /** 本 tick 已收集、待 `__drainIntents()` 交回的意图。每 tick 由 `__setSnapshot` 清空。 */
 let pending: Intent[] = [];
@@ -212,8 +223,9 @@ const world = (): Snapshot => snapshot ?? EMPTY;
 // 它们在脚本执行**之前**被宿主从全局删掉,但本闭包仍持有它们,所以宿主仍能经函数 handle 调用。
 // 删桥是纵深防御的第二层,不是判罚手段:删掉之后脚本引用它们只是一次普通 `ReferenceError`。
 
-guest[HOST_BRIDGE_SET_SNAPSHOT] = (next: Snapshot): void => {
+guest[HOST_BRIDGE_SET_SNAPSHOT] = (next: Snapshot, lastTick?: LastTickBudget): void => {
   snapshot = next;
+  lastTickBudget = lastTick ?? null;
   pending = [];
   apiCalls = 0;
   actionCalls = { move: 0, moveTo: 0, attack: 0, harvest: 0, transfer: 0, spawnUnit: 0 };
@@ -281,7 +293,7 @@ guest[HOST_BRIDGE_DRAIN_INTENTS] = (): DrainResult => {
   return { intents: drained, apiCalls, actionFacts: { calls: actionCalls, errors: actionErrors } };
 };
 
-// ── 查询函数:只读本 tick 的快照副本,不改引擎状态 ────────────────────────────
+// ── 查询函数:只读本 tick 的快照副本或上一 tick 的预算读数,不改引擎状态 ──────────
 
 guest.getTick = (): number => {
   apiCalls += 1;
@@ -334,6 +346,24 @@ guest.getObjectsByType = (
 guest.getRange = (ax: number, ay: number, bx: number, by: number): number => {
   apiCalls += 1;
   return Math.max(Math.abs(ax - bx), Math.abs(ay - by));
+};
+
+// ── 上一 tick 的预算读数:只答调用者自己 ─────────────────────────────────────
+//
+// 两个查询都不收参数,读的是宿主随本 tick 快照交进来的那一栏。它只描述**本 VM 这个座位**
+// 上一 tick 的读数:宿主按座位各交一份,所以「读到别人的用量」在这条路上不可构造——
+// 不是靠判据拦着,是根本没有第二个座位的数可读。也正因为如此,这两条不进 `Player` 形状:
+// 那是冻结的契约面(四栏),加一栏会静默把它塞进脚本可见面。
+
+guest.getLastTickTruncated = (): boolean => {
+  apiCalls += 1;
+  return lastTickBudget !== null && lastTickBudget.truncated;
+};
+
+guest.getLastTickEventBudget = (): { readonly used: number; readonly limit: number } | null => {
+  apiCalls += 1;
+  const events = lastTickBudget?.events;
+  return events === undefined ? null : { used: events.used, limit: events.limit };
 };
 
 guest.getTerrainAt = (x: number, y: number): "plain" | "wall" | "out" => {

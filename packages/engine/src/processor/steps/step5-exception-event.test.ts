@@ -55,6 +55,7 @@ const makeState = (withBases: boolean): GameState => ({
   eliminatedAtTick: [null, null, null, null],
   firstContactTick: null,
   economyDeadAtTick: [null, null, null, null],
+  truncatedAtTick: [null, null, null, null],
 });
 
 /** 每 tick 交回一条「未捕获异常」观测的座位(模拟每 tick 都崩的脚本,不跑真 VM)。 */

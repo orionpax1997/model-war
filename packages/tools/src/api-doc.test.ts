@@ -49,7 +49,7 @@ const CONTRACT_TAG = "api-v2";
 const API_DOC = resolve(import.meta.dirname, `../../../docs/rules-v2/api.md`);
 const TYPE_FACE = resolve(import.meta.dirname, "../../../", SCRIPT_API_DECLARATION);
 
-/** 符号表里的 22 个名字,以及那一档的错误码。**投影**而来,与生成器取的是同一份数据。 */
+/** 符号表里的 24 个名字,以及那一档的错误码。**投影**而来,与生成器取的是同一份数据。 */
 const SYMBOLS: readonly string[] = SANDBOX_INJECTED_API_SYMBOL_CATALOG.map((e) => e.symbol);
 const ERROR_CODES: readonly string[] = SANDBOX_INJECTED_API_SYMBOL_CATALOG.filter(
   (entry) => entry.kind === "error-code",
