@@ -1,11 +1,15 @@
 /**
- * 陪练池装载：把「三份钉死的身份」解析成**盘上真实字节**，并逐份钉住内容摘要。
+ * 陪练池装载：把「四份钉死的身份」解析成**盘上真实字节**，并逐份钉住内容摘要。
  *
- * ── 池子是哪三份 ──
+ * ── 池子是哪四份 ──
  *
  * 榜单侧的 `TRIAL_SPARRING_LADDER`（钉死的模型 slug + 冻结存档运行标识 + 期望摘要，来源
- * `runs/2026-11-02T04-53-46-815Z`）。三份就是全部对手：榜首 / 中位 / 末位。名字固定，与
- * 「正在给谁生成」无关。
+ * `runs/2026-11-02T04-53-46-815Z` 的强弱序）。四份就是全部对手：榜首 / 次强 / 次弱 / 末位。
+ * 名字固定，与「正在给谁生成」无关。
+ *
+ * 每场只坐其中三份（候选 + 三份 = 四个座位），四种三选一组合各跑一遭。选哪三份是计划的事
+ * （见 `@model-war/schema` 的 `TRIAL_SPARRING_ROLE_ORDER` 与 runner 的 `buildTrialPlan`），
+ * 装载这边只管把四份都解析出来；任何一份缺失/摘要不符即拒绝整池。
  *
  * ── 为什么不再有「在位」那一份 ──
  *
@@ -16,7 +20,7 @@
  * 「这 32 场是它跑出来的」这句话在本机之外无法复核。所以对手集合改成只有钉死的那三份。
  *
  * 「模型首次生成、尚无冻结存档」这个分支也一并消失：没有存档不再是任何一格的前提条件，
- * 于是没有代位档、没有 `#substitute` 来源后缀——三份钉死身份对谁都一样。
+ * 于是没有代位档、没有 `#substitute` 来源后缀——四份钉死身份对谁都一样。
  *
  * ── 摘要为什么现算，为什么不信记录 ──
  *
@@ -50,7 +54,8 @@ const sha256Hex = (bytes: Buffer): string => createHash("sha256").update(bytes).
 
 const ROLE_LABELS: Record<TrialSparringLadderRole, string> = {
   top: "榜首",
-  mid: "中位",
+  upper: "次强",
+  lower: "次弱",
   last: "末位",
 };
 
@@ -60,8 +65,8 @@ export const sparringSourceOf = (slug: string, runId: string): string => `archiv
 /**
  * 计划里的对手 id：**角色限定**的 `<role>:<slug>`。
  *
- * 候选模型自己可能就是榜首/中位/末位之一（给 `claude-opus-5-5` 生成时，候选与榜首是同一个
- * 模型的两份字节），裸 slug 会让计划里两份脚本撞名。角色限定把「哪一份」与「谁」分开：
+ * 候选模型自己可能就是四份之一（给 `deepseek-v4.1-flash` 生成时，候选与次强那一份是同一
+ * 个模型的两份字节），裸 slug 会让计划里两份脚本撞名。角色限定把「哪一份」与「谁」分开：
  * 同一 slug 允许按角色重复出现，而 `role` 仍单列。座位表（`seats`）引用这个 id。
  */
 export const sparringScriptIdOf = (role: TrialSparringLadderRole, slug: string): string =>
@@ -86,7 +91,7 @@ export type LoadedSparringScript = {
   readonly path: string;
 };
 
-/** 装载好的陪练池：顺序恒为 榜首 → 中位 → 末位。 */
+/** 装载好的陪练池：顺序恒为 榜首 → 次强 → 次弱 → 末位。 */
 export type SparringPool = {
   readonly scripts: readonly LoadedSparringScript[];
 };
@@ -95,7 +100,7 @@ export type LoadSparringPoolResult =
   | { readonly ok: true; readonly pool: SparringPool }
   | { readonly ok: false; readonly reason: string };
 
-/** 计划要的那一格：三份陪练的身份（不含源码），可直接喂 `buildTrialPlan` 的 `scripts`。 */
+/** 计划要的那一格：四份陪练的身份（不含源码），可直接喂 `buildTrialPlan` 的 `scripts`。 */
 export const sparringPoolScriptsOf = (pool: SparringPool): readonly TrialPlanScript[] =>
   pool.scripts.map((entry) => entry.script);
 
@@ -173,7 +178,7 @@ const readPinnedScript = (options: {
 /**
  * 装载陪练池：按 role 解析到 `archive/<slug>/<runId>/script.js`，现算内容摘要并校验。
  *
- * 交回的 `scripts` 顺序恒为 榜首 → 中位 → 末位；任何一份失败即整池拒绝
+ * 交回的 `scripts` 顺序恒为 榜首 → 次强 → 次弱 → 末位；任何一份失败即整池拒绝
  * （`{ok:false, reason}`，理由指名是哪一份、期望与实际的摘要各是什么）。
  */
 export const loadSparringPool = (options: LoadSparringPoolOptions): LoadSparringPoolResult => {

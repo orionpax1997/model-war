@@ -45,8 +45,8 @@ import {
   EVALUATE_CALL_LIMIT,
   PROBE_CALL_LIMIT,
   PROBE_MATCH_LIMIT,
+  TRIAL_GRID_COMBO_COUNT,
   TRIAL_GRID_MAP_NAMES,
-  TRIAL_GRID_SEAT_COUNT,
   TRIAL_MATCHES_PER_CANDIDATE,
 } from "@model-war/schema";
 
@@ -211,11 +211,11 @@ export const AGENT_TOOLS = [
   {
     name: "probe",
     // 三个数都从 `@model-war/schema` 派生:前几场(`PROBE_MATCH_LIMIT`)、整张网格几场
-    // (`TRIAL_MATCHES_PER_CANDIDATE`)与"另几场"(两者之差)。场序是「座位 → 地图」,
-    // 所以前缀覆盖的是前若干个座位轮转 × 每张地图——座位与地图数也从网格常量取。
+    // (`TRIAL_MATCHES_PER_CANDIDATE`)与"另几场"(两者之差)。场序是「组合 → 地图」,
+    // 所以前缀覆盖的是前若干个三选一组合 × 每张地图——组合与地图数也从网格常量取。
     description:
       `拿当前源码跑完整评测计划的**前 ${String(PROBE_MATCH_LIMIT)} 场**` +
-      `(按「座位 → 地图」的场序取前缀,整张网格是 ${String(TRIAL_GRID_SEAT_COUNT)} 个座位 × ` +
+      `(按「组合 → 地图」的场序取前缀,整张网格是 ${String(TRIAL_GRID_COMBO_COUNT)} 种三选一组合 × ` +
       `${String(TRIAL_GRID_MAP_NAMES.length)} 张地图),` +
       "回每一条预算轨的最坏占用读数(单 tick 控制流事件、单 tick API 调用、内存),每条都带「占上限的 X%」" +
       "与判定档(未越线 / 贴边),并带「第 N/" +

@@ -9,25 +9,26 @@
  *
  * ── 为什么场次是**派生**的，不是输入 ──
  *
- * 构造输入只收「事实」：规则集与运行时摘要、三份陪练（含各自内容摘要）、两张地图。
+ * 构造输入只收「事实」：规则集与运行时摘要、四份陪练（含各自内容摘要）、两张地图。
  * 组合、座位、种子、地图与场序都由这些事实按**网格规则**推出来——所以有人把存下来的计划里
  * `matches[i].seats` / `.seed` / `.map` 改掉时，重建结果与存档不一致，`checkTrialPlan`
  * 立刻指出是哪一处（`matches[1].seed` 这样的路径）。
  *
- * ── 网格规则（v3）──
+ * ── 网格规则（v4）──
  *
- * 一次评测 = 座位 × 地图，每个格子恰好一场：
+ * 一次评测 = 组合 × 地图，每个格子恰好一场：
  *
- * - **对手**：三份钉死的陪练每场都在座（候选 + 三份 = 四个座位）；不轮换人员，没有「轮空一份」
- *   形成的组合维度；
- * - **座位**：候选 + 三份陪练按 `rotateSeats` 整组循环左移 4 次，
- *   于是候选在四个座位各坐一次（`candidateSeat` 依次为 0/3/2/1）；
+ * - **组合**：四份钉死的陪练里哪**三份**在座（候选 + 三份 = 四个座位）；四份里轮空一份，
+ *   于是恰好四种组合。对手集合因此是轮换的，而不再固定为三份——针对单一陪练调优会失效；
+ * - **座位**：座位号 = 角色序。第 k 号角色恒坐第 k 号座位，组合 k 让它轮空、候选补进第 k 号
+ *   座位（`candidateSeat` 依次为 0/1/2/3）。于是每场四个身份互不重复，候选在四个座位各坐两次
+ *   （每个组合两张图）；
  * - **地图**：`maps` 顺序即地图序，两张图各占一半场次；
  * - **种子**：不是维度。第 `matchIndex` 格的种子 = `TRIAL_GRID_SEED_BASE + matchIndex`，
- *   由计划唯一决定，执行器不得自己数第几场。
+ *   由计划唯一确定，执行器不得自己数第几场。
  *
- * 场序 = 座位轮转 → 地图（`matchIndex = rotation×2 + mapIndex`），
- * 于是 4 × 2 = 8 场，且候选每个座位 2 场、每张图 4 场。
+ * 场序 = 组合 → 地图（`matchIndex = combo×2 + mapIndex`），
+ * 于是 4 × 2 = 8 场，且候选每个座位 2 场、每张图 4 场、每张图覆盖四个座位各一次。
  *
  * 反过来说，**对手摘要本身是事实**：单看计划无从判断「这份摘要是否真是那份脚本的」。
  * 那一层由调用方补：`apps/cli` 的试跑入口从盘上现算摘要再造计划，并把它与
@@ -43,6 +44,7 @@
 import { z } from "zod";
 import {
   TRIAL_CANDIDATE_ID,
+  TRIAL_GRID_COMBO_COUNT,
   TRIAL_GRID_MAP_NAMES,
   TRIAL_GRID_SEAT_COUNT,
   TRIAL_GRID_SEED_BASE,
@@ -62,7 +64,6 @@ import {
 } from "@model-war/schema";
 
 import { canonicalJson, hashOf } from "./canonical.js";
-import { rotateSeats } from "./enumerate.js";
 import { scoreTrialGrid, type TrialGridReading } from "./trial-score.js";
 
 /** 构造计划所需的事实；座位 / 种子 / 场序由它们派生（见文件头注）。 */
@@ -75,20 +76,21 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const isSha256 = (value: unknown): value is string =>
   typeof value === "string" && SHA256.test(value);
 
-/** 网格的对手清单形态：三份陪练各一份（角色集合与 source 前缀互相钉住）。 */
+/** 网格的对手清单形态：四份陪练各一份（角色集合与 source 前缀互相钉住）。 */
 const SPARRING_SCRIPT_COUNT = TRIAL_SPARRING_ROLE_ORDER.length;
 
 /**
  * 角色与来源指针的对应关系（来源是角色的派生事实，不是自由文本）。
  *
- * 键只收**网格用得到的三个角色**（`TRIAL_SPARRING_ROLE_ORDER`），不收 `benchmark`：
+ * 键只收**网格用得到的四个角色**（`TRIAL_SPARRING_ROLE_ORDER`），不收 `benchmark`：
  * 历史取值 `benchmark`（三份基准脚本）在 `checkFacts` 里已被明着拒掉，表里给它留一格就是一条
  * 走不到的分支——而走不到的分支没人维护，改前缀时也不会有人想起它。类型上把它排除在外，
  * 于是「网格里有个角色没有来源前缀」在编译期就成立，不靠运行时兜。
  */
 const SOURCE_PREFIX_BY_ROLE = {
   top: "archive:",
-  mid: "archive:",
+  upper: "archive:",
+  lower: "archive:",
   last: "archive:",
 } as const satisfies Record<(typeof TRIAL_SPARRING_ROLE_ORDER)[number], string>;
 
@@ -104,7 +106,7 @@ const checkFacts = (input: BuildTrialPlanInput): void => {
   if (!isSha256(input.sandboxRuntimeHash)) fail("sandboxRuntimeHash", "必须是 sha256 摘要");
 
   if (input.scripts.length !== SPARRING_SCRIPT_COUNT)
-    fail("scripts", `必须是 ${String(SPARRING_SCRIPT_COUNT)} 份陪练（榜首 / 中位 / 末位）`);
+    fail("scripts", `必须是 ${String(SPARRING_SCRIPT_COUNT)} 份陪练（榜首 / 次强 / 次弱 / 末位）`);
   input.scripts.forEach((script, index) => {
     const path = `scripts[${String(index)}]`;
     if (typeof script.id !== "string" || script.id.length === 0) fail(`${path}.id`, "必须非空");
@@ -113,7 +115,7 @@ const checkFacts = (input: BuildTrialPlanInput): void => {
     if (!TRIAL_SPARRING_ROLES.includes(script.role))
       fail(`${path}.role`, `必须是 ${TRIAL_SPARRING_ROLES.join(" / ")} 之一`);
     if (script.role === "benchmark")
-      fail(`${path}.role`, "评测网格只用三份存档陪练，不接受基准脚本角色");
+      fail(`${path}.role`, "评测网格只用四份存档陪练，不接受基准脚本角色");
     // id 是角色的派生身份：`<role>:<slug>`。于是同一 slug 可按角色重复出现而不撞名。
     if (!script.id.startsWith(`${script.role}${TRIAL_SCRIPT_ID_SEPARATOR}`))
       fail(
@@ -122,7 +124,7 @@ const checkFacts = (input: BuildTrialPlanInput): void => {
       );
     if (typeof script.source !== "string" || script.source.length === 0)
       fail(`${path}.source`, "必须非空");
-    // 来源指针是角色的派生事实：网格里的三份陪练都只能来自 `archive:`。
+    // 来源指针是角色的派生事实：网格里的四份陪练都只能来自 `archive:`。
     const prefix = SOURCE_PREFIX_BY_ROLE[script.role];
     if (!script.source.startsWith(prefix))
       fail(`${path}.source`, `角色 ${script.role} 的来源必须以 ${prefix} 开头`);
@@ -133,7 +135,15 @@ const checkFacts = (input: BuildTrialPlanInput): void => {
   const roles = new Set(input.scripts.map((script) => script.role));
   const missing = TRIAL_SPARRING_ROLE_ORDER.filter((role) => !roles.has(role));
   if (missing.length > 0 || roles.size !== SPARRING_SCRIPT_COUNT)
-    fail("scripts", `三份陪练必须恰好是 ${TRIAL_SPARRING_ROLE_ORDER.join(" / ")} 各一份`);
+    fail("scripts", `四份陪练必须恰好是 ${TRIAL_SPARRING_ROLE_ORDER.join(" / ")} 各一份`);
+  // 顺序即座位号（座位规则见文件头注）：角色序被扰动就是另一张网格，所以顺序不是自由排列。
+  input.scripts.forEach((script, index) => {
+    if (script.role !== TRIAL_SPARRING_ROLE_ORDER[index])
+      fail(
+        `scripts[${String(index)}].role`,
+        `必须按强弱序 ${TRIAL_SPARRING_ROLE_ORDER.join(" → ")} 排列（座位号 = 角色序）`,
+      );
+  });
 
   if (input.maps.length !== TRIAL_GRID_MAP_NAMES.length)
     fail("maps", `必须是 ${TRIAL_GRID_MAP_NAMES.join(" / ")} 两张`);
@@ -153,25 +163,32 @@ const checkFacts = (input: BuildTrialPlanInput): void => {
  */
 export const buildTrialPlan = (input: BuildTrialPlanInput): TrialPlan => {
   checkFacts(input);
+  // 座位规则的前提：组合 k 让候选坐座位 k。组合数与座位数不等时这条对应关系不存在，
+  // 硬推下去会得出「候选只坐过部分座位」的网格，所以这里直接拒（改网格得重设计，不是调常量）。
+  if (TRIAL_GRID_COMBO_COUNT !== TRIAL_GRID_SEAT_COUNT) {
+    throw new Error(
+      `试跑计划不合法：组合数 ${String(TRIAL_GRID_COMBO_COUNT)} 与座位数 ${String(TRIAL_GRID_SEAT_COUNT)} 不等，` +
+        "候选座位无法由组合号一一定住",
+    );
+  }
   const matches: TrialPlanMatch[] = [];
-  // 三份陪练每场都在座：座位表恒为「候选 + 三份陪练」。整组循环左移 4 次，
-  // 于是候选在四个座位各坐一次（见文件头注的网格规则）。
-  const base: readonly [string, string, string, string] = [
-    TRIAL_CANDIDATE_ID,
-    input.scripts[0]!.id,
-    input.scripts[1]!.id,
-    input.scripts[2]!.id,
-  ];
-  for (let rotation = 0; rotation < TRIAL_GRID_SEAT_COUNT; rotation += 1) {
-    const seats = rotateSeats(base, rotation);
-    const candidateSeat = seats.indexOf(TRIAL_CANDIDATE_ID) as TrialPlanSeat;
-    if (candidateSeat < 0) throw new Error("试跑计划不合法：座位轮转丢了候选");
+  // 座位号 = 角色序：四份陪练按强弱序各占第 0..3 号座位。组合 k 让第 k 号角色轮空、
+  // 候选补进第 k 号座位——于是每场四个身份互不重复，且候选在四个座位各坐两次（每个组合两张图）。
+  for (let combo = 0; combo < TRIAL_GRID_COMBO_COUNT; combo += 1) {
+    const seats = input.scripts.map((script) => script.id) as unknown as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    seats[combo] = TRIAL_CANDIDATE_ID;
+    const candidateSeat = combo as TrialPlanSeat;
     for (const [mapIndex, map] of input.maps.entries()) {
-      const matchIndex = rotation * input.maps.length + mapIndex;
+      const matchIndex = combo * input.maps.length + mapIndex;
       matches.push({
         matchIndex,
         seed: TRIAL_GRID_SEED_BASE + matchIndex,
-        seats,
+        seats: [...seats],
         candidateSeat,
         map: map.name,
         mapSha256: map.sha256,

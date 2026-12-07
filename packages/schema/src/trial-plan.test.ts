@@ -10,12 +10,15 @@
 import { expect, it } from "vitest";
 
 import {
+  TRIAL_GRID_COMBO_COUNT,
   TRIAL_GRID_MAP_NAMES,
+  TRIAL_GRID_SEAT_COUNT,
   TRIAL_GRID_SUMMARY_JSON_SCHEMA,
   TRIAL_GRID_SUMMARY_VERSION,
   TRIAL_MATCHES_PER_CANDIDATE,
   TRIAL_PLAN_JSON_SCHEMA,
   TRIAL_PLAN_VERSION,
+  TRIAL_SPARRING_LADDER,
   TRIAL_SPARRING_ROLE_ORDER,
   TRIAL_SPARRING_ROLES,
   type TrialGridMatch,
@@ -78,8 +81,9 @@ it("计划的单份 JSON 形状：闭合、必填齐全、版本与场数是常�
     minItems: TRIAL_SPARRING_ROLE_ORDER.length,
     maxItems: TRIAL_SPARRING_ROLE_ORDER.length,
   });
-  // 网格的维度：8 = 1 组对手 × 4 座位 × 2 图（三份陪练每场都在座，不轮换）。
+  // 网格的维度：8 = 4 种三份在座的组合 × 2 图（座位不是乘数：候选坐哪由组合号定）。
   expect(TRIAL_MATCHES_PER_CANDIDATE).toBe(8);
+  expect(TRIAL_MATCHES_PER_CANDIDATE).toBe(TRIAL_GRID_COMBO_COUNT * TRIAL_GRID_MAP_NAMES.length);
   expect(TRIAL_GRID_MAP_NAMES).toHaveLength(2);
 });
 
@@ -98,6 +102,22 @@ it("计划的嵌套形状同样闭合：脚本、地图、场次都不接受额�
   });
   // 角色枚举与 TS 联合一致（含历史取值 `benchmark`）。
   expect(items.scripts.items.properties.role).toEqual({ enum: TRIAL_SPARRING_ROLES });
+});
+
+it("四份陪练的强弱序：角色表与陪练表逐位对齐，四档各一份", () => {
+  // 座位号 = 角色序（runner 的 `buildTrialPlan` 依赖它），所以顺序不是自由排列：角色表的每一项
+  // 必须与陪练表同一位置的角色相同，且四份恰好就是这四个角色。
+  expect(TRIAL_SPARRING_ROLE_ORDER).toEqual(["top", "upper", "lower", "last"]);
+  expect(TRIAL_SPARRING_LADDER.map((identity) => identity.role)).toEqual([
+    ...TRIAL_SPARRING_ROLE_ORDER,
+  ]);
+  expect(new Set(TRIAL_SPARRING_LADDER.map((identity) => identity.id)).size).toBe(4);
+  // 组合数 = 座位数：候选座位由组合号一一定住的前提（不等就得重新设计座位分配）。
+  expect(TRIAL_GRID_COMBO_COUNT).toBe(TRIAL_GRID_SEAT_COUNT);
+  expect(TRIAL_GRID_COMBO_COUNT).toBe(TRIAL_SPARRING_ROLE_ORDER.length);
+  // 四份身份逐个钉了字节摘要，且是 64 位小写 hex。
+  for (const identity of TRIAL_SPARRING_LADDER)
+    expect(identity.scriptSha256).toMatch(/^[0-9a-f]{64}$/);
 });
 
 it("网格汇总的形状：版本与计划同步、计划内联、逐场身份闭合、分数分母恒等于场数", () => {

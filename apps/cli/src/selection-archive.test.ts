@@ -857,8 +857,9 @@ it("旧优化档字节错配仍作兼容诊断；不把缺选拔记录的旧档�
  */
 const gridSparring: readonly TrialPlanScript[] = [
   { role: "top", id: "top:alpha", source: "archive:alpha/r1", scriptSha256: "1".repeat(64) },
-  { role: "mid", id: "mid:beta", source: "archive:beta/r2", scriptSha256: "2".repeat(64) },
-  { role: "last", id: "last:gamma", source: "archive:gamma/r3", scriptSha256: "3".repeat(64) },
+  { role: "upper", id: "upper:beta", source: "archive:beta/r2", scriptSha256: "2".repeat(64) },
+  { role: "lower", id: "lower:gamma", source: "archive:gamma/r3", scriptSha256: "3".repeat(64) },
+  { role: "last", id: "last:delta", source: "archive:delta/r4", scriptSha256: "4".repeat(64) },
 ];
 
 const gridPlanOf = (): TrialPlan =>

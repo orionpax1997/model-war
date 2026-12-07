@@ -93,7 +93,7 @@ const gridMetaOf = (
   };
 };
 
-it("v2 档：网格计划、三份陪练身份、每候选分数与场数一致即通过", () => {
+it("v2 档：网格计划、四份陪练身份、每候选分数与场数一致即通过", () => {
   const meta = optimizationMetaOf(gridMetaOf());
   expect(meta?.optimization?.version).toBe(2);
   expect(validateArchiveCandidateRelations(meta!)).toBeUndefined();
@@ -171,7 +171,7 @@ it("v2 档：计划被改过（种子动了而摘要没重算）即被拒", () =
 
 it("v2 档：陪练身份与计划不同序或被换掉即被拒", () => {
   const sparring = sparringOf();
-  const swapped = [sparring[1], sparring[0], sparring[2]];
+  const swapped = [sparring[1], sparring[0], sparring[2], sparring[3]];
   expect(() => optimizationMetaOf(gridMetaOf({ sparring: swapped }))).toThrow(
     /陪练身份与网格计划不一致/,
   );

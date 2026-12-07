@@ -45,8 +45,9 @@ const facts: BuildTrialPlanInput = {
   sandboxRuntimeHash: "8".repeat(64),
   scripts: [
     { role: "top", id: "top:alpha", source: "archive:alpha/r1", scriptSha256: "1".repeat(64) },
-    { role: "mid", id: "mid:beta", source: "archive:beta/r2", scriptSha256: "2".repeat(64) },
-    { role: "last", id: "last:gamma", source: "archive:gamma/r3", scriptSha256: "3".repeat(64) },
+    { role: "upper", id: "upper:beta", source: "archive:beta/r2", scriptSha256: "2".repeat(64) },
+    { role: "lower", id: "lower:gamma", source: "archive:gamma/r3", scriptSha256: "3".repeat(64) },
+    { role: "last", id: "last:delta", source: "archive:delta/r4", scriptSha256: "4".repeat(64) },
   ],
   maps: [
     { name: TRIAL_GRID_MAP_NAMES[0], sha256: "f".repeat(64) },
@@ -54,7 +55,7 @@ const facts: BuildTrialPlanInput = {
   ],
 };
 const plan = buildTrialPlan(facts);
-/** 候选座位由计划给（网格里逐场轮转），判定按它收窄。 */
+/** 候选座位由计划给（组合 i 让候选坐座位 i），判定按它收窄。 */
 const candidateSeatOf = (matchIndex: number): 0 | 1 | 2 | 3 =>
   plan.matches[matchIndex]?.candidateSeat ?? 0;
 
@@ -69,15 +70,25 @@ const trip = (
   ...partial,
 });
 
-it("网格计划：满场、每格一个种子、两张图、三份角色限定陪练、候选四座位轮转", () => {
+it("网格计划：满场、每格一个种子、两张图、四份角色限定陪练、候选四座位各两次", () => {
   expect(plan.matches).toHaveLength(TRIAL_MATCHES_PER_CANDIDATE);
   expect(plan.matches.map((match) => match.seed)).toEqual(
     Array.from({ length: TRIAL_MATCHES_PER_CANDIDATE }, (_, index) => TRIAL_GRID_SEED_BASE + index),
   );
   expect(new Set(plan.matches.map((match) => match.seed)).size).toBe(TRIAL_MATCHES_PER_CANDIDATE);
   expect(plan.maps.map((map) => map.name)).toEqual([...TRIAL_GRID_MAP_NAMES]);
-  expect(plan.scripts.map((script) => script.id)).toEqual(["top:alpha", "mid:beta", "last:gamma"]);
-  expect(new Set(plan.matches.map((match) => match.candidateSeat))).toEqual(new Set([0, 1, 2, 3]));
+  expect(plan.scripts.map((script) => script.id)).toEqual([
+    "top:alpha",
+    "upper:beta",
+    "lower:gamma",
+    "last:delta",
+  ]);
+  // 候选在四个座位各两次（每个组合两张图），不是各一次。
+  const seatCounts = new Map<number, number>();
+  for (const match of plan.matches)
+    seatCounts.set(match.candidateSeat, (seatCounts.get(match.candidateSeat) ?? 0) + 1);
+  expect([...seatCounts.keys()].sort((left, right) => left - right)).toEqual([0, 1, 2, 3]);
+  expect([...seatCounts.values()]).toEqual([2, 2, 2, 2]);
   for (const match of plan.matches) {
     expect(match.seats[match.candidateSeat]).toBe(TRIAL_CANDIDATE_ID);
     expect(TRIAL_GRID_MAP_NAMES).toContain(match.map);

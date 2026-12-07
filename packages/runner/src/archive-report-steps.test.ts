@@ -96,8 +96,10 @@ type V3Input = {
 const gridSummaryOf = (options: {
   readonly scriptSha256: string;
   readonly maps?: readonly { readonly name: string; readonly sha256: string }[];
+  /** 覆盖陪练身份：同族那条用例要一份「陪练池里也有这个模型自己」的计划。 */
+  readonly scripts?: readonly TrialPlanScript[];
 }): Record<string, unknown> => {
-  const scripts: readonly TrialPlanScript[] = [
+  const scripts: readonly TrialPlanScript[] = options.scripts ?? [
     {
       id: "top:claude-opus-5-5",
       role: "top",
@@ -105,16 +107,22 @@ const gridSummaryOf = (options: {
       scriptSha256: "1".repeat(64),
     },
     {
-      id: "mid:minimax-m3.1-flash",
-      role: "mid",
-      source: "archive:minimax-m3.1-flash/2026-10-13T13-48-45-729Z",
+      id: "upper:deepseek-v4.1-flash",
+      role: "upper",
+      source: "archive:deepseek-v4.1-flash/2026-12-06T10-28-58-092Z",
       scriptSha256: "2".repeat(64),
+    },
+    {
+      id: "lower:minimax-m3.1-flash",
+      role: "lower",
+      source: "archive:minimax-m3.1-flash/2026-10-13T13-48-45-729Z",
+      scriptSha256: "3".repeat(64),
     },
     {
       id: "last:glm-5.3-flash",
       role: "last",
       source: "archive:glm-5.3-flash/2026-10-13T22-30-50-602Z",
-      scriptSha256: "3".repeat(64),
+      scriptSha256: "4".repeat(64),
     },
   ];
   const plan = buildTrialPlan({
@@ -311,7 +319,7 @@ const sparringLinesOf = (md: string): readonly string[] => {
 
 // ── 陪练身份（v3：计划不在 `meta` 里，读候选旁挂的 `.grid.json`）────────────────
 
-it("陪练：候选旁挂 `.grid.json` 的三份身份读得出", async () => {
+it("陪练：候选旁挂 `.grid.json` 的四份身份读得出", async () => {
   const root = rootOf();
   writeV3(root, {
     slug: "sparring-read",
@@ -334,16 +342,83 @@ it("陪练：候选旁挂 `.grid.json` 的三份身份读得出", async () => {
   });
   const md = await markdownOf(root);
   const sparring = sparringLinesOf(md);
-  // 一组头 + 三份身份。
+  // 一组头 + 四份身份。
   expect(sparring.filter((line) => line.startsWith("- 陪练（"))).toHaveLength(1);
   expect(sparring[0]).toContain("第 2 步候选");
   expect(sparring[0]).toContain("planSha256=");
   const identities = sparring.join("\n");
-  // 三个身份的 id / role / source / scriptSha256 都在。
+  // 四个身份的 id / role / source / scriptSha256 都在。
   expect(identities).toContain("top:claude-opus-5-5（role=top；");
-  expect(identities).toContain("mid:minimax-m3.1-flash（role=mid；");
+  expect(identities).toContain("upper:deepseek-v4.1-flash（role=upper；");
+  expect(identities).toContain("lower:minimax-m3.1-flash（role=lower；");
   expect(identities).toContain("last:glm-5.3-flash（role=last；");
-  expect(identities.match(/scriptSha256=/g)).toHaveLength(3);
+  expect(identities.match(/scriptSha256=/g)).toHaveLength(4);
+});
+
+it("陪练：候选就是这个模型自己时，「同族陪练」与「候选」分开写", async () => {
+  const root = rootOf();
+  const slug = "deepseek-v4.1-flash";
+  // 陪练池里有一份**同名**的冻结旧档（`upper:deepseek-v4.1-flash`），而这一档的候选正是
+  // 在给这个模型生成新版本。报告必须把两者分开：同族 ≠ 同字节，更不是「候选在跟自己打」。
+  const sameFamilyScripts: readonly TrialPlanScript[] = [
+    {
+      id: "top:claude-opus-5-5",
+      role: "top",
+      source: "archive:claude-opus-5-5/2026-10-16T08-40-12-578Z",
+      scriptSha256: "1".repeat(64),
+    },
+    {
+      id: `upper:${slug}`,
+      role: "upper",
+      source: `archive:${slug}/2026-12-06T10-28-58-092Z`,
+      scriptSha256: "2".repeat(64),
+    },
+    {
+      id: "lower:minimax-m3.1-flash",
+      role: "lower",
+      source: "archive:minimax-m3.1-flash/2026-10-13T13-48-45-729Z",
+      scriptSha256: "3".repeat(64),
+    },
+    {
+      id: "last:glm-5.3-flash",
+      role: "last",
+      source: "archive:glm-5.3-flash/2026-10-13T22-30-50-602Z",
+      scriptSha256: "4".repeat(64),
+    },
+  ];
+  writeV3(root, {
+    slug,
+    runId: "2026-01-05T00-00-00-004Z",
+    steps: [
+      { action: "bash", atMs: 0, harnessMs: 5 },
+      { action: "evaluate", atMs: 1_000, harnessMs: 30 },
+      { action: "done", atMs: 2_000, harnessMs: 1 },
+    ],
+    logs: [1, 2].map((round) => ({
+      round,
+      kind: "converged",
+      responseConverged: true,
+      sendMs: 100,
+      usage: usageOf(1_000 + round * 100, 0),
+    })),
+    evaluateSteps: [2],
+    termination: "done",
+    grids: [
+      {
+        step: 2,
+        summary: gridSummaryOf({
+          scriptSha256: sha256Of(SCRIPT("candidate-0")),
+          scripts: sameFamilyScripts,
+        }),
+      },
+    ],
+  });
+  const identities = sparringLinesOf(await markdownOf(root)).join("\n");
+  // 同族那一份被点名，且说清是冻结旧档、不是候选本身。
+  expect(identities).toContain(`upper:${slug}（role=upper；`);
+  expect(identities).toContain(`同族陪练=${slug} 的冻结旧档，与候选不是同一份字节`);
+  // 另外三份不带这条注（同族只针对同名的那一份，不按「看起来像」扩散）。
+  expect(identities.match(/同族陪练=/g)).toHaveLength(1);
 });
 
 it("陪练：`plan` 缺席写「未记录」而不是异常", async () => {

@@ -538,9 +538,15 @@ export const digestOf = (manifest: HarnessManifest): string =>
  * 越改越差不会推翻已得的成绩」。这会直接改变它在收尾几步的行为（改与不改、回滚与否），
  * 两套说法下的轨迹不可直接比较，因此断代。
  *
+ * ⚠️ 这一版是**四份陪练那一版**：网格从「三份钉死陪练每场都在座」换成「四份里每场坐
+ * 三份、四种三选一组合各跑两张图」——场数仍是 8，但场序从「座位 → 地图」变成「组合 → 地图」，
+ * 每场的三个对手也不再是同一拨。`probe` 的声明因此改口（组合与地图从网格常量派生），
+ * `evaluate` 的总场数不变。模型面对的世界真的换了：它不再能靠「摸清这三个固定对手」拿分，
+ * 四个组成员的强弱也彼此不同。所以两套阵容下的分数不可直接比较。
+ *
  * `HARNESS_VERSION` **不动**:`tool-call/1.0` 说的是协议形状,上限与处方不换协议。
  */
-export const HARNESS_DIGEST = "379d285fcf973216c114bb0142e1c245abdd6b9128f541f7c93b11d2133194c7";
+export const HARNESS_DIGEST = "200ed55545688640031a7d66786c07a72f2df4d8d1b531402fbab3dfd044434d";
 
 /** 现算的身份:`harnessVersion` + `harnessDigest`,落进档案的就是这两个。 */
 export const harnessIdentity = (): { version: string; digest: string } => ({

@@ -9,9 +9,10 @@
  *
  * ── 两张脸，同一套读盘 ──
  *
- * - **评测网格**（`loadTrialGrid`）：两张地图（`TRIAL_GRID_MAP_NAMES`）+ 三份存档陪练
+ * - **评测网格**（`loadTrialGrid`）：两张地图（`TRIAL_GRID_MAP_NAMES`）+ 四份存档陪练
  *   （`@model-war/runner` 的 `loadSparringPool` 读 `archive/<slug>/<runId>/script.js` 并现算摘要）。
- *   对手集合是钉死的那三份，与「给谁生成」无关，所以这条读盘不吃 `model`。
+ *   对手集合是钉死的那四份，与「给谁生成」无关，所以这条读盘不吃 `model`；每场坐哪三份由计划
+ *   决定（组合轮空），不属于读盘。
  * - **选拔**（`loadTrial`）：单图 `corridor-split` + 三份基准脚本，仍是旧口径（选拔换尺子
  *   是另一票的事）。
  *
@@ -152,7 +153,7 @@ const loadBenchmarkOpponents = (root: string): readonly LoadedTrialOpponent[] =>
   });
 
 /**
- * 三份存档陪练（评测网格的对手）：装载失败（缺档 / 摘要不符 / 目录读不了）在这里抛，
+ * 四份存档陪练（评测网格的对手）：装载失败（缺档 / 摘要不符 / 目录读不了）在这里抛，
  * 理由由 `loadSparringPool` 逐字给出（指名是哪一份、期望与实际的摘要），调用方收成 infra。
  */
 const loadSparringOpponents = (root: string): readonly LoadedTrialOpponent[] => {
