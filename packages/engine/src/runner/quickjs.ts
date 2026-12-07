@@ -61,10 +61,12 @@
  *
  * **超限的后果**:
  * - 事件 / API 两轨超限 → 只作废该座位本 tick 的意图(单位原地待命),不中断其他三方与
- *   引擎;产出一条 `tripped` 观测(轨名 = 预算键名),经步 0 落成 `count-exception-tick` 变更。
+ *   引擎;产出一条 `tripped` 观测(轨名 = 预算键名),经步 0 只落观测、**不计异常、不判负**。
+ * - 内存判罚线达线(见下节)→ 同一条路:作废本 tick 意图、留一条 `tripped` 观测,不计异常。
  * - guest 未吞掉的异常(脚本 `throw` / 引用已删的宿主桥 / 调未定义的 action…) → **同样只作废
- *   该座位本 tick 的意图并计一次异常**(`tripped` 观测的轨名是 `UNCAUGHT_EXCEPTION_TRACK`),
- *   **不再原样重抛成整场 `engine-crash`**;VM 续用、记忆保留。
+ *   该座位本 tick 的意图,但计一次异常**(`tripped` 观测的轨名是 `UNCAUGHT_EXCEPTION_TRACK`,
+ *   它也是唯一一条会累加 `exceptionTicks` 的轨),**不再原样重抛成整场 `engine-crash`**;
+ *   VM 续用、记忆保留。
  * - 墙钟软限 → **只产一条 `wall-clock-soft` 观测**,不判罚、不进回放。
  * - 墙钟硬超时 → 中断本 tick,交回故障位 `uncertain-timeout`,整场走**作废而非判罚**那条轨。
  *
@@ -80,8 +82,8 @@
  *
  * 三层阈值:
  * - **分配上限**(硬):`memoryLimit`,VM 构造选项,超限转成 guest 可见的 `InternalError`;
- * - **判罚线**(硬):`memoryTickCeiling`,读数**达**它即一条 `tripped` 观测(经步 0 累加
- *   `exceptionTicks`);
+ * - **判罚线**(硬):`memoryTickCeiling`,读数**达**它即一条 `tripped` 观测(经步 0 作废本 tick
+ *   意图,不计异常——超预算不是死刑);
  * - **软阈值**(观测):`MEMORY_SOFT_THRESHOLD_RATIO × memoryTickCeiling`,只发一条
  *   `memory-pressure` 观测、不判罚。它是判罚线的**推导项**,不是独立参数键。
  *
@@ -103,6 +105,7 @@ import { ARRAY_PROTOTYPE_SEARCH_SHIM } from "./array-search-shim.js";
 import {
   HOST_BRIDGE_DRAIN_INTENTS,
   HOST_BRIDGE_SET_SNAPSHOT,
+  UNCAUGHT_EXCEPTION_TRACK,
   type ActionTickFacts,
   type Observation,
   type PeakUsage,
@@ -110,6 +113,12 @@ import {
   type SeatRunner,
 } from "./index.js";
 
+/**
+ * 计异常轨的轨名**从这里也露一次**：`package.json` 把 `./runner` 这个子路径映射到本文件
+ * （执行器的公开面），而它的家是缝上的 `index.ts`（桩执行器与真执行器共用同一条轨名，
+ * 判据不能只对沙箱成立）。取名字的两条路指向同一个常量，不是两份定义。
+ */
+export { UNCAUGHT_EXCEPTION_TRACK } from "./index.js";
 export type { ActionTickFacts } from "./index.js";
 
 /** 冻钟的固定读数:十进制毫秒。三件套之一,取值是工程常量(见 hld §5.1)。 */
@@ -323,19 +332,6 @@ export const createSandboxVm = async (options: QuickJsVmOptions): Promise<QuickJ
 export const MEMORY_TRACK = "memoryTickCeiling";
 
 /**
- * 「`loop()` 抛异常」这条**计异常轨**的轨名。
- *
- * ── 为什么它不是一个预算键 ──
- *
- * 其余三条计异常轨的轨名都是规则集预算键(有可标定的上限):事件计数 / API 计数 / 内存判罚线。
- * 本轨没有可标定的上限——**任一未被脚本吞掉的 guest 异常本身就已达阈**(脚本自己 `throw`、
- * 引用已删的宿主桥、调未定义的 action、访问未暴露字段),所以它不随预算配置开关,只在
- * `tripped` 观测里露面。它仍走**同一条写入口**:`tripped` → 步 0 的 `count-exception-tick`
- * 变更;观测的 `value` / `limit` 因此都取 `1`(这一次抛异常既是一次读数,也已是阈值本身)。
- */
-export const UNCAUGHT_EXCEPTION_TRACK = "uncaughtException";
-
-/**
  * 一次 VM 会话的操作面:`createQuickJsRunner` 是它在 `SeatRunner` 上的适配。
  *
  * 生命周期(`dispose`)归工厂,VM 的**读数与回收**进这两条方法:`runGC` / `memoryUsage` 是宿主
@@ -542,8 +538,8 @@ export type QuickJsRunnerHandle = {
  *
  * **硬超时是一例外**:墙钟硬超时中断本 tick 并交回故障位 `uncertain-timeout`,整场作废
  * (不判罚、不累加异常)。事件 / API 两轨超限则只作废**该座位本 tick** 的意图,不中断其它三方与
- * 引擎;guest 未吞掉的异常同路——中止本 tick、计一次异常,同样不中断其它三方与引擎、不重建 VM。
- * 阈值判定不在 guest 侧,guest 吞不吞异常都改不了读数。
+ * 引擎(不计异常——超预算不是死刑);guest 未吞掉的异常同路——中止本 tick、计一次异常,同样不中断
+ * 其它三方与引擎、不重建 VM。阈值判定不在 guest 侧,guest 吞不吞异常都改不了读数。
  */
 /**
  * 白名单投影已由 QuickJS 宿主包装器缓存的错误名，不读取 message/stack、不再执行 guest getter。

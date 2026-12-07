@@ -363,7 +363,7 @@ export type ExecutedRun =
       readonly lines: readonly string[];
       readonly result: ReplayResultLine;
       readonly tickCount: number;
-      /** 软观测每座位每类首条；异常详情逐条保留，不去重。 */
+      /** 软观测与预算截断每座位每类首条；未捕获异常逐条保留（去重口径见 `observations.ts`）。 */
       readonly observations: readonly MatchObservationLine[];
     }
   | {

@@ -1,10 +1,13 @@
 /**
  * 异常淘汰必须落 `exception` 事件。
  *
- * 背景:sol 赛季 480 场全败全第 4,死因是连续三 tick 超 `eventTickLimit` 被异常淘汰,
+ * 背景:sol 赛季 480 场全败全第 4,死因是连续三 tick 触发计异常轨被判负,
  * 但回放事件流里一条 `exception` 都没有——`collector.exception()` 全仓零调用,
- * 超预算死得无声无息(STEP_OF 早给它留了 0 号位,reporter 的「异常出局」文案也在等它)。
+ * 判负死得无声无息(STEP_OF 早给它留了 0 号位,reporter 的「异常出局」文案也在等它)。
  * 本文件把「异常淘汰落事件、正常淘汰不落」钉成常驻断言。
+ *
+ * 本文件的假执行器走的是**唯一**会累加 `exceptionTicks` 的那条轨(`UNCAUGHT_EXCEPTION_TRACK`)。
+ * 三条预算键的 `tripped` 不再计数(见 `observations.test.ts` 那条反例),所以它们在这里驱动不出淘汰。
  */
 
 import { readFileSync } from "node:fs";
@@ -15,6 +18,7 @@ import { expect, it } from "vitest";
 import { processTick } from "../index.js";
 import { loadRuleset } from "../../ruleset-loader/index.js";
 import type { Observation, SeatRunner } from "../../runner/index.js";
+import { UNCAUGHT_EXCEPTION_TRACK } from "../../runner/index.js";
 import { stubRunner } from "../../runner/stub.js";
 import type { GameState, PlayerIndex, Site } from "../../world/state.js";
 
@@ -53,13 +57,18 @@ const makeState = (withBases: boolean): GameState => ({
   economyDeadAtTick: [null, null, null, null],
 });
 
-/** 每 tick 交回一条 `tripped` 观测的座位(模拟超预算脚本,不跑真 VM)。 */
+/** 每 tick 交回一条「未捕获异常」观测的座位(模拟每 tick 都崩的脚本,不跑真 VM)。 */
 const trippingRunner = (): SeatRunner => ({
   setSnapshot: () => {},
   drainIntents: () => ({
     intents: [],
     observations: [
-      { kind: "tripped", track: "events", value: 55_000, limit: 10_000 } satisfies Observation,
+      {
+        kind: "tripped",
+        track: UNCAUGHT_EXCEPTION_TRACK,
+        value: 1,
+        limit: 1,
+      } satisfies Observation,
     ],
   }),
 });
@@ -85,7 +94,7 @@ const runTick = (state: GameState, runners: readonly SeatRunner[]) => {
   return { tick, events };
 };
 
-it("异常淘汰落 exception 事件:连续三 tick 超预算的座位,淘汰那一 tick 同时有两条事件", () => {
+it("异常淘汰落 exception 事件:连续三 tick 抛未捕获异常的座位,淘汰那一 tick 同时有两条事件", () => {
   const idle = stubRunner(() => []);
   const runners = [trippingRunner(), idle, idle, idle];
   let state = makeState(true);

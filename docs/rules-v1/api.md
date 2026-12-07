@@ -364,11 +364,12 @@ if (isError(result)) {
 > 改真源后跑 `pnpm run generate`;手改会在下一次生成时被原样覆盖,并被生成物漂移检查
 > (`gate:drift`)判红。
 
-**两类后果**
+**三档后果**——丢的范围与计不计数两个维度组合出的三种,没有第四种:
 
 | 类 | 丢的是什么 | 累计 |
 | --- | --- | --- |
 | 丢弃 | 只丢这一条意图:本 tick 其余意图照常结算,不扣款、不计异常。 | 不计入 `exceptionTicks`。 |
+| 截断 | 本 tick 该方的**全部**意图作废(单位原地待命),这一 tick 白跑。 | **不计入 `exceptionTicks`**:超预算只丢这一 tick,不会把你推向判负。 |
 | 异常 | 本 tick 该方的**全部**意图置空(原地待命),这一 tick 白跑。 | 给 `exceptionTicks` 加一;累计达 `exceptionTickLimit` 则判负出局(机制见 rules.md §8)。 |
 
 **对照表**——每一种「没生效」各占一行。`相关错误码` 一栏是按名字从后果行投影的:
@@ -379,12 +380,14 @@ if (isError(result)) {
 | 同一单位在一 tick 内提交了多条单位级意图:取最后一条,前面的静默作废。 | 丢弃 | 被覆盖的那些意图不留任何痕迹:不写事件流、不计异常、不扣款。 | 同一农民连调两次 `move`,只有最后一次生效——所以每单位每 tick 只写最终意图。 | — |
 | 动作函数的界检查没过:点名的单位或基地不存在、不归本方、射程外、目标非法、点位类型不对、参数越界。 | 丢弃 | 沙箱内即时返回对应错误码,引擎在结算时按同一套界检查再裁一次;该条意图无效。 | `attack` 打基地、`harvest` 指基地、无攻击能力的单位调 `attack`。 | `ERR_INVALID_UNIT`、`ERR_NOT_OWNER`、`ERR_OUT_OF_RANGE`、`ERR_INVALID_TARGET`、`ERR_INVALID_SITE`、`ERR_BAD_ARGS` |
 | `spawnUnit` 资金不足:这一单下单无效。 | 丢弃 | 不占产线队列、不扣款,资金一个不少地留着。 | 钱不够买下一个兵种时再下单 → 这一单无效,钱一个不少地留着(换个兵种也一样)。 | `ERR_NOT_ENOUGH_RESOURCES` |
-| `loop()` 抛异常:算力或 API 调用超预算、越权调用(调不存在的 API、调已删的宿主桥)、内存超限转成的异常、栈溢出。 | 异常 | 本 tick 该方全部意图置空;容器续用、跨 tick 记忆保留,下一 tick 从头再来。 | 死循环被截停;调了一个不存在的 `fly()`。 | — |
-| tick 末存活堆占用 ≥ `memoryTickCeiling`。 | 异常 | 与 `loop()` 抛异常同后果:判据锚定读数,tick 内瞬时触顶后自行释放的分配不判。 | 本 tick 分配很大但当场释放,读数没超 → 不判罚。 | — |
+| 本 tick 的算力或 API 调用超预算:循环算不完,或一次 tick 里调了太多 API。 | 截断 | 本 tick 该方全部意图作废;容器续用、跨 tick 记忆保留,下一 tick 从头再来。 | 死循环被截停;循环里每轮都调一次查询,把 API 调用计数打满。 | — |
+| `loop()` 抛异常:越权调用(调不存在的 API、调已删的宿主桥)、栈溢出、脚本自己 `throw`。 | 异常 | 本 tick 该方全部意图置空;容器续用、跨 tick 记忆保留,下一 tick 从头再来。 | 调了一个不存在的 `fly()`;数组越界抛 `TypeError`。 | — |
+| tick 末存活堆占用 ≥ `memoryTickCeiling`。 | 截断 | 与超预算同后果:本 tick 全部意图作废;判据锚定读数,tick 内瞬时触顶后自行释放的分配不判。 | 本 tick 分配很大但当场释放,读数没超 → 不判罚。 | — |
 | 引擎级故障(极罕见,脚本写不出也测不出)。 | 异常 | 除置空外还防御性重建该方容器:模块级记忆清零,异常计数由持久化值续算、不清零。 | 这一行的唯一用途是让脚本知道「记忆极 rare 会丢」,别的照常写。 | — |
 
-一句话记法:写错参数最多丢一条,写崩 `loop()` 才丢整 tick;累计的判罚走 `exceptionTickLimit`
-(取值见「数值常量表」),完整的异常披露在 [`rules.md`](./rules.md) §8。
+一句话记法:写错参数最多丢一条;算不完只丢这一 tick(不判负);写崩 `loop()` 也丢整 tick,
+但会累计,累计的判罚走 `exceptionTickLimit`(取值见「数值常量表」)。完整的异常披露在
+[`rules.md`](./rules.md) §8。
 
 <!-- generated:api-v1-outcome-table:end -->
 
@@ -412,11 +415,11 @@ if (isError(result)) {
 | `baseScore` | 4 | score | 每控制一个主基地的终局分。 |
 | `resourceScore` | 1 | score | 每控制一个资源点的终局分。 |
 | `unitCostDivisor` | 6 | divisor | 存活单位总造价分的除数:该项加分为 `⌊Σ 存活单位造价 ÷ unitCostDivisor⌋`(分)。 |
-| `exceptionTickLimit` | 3 | exceptions | 累计异常判负阈值(次/整局)。达它则该方判负出局,点位回归中立。 |
-| `eventTickLimit` | 10000 | events/tick | 单 tick 的控制流事件计数上限(次/tick):以循环回边 / 函数调用 / 函数返回为一格累计。达顶则本 tick 该方 intents 全部丢弃并计一次异常。**有效分辨率是一整格**(宿主中断粒度,见 hld §5.3):判定只在中断点上发生,小于一格的取值彼此等价。 |
-| `apiCallTickLimit` | 300 | calls/tick | 单 tick 的 API 调用计数上限(次/tick)。与控制流事件计数互为盲区:前者抓纯计算死循环,后者抓 API 轰炸。 |
+| `exceptionTickLimit` | 3 | exceptions | 累计未捕获异常的判负阈值(次/整局)。达它则该方判负出局,点位回归中立。**计入这里的只有「脚本抛未被吞掉的异常」**:三条预算键触限只作废本 tick 意图,不往这里添数。 |
+| `eventTickLimit` | 10000 | events/tick | 单 tick 的控制流事件计数上限(次/tick):以循环回边 / 函数调用 / 函数返回为一格累计。达顶则本 tick 该方 intents 全部丢弃(单位原地待命),**不累加异常、不判负**。**有效分辨率是一整格**(宿主中断粒度,见 hld §5.3):判定只在中断点上发生,小于一格的取值彼此等价。 |
+| `apiCallTickLimit` | 300 | calls/tick | 单 tick 的 API 调用计数上限(次/tick)。与控制流事件计数互为盲区:前者抓纯计算死循环,后者抓 API 轰炸。达顶则本 tick 该方 intents 全部丢弃,**不累加异常、不判负**。 |
 | `memoryLimit` | 4194304 | bytes | VM 线性内存的分配上限(bytes)。上限本身不可突破,超限转成可捕获的 JS 异常。 |
-| `memoryTickCeiling` | 524288 | bytes | 内存判据的判罚线(bytes):每 tick 末 `runGC()` 后的存活堆读数达它即视同一次异常。软阈是它的 `MEMORY_SOFT_THRESHOLD_RATIO` 倍,是**纯展示项**、不入键清单。 |
+| `memoryTickCeiling` | 524288 | bytes | 内存判据的判罚线(bytes):每 tick 末 `runGC()` 后的存活堆读数达它即作废该 tick 该方的全部意图(单位原地待命),**不累加异常、不判负**。软阈是它的 `MEMORY_SOFT_THRESHOLD_RATIO` 倍,是**纯展示项**、不入键清单。 |
 | `wallClockSoftLimit` | 50 | milliseconds | 单 tick `loop()` 的墙钟软限(ms)。**只观测**:写进观测文件披露,不参与判罚,也不进回放。 |
 | `wallClockHardTimeout` | 1024 | milliseconds | 墙钟硬超时(ms),**只作废该场**:标记 `nondeterministic-timeout` 后按重跑 / 剔除处理,不判负(墙钟受机器负载影响,参与判罚会破坏可复算性)。 |
 | `scriptSizeLimit` | 32768 | bytes | 顶层脚本体积上限(bytes),封「直线代码不计量、大循环体放大每格工作量」的计数盲区。它是**规则集里的数值键**,与沙箱注入的 API 名表是两件事(hld §6.2 的「不进名单」说的是后者)。 |

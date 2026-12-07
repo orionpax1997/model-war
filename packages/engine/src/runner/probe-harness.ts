@@ -28,13 +28,17 @@
 import { MEMORY_SOFT_THRESHOLD_RATIO, type Ruleset } from "@model-war/replay";
 
 import type { PlayerIndex, Snapshot } from "../world/state.js";
-import type { Observation, RunnerOutput, SeatRunner } from "./index.js";
+import {
+  UNCAUGHT_EXCEPTION_TRACK,
+  type Observation,
+  type RunnerOutput,
+  type SeatRunner,
+} from "./index.js";
 import {
   API_CALL_TRACK,
   EVENT_TRACK,
   INTERRUPT_EVENT_GRANULARITY,
   MEMORY_TRACK,
-  UNCAUGHT_EXCEPTION_TRACK,
   createQuickJsRunner,
   openSandbox,
   type TickReadings,

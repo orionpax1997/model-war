@@ -221,7 +221,7 @@ export const AGENT_TOOLS = [
       "与判定档(未越线 / 贴边),并带「第 N/" +
       `${String(PROBE_CALL_LIMIT)} 次」;而不是只回过或不过。` +
       `**这不等于整张 ${String(TRIAL_MATCHES_PER_CANDIDATE)} 场网格通过**:` +
-      `另 ${String(TRIAL_MATCHES_PER_CANDIDATE - PROBE_MATCH_LIMIT)} 场仍可能越线,evaluate 会照旧拦下。` +
+      `另 ${String(TRIAL_MATCHES_PER_CANDIDATE - PROBE_MATCH_LIMIT)} 场仍可能崩,evaluate 会照旧拦下。` +
       "不收参数,计一步,不占 evaluate 的额度。",
     parameters: NO_PARAMETERS,
   },
