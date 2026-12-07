@@ -9,6 +9,7 @@
  * - `enumerate`:全部 4 人组合 × M 张地图 × K 个种子,带座位轮换与确定性种子;
  * - `season-config`:`season.yaml` 的形状与装载(取值缺省语义由调用方注入);
  * - `ranker`:名次积分纯函数 `rankSeason`;
+ * - `strength`:相对强度的拟合与区间 `rankByStrength`(与 `ranker` 同层、并列口径);
  * - `scheduler`:`runSeason` 处理器与可测核心 `scheduleSeason`(并发赛季 + 退出码驱动的重跑/剔除);
  * - `reporter`:`report.json` 的形状与序列化(纯函数 `renderReportJson` + 薄壳落盘),
  *   以及人类面产物 `report.md` / `narrative/<对局>.md`(纯函数 `renderReportMarkdown` /
@@ -17,6 +18,9 @@
 
 export * from "./enumerate.js";
 export * from "./ranker.js";
+// 强度主榜:Plackett-Luce(四人逐层 softmax)+ MM + 按局 bootstrap。与 `ranker` 同层并列:
+// 名次积分是参考列的记账,强度分是主榜的估计,两边互不校准。
+export * from "./strength.js";
 export * from "./reporter.js";
 export * from "./season-config.js";
 export * from "./scheduler.js";

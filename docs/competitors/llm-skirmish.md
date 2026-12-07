@@ -295,7 +295,7 @@ skirmish view [id]   # 在浏览器打开本地或云端回放(启动静态 serv
 | 模型接入 | OpenCode + Docker + 编排器,完整 pipeline | v0 仅离线"读规则 → 调模型 → 冻结",**引擎不接模型** |
 | 交付 | 网站 + 排名 + 静态回放可视化 | CLI + JSONL 回放(v0);视频内容生产在 v0 外 |
 | 确定性 | SeededRandom + IdGenerator + 同输入必同 tick 流 | 全整数运算 + 同上要求(见 [hld §4.6](../hld.md)) |
-| 评分 | 标准 ELO(K=32,init 1500) | 名次积分制为主(计分细则见 [hld §8.2](../hld.md)) |
+| 评分 | 标准 ELO(K=32,init 1500) | 强度主榜(拟合 + 区间)+ 名次积分参考列(细则见 [hld §8.2](../hld.md)) |
 | 取分机制 | spawn-only 与 spawn-and-creeps 可切换 | 领土/资源/经济复合,四方对称 |
 | 脚本语言 | JavaScript(LLM 写的 `loop()`) | **TypeScript 子集**(引擎同构,沙箱成熟) |
 | 提示可见性 | OBJECTIVE.md 全文公开 | 私有 + 版本号 + diff;规则改动要回写 vision/gdd/hld |
