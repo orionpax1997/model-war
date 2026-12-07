@@ -3,7 +3,7 @@
 # ── 这份文件的定位 ──
 #
 # 字段真源在 `packages/runner/src/season-config.ts`(纯装载器 + 校验),本文件只是**可读范例**,
-# 展示本赛季 5 条参赛模型(N=5)与 M=3 张地图、K=4 个种子的完整形状。它不是一次真跑的配置:
+# 展示本赛季 5 条参赛模型(N=5)与 M=4 张地图、K=1 个种子的完整形状。它不是一次真跑的配置:
 # 除 deepseek-v4-flash 外,其余四条存档的 `<runId>` 是占位符,须先由 `modelwar gen` 产出存档
 # 再替换。装载器只校验**形状与取值域**,存档是否存在由装载期检查(票 06)按 root 判定。
 #
@@ -35,16 +35,21 @@ rankPoints:
   - 0
 
 # 地图池(引用 maps/ 下的 slug);缺省即 maps/ 下全部地图。
-# M × K 须满足 M × K ≡ 0 (mod 4)(座位轮换才精确均摊):3 × 4 = 12 ✓。
+# M × K 须满足 M × K ≡ 0 (mod 4)(座位轮换才精确均摊):4 × 1 = 4 ✓。
+# 四张按墙格数取梯度(200 / 132 / 56 / 44):`corridor-split` 走廊分割、`open-clash` 开阔碎墙、
+# `cross-cut` 对角斜切、`ring-road` 单层方环;争夺结构各不相同,地图偏好才摊得开。
 maps:
   - corridor-split
-  - fortress-core
   - open-clash
+  - cross-cut
+  - ring-road
 
 # ── 赛季规模与参赛集 ──
 
-# 种子数 K;须满足 M × K ≡ 0 (mod 4)。
-seeds: 4
+# 种子数 K;须满足 M × K ≡ 0 (mod 4)。种子是纯派生量(每局种子 = H(masterSeed, 组合, 地图序号,
+# 种子序号)),K=1 只是「每张图只跑一个变体」,不是「种子恒定」;故局数 = 组合数 × 4 × 1,
+# 座位仍按 (mapIndex + seedIndex) mod 4 精确均摊。
+seeds: 1
 
 # 参赛存档引用(archive/<slug>/<runId>),**下标即 playerIndex**,至少 4 条。
 # 名册去重后按 slug 升序参与 4 人组合枚举。以下 5 条 = 本赛季参赛的 5 条模型(N=5)。
