@@ -16,7 +16,7 @@
  * 一直挂在 `unit` 上,而且靠 `it.skipIf(!archivePresent)` 让它在「没有冻档的机器」上静默 skip——
  * `archive/` 不入库,于是本机与 CI 两边都不报红,一条要内核能力的用例就这么藏住了。
  *
- * 那三份陪练 `script.js` 现在入库在 `apps/cli/src/fixtures/archive/`(逐字节副本,摘要钉的就是
+ * 那四份陪练 `script.js` 现在入库在 `apps/cli/src/fixtures/archive/`(逐字节副本,摘要钉的就是
  * 字节),`mkRoot` 只从那里取,所以本文件不再有任何 `skipIf`:在任何机器上两条都跑。
  *
  * ── 移走不等于丢掉覆盖 ──
@@ -240,7 +240,7 @@ const mkRoot = (baseUrl: string): string => {
   symlinkSync(join(repoRoot, "apps"), join(root, "apps"), "dir");
   symlinkSync(join(repoRoot, "maps"), join(root, "maps"), "dir");
   symlinkSync(join(repoRoot, "benchmarks"), join(root, "benchmarks"), "dir");
-  // 三份存档陪练：只把 `script.js` 符号链接进来（**不要**链接整个 archive 目录——
+  // 四份存档陪练：只把 `script.js` 符号链接进来（**不要**链接整个 archive 目录——
   // 那是读盘面的根，gen 会往 `<root>/archive/<slug>/` 里写候选与证据）。
   // 源是**入库 fixture**，不是仓库根的 `archive/`（后者不入库，见文件头注）。
   for (const identity of TRIAL_SPARRING_LADDER) {

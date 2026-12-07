@@ -8,7 +8,7 @@
  *
  * 真安装面（`archive/` 四份陪练档）跑一次真子进程 e2e：它跑的是同一份计划、真实引擎与
  * 真实协议，代价是整张网格复算。`archive/` 不入库，所以安装面由入库 fixture 拼（见
- * `sparring-fixture.ts`）：三份 `script.js` 的逐字节副本，`--plan` 那一条因此在干净克隆与 CI 上
+ * `sparring-fixture.ts`）：四份 `script.js` 的逐字节副本，`--plan` 那一条因此在干净克隆与 CI 上
  * 也跑，而不是 `skipIf` 静默跳过。
  */
 
@@ -55,7 +55,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sha256 = (bytes: string | Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
-/** 三份陪练的事实（与 `loadSparringPool` 交回的形状一致）。 */
+/** 四份陪练的事实（与 `loadSparringPool` 交回的形状一致）。 */
 const sparringScripts: readonly TrialPlanScript[] = TRIAL_SPARRING_LADDER.map((identity) => ({
   id: `${identity.role}:${identity.id}`,
   role: identity.role,
@@ -423,7 +423,7 @@ it("--validate 只校不跑：记录被改（逐场摘要 / 分数 / 胜者）�
   ).toThrow(/不同源/);
 });
 
-/** 装得起三份陪练的安装根：除 `archive/`（那里只有入库 fixture）之外全部指回仓库。 */
+/** 装得起四份陪练的安装根：除 `archive/`（那里只有入库 fixture）之外全部指回仓库。 */
 const fixtureRoot = sparringInstallRoot({ scratch, sparring: "fixture" });
 
 const MODEL = "gpt-6.1-sol";
@@ -461,7 +461,7 @@ it(
 );
 
 it(
-  "--plan 打印的是生成阶段那张网格（满网格、三份角色限定陪练、两张图、逐格种子）",
+  "--plan 打印的是生成阶段那张网格（满网格、四份角色限定陪练、两张图、逐格种子）",
   { timeout: 60_000 },
   () => {
     const printed = spawnSync(
@@ -486,11 +486,16 @@ it(
       ),
     );
     expect(printedPlan.maps.map((map) => map.name)).toEqual([...TRIAL_GRID_MAP_NAMES]);
-    expect(printedPlan.scripts.map((script) => script.role)).toEqual(["top", "mid", "last"]);
+    expect(printedPlan.scripts.map((script) => script.role)).toEqual([
+      "top",
+      "upper",
+      "lower",
+      "last",
+    ]);
     expect(printedPlan.scripts.every((script) => script.id.startsWith(`${script.role}:`))).toBe(
       true,
     );
-    // 来源与摘要逐份对上 fixture：三份榜单档按钉死身份（对手集合与候选模型自己的存档无关，
+    // 来源与摘要逐份对上 fixture：四份榜单档按钉死身份（对手集合与候选模型自己的存档无关，
     // 所以这条断言在任何机器上都一样，不随本机 `archive/` 有无而变）。
     expect(printedPlan.scripts.map((script) => script.source)).toEqual(
       TRIAL_SPARRING_LADDER.map((identity) => `archive:${identity.id}/${identity.runId}`),
@@ -503,7 +508,7 @@ it(
   },
 );
 
-it("安装面缺三份陪练档时 --plan --model 退出 2（不猜计划、不静默降级）", () => {
+it("安装面缺四份陪练档时 --plan --model 退出 2（不猜计划、不静默降级）", () => {
   const root = mkdtempSync(join(scratch, "empty-"));
   mkdirSync(join(root, "rulesets"), { recursive: true });
   copyFileSync(join(repoRoot, "rulesets", "v2.json"), join(root, "rulesets", "v2.json"));

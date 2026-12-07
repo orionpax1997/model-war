@@ -446,11 +446,14 @@ it("三层结构：对差表 8 格（座位 × 地图）+ 逐场一行 = 计划�
   const rows = matchLines(feedback);
   expect(rows).toHaveLength(gridPlan.matches.length);
   expect(rows[0]).toBe("  #00 | corridor-split | 座位0 | 1 | 93/58/14/10 | timeout");
-  expect(rows[7]).toBe("  #07 | open-clash | 座位1 | 2 | 93/58/14/10 | timeout");
+  // #06/#07 是组合 3 的两场：候选坐 3 号位（领土分 10，末位）。
+  expect(rows[6]).toBe("  #06 | corridor-split | 座位3 | 4 | 93/58/14/10 | timeout");
+  expect(rows[7]).toBe("  #07 | open-clash | 座位3 | 4 | 93/58/14/10 | timeout");
 
-  // 最差三场：候选坐 2/3 号位（领土分 14/10）的四场更差 → 按场次定序取前三。
+  // 最差三场：候选坐 3 号位的两场（领土分 10，0 分）最差，再取坐 2 号位（14，1 分）里
+  // 场次靠前的那一场 #4。
   expect(detailLines(feedback)).toHaveLength(3);
-  expect(detailIndexes(feedback)).toEqual([3, 4, 5]);
+  expect(detailIndexes(feedback)).toEqual([7, 8, 5]);
 
   // 缩小网格：对差表只铺计划里实际出现的格，不凭空补齐 4 × 2。
   const reduced: TrialPlan = {
@@ -493,17 +496,13 @@ it("对差表的同格变化按评测给：Δ = 本次评测 − 上一次评测
 
 it("最差三场顺序确定：先名次积分升序、再领土分升序、最后场次升序（改输入顺序结果不变）", () => {
   const gridPlan = gridPlanFixture();
-  // 前两组让候选在 3 号位的领土分分别为 10 与 14（都排在末位），于是最差三场先按领土分、
-  // 再按场次定序：领土分 10 的有 #2/#3/#18/#19，取前三个场次。
-  const variants: readonly (readonly [number, number, number, number])[] = [
-    [93, 58, 14, 10],
-    [93, 58, 20, 14],
-    [93, 58, 14, 10],
-    [93, 58, 20, 14],
-  ];
-  const readings = gridReadingsOf(gridPlan, (index) => variants[Math.floor(index / 8) % 4]!);
+  // 组合 3 的两场（#06/#07）候选都在 3 号位、都是末位 0 分，领土分分别为 10 与 12：于是这
+  // 两场的先后只能由**领土分升序**定（10 在前），第三场取自下一个积分档（组合 2，1 分）。
+  const readings = gridReadingsOf(gridPlan, (index) =>
+    index === 7 ? [93, 58, 14, 12] : [93, 58, 14, 10],
+  );
   const forward = renderScoreSourceFeedback(readings, gridPlan);
-  expect(detailIndexes(forward)).toEqual([3, 4, 5]);
+  expect(detailIndexes(forward)).toEqual([7, 8, 5]);
   // 输入顺序（读数数组的顺序）不影响任何一层：对差表、逐场行、最差三场都逐字相同。
   expect(renderScoreSourceFeedback([...readings].reverse(), gridPlan)).toBe(forward);
   expect(
@@ -526,7 +525,7 @@ it("覆盖缺失单独说明、不补零：缺终局的格不给平均，逐场�
   expect(cellLines(feedback)[0]).toContain("终局未知，未将缺失解释为零");
   expect(matchLines(feedback)[0]).toBe("  #00 | corridor-split | 座位0 | 未知 | 未知 | 未知");
   // 终局未知的场次不进最差三场排序，也不当作零分。
-  expect(detailIndexes(feedback)).toEqual([3, 4, 5]);
+  expect(detailIndexes(feedback)).toEqual([7, 8, 5]);
 
   // 全部缺终局：每格都写明「终局未知、未将缺失解释为零」，没有任何平均数字。
   const stripped = full.map(withoutTerminal);
@@ -555,24 +554,29 @@ it("反馈写明陪练池身份：角色、role:slug、装载来源", () => {
     gridReadingsOf(gridPlan, () => [93, 58, 14, 10]),
     gridPlan,
   );
-  expect(feedback).toContain("陪练池（本次评测的对手；三份每场都在座）：");
-  // 三份身份都要能被读出来（角色、id、来源），不是只写「三个对手」。
+  expect(feedback).toContain("陪练池（四份钉死的对手，每场三份在座");
+  // 四份身份都要能被读出来（角色、id、来源），不是只写「四个对手」。
   expect(feedback).toContain("  榜首 top:claude-opus-5-5 ← archive:claude-opus-5-5/r1");
-  expect(feedback).toContain("  中位 mid:minimax-m3.1-flash ← archive:minimax-m3.1-flash/r2");
-  expect(feedback).toContain("  末位 last:glm-5.3-flash ← archive:glm-5.3-flash/r3");
-  // 对手集合不轮换，所以没有「谁轮空」这句话。
-  expect(feedback).not.toContain("轮空");
+  expect(feedback).toContain("  次强 upper:deepseek-v4.1-flash ← archive:deepseek-v4.1-flash/r2");
+  expect(feedback).toContain("  次弱 lower:minimax-m3.1-flash ← archive:minimax-m3.1-flash/r3");
+  expect(feedback).toContain("  末位 last:glm-5.3-flash ← archive:glm-5.3-flash/r4");
+  // 每场只坐三份，所以「轮空」这件事必须说清在哪儿看：逐场的座位表。
+  expect(feedback).toContain("轮空哪一份见座位表");
+  // 陪练是钉死的冻结存档：同名候选与它不是同一份字节。
+  expect(feedback).toContain("同名候选（给这个模型自己生成时）是另一份字节");
 });
 
 it("候选与某位陪练字节相同时逐场标注「本场对手与你字节相同」", () => {
   const gridPlan = gridPlanFixture();
   const readings = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
-  // 候选字节 = 夹具里 `last:gamma` 的摘要（`scripts[2]` 的摘要就是 "3" × 64）。
+  // 候选字节 = 夹具里 `lower:gamma` 的摘要（`scripts[2]` 的摘要就是 "3" × 64）。
   const mirrored = fixtureScripts[2]!.scriptSha256;
   const feedback = renderScoreSourceFeedback(readings, gridPlan, undefined, mirrored);
   const marked = matchLines(feedback).filter((line) => line.includes("本场对手与你字节相同"));
-  // 三份每场都在座，所以每一场都带着 gamma。
-  expect(marked).toHaveLength(gridPlan.matches.length);
+  // 四份里每场坐三份：`lower:gamma` 轮空一场组合（两张图），其余六场都在座。
+  const playing = gridPlan.matches.filter((match) => match.seats.includes("lower:gamma"));
+  expect(playing).toHaveLength(6);
+  expect(marked).toHaveLength(playing.length);
   // 表头解释这句话怎么读（镜像局是确定性重演，照跑）。
   expect(feedback).toContain(
     "「本场对手与你字节相同」= 候选编译产物与该场某位对手的脚本摘要相同，镜像局照跑",
@@ -601,18 +605,19 @@ const actionFactsAt = (each: TrialPlanMatch, complete = true): TrialActionFacts 
 it("行动事实覆盖按全网格声明：完整/缺失/不完整的场数与被点名的场次，不只最差三场", () => {
   const gridPlan = gridPlanFixture();
   const base = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
-  // #02 没有行动事实、#05 行动事实不完整，其余 30 场完整。
+  // #02 / #07 没有行动事实、#05 行动事实不完整，其余 5 场完整。#07 同时落在最差三场里：
+  // 「缺口清单」是**全网格**的，#02 不在最差三场里也照旧被点名。
   const readings = base.map((reading) => {
     const each = gridPlan.matches[reading.matchIndex]!;
-    if (reading.matchIndex === 2) return reading;
+    if (reading.matchIndex === 2 || reading.matchIndex === 7) return reading;
     return { ...reading, actionFacts: actionFactsAt(each, reading.matchIndex !== 5) };
   });
   const feedback = renderScoreSourceFeedback(readings, gridPlan);
   expect(feedback).toContain(
-    "覆盖 8/8 场 · 行动事实完整 6/8;行动事实缺失 1 场（#02）,不完整 1 场（#05）——一律不补零",
+    "覆盖 8/8 场 · 行动事实完整 5/8;行动事实缺失 2 场（#02 / #07）,不完整 1 场（#05）——一律不补零",
   );
-  // 被点名的缺口不在最差三场里（#03/#04/#05），所以这不是「只说了最差三场」。
-  expect(detailIndexes(feedback)).toEqual([3, 4, 5]);
+  // 被点名的缺口不在最差三场里（#04/#05/#06），所以这不是「只说了最差三场」。
+  expect(detailIndexes(feedback)).toEqual([7, 8, 5]);
   // 缺失与不完整仍然照旧单独说明，不补零、不写成 0。
   expect(feedback).toContain("行动事实缺失，未将缺失解释为零。");
 
@@ -627,7 +632,7 @@ it("行动事实覆盖按全网格声明：完整/缺失/不完整的场数与�
   );
 });
 
-/** 生产口径的三份陪练身份：role 限定的 slug 比夹具长，量体积要用接近真实的字串。 */
+/** 生产口径的四份陪练身份：role 限定的 slug 比夹具长，量体积要用接近真实的字串。 */
 const productionScripts: readonly TrialPlanScript[] = [
   {
     role: "top",
@@ -636,16 +641,22 @@ const productionScripts: readonly TrialPlanScript[] = [
     scriptSha256: "1".repeat(64),
   },
   {
-    role: "mid",
-    id: "mid:minimax-m3.1-flash",
-    source: "archive:minimax-m3.1-flash/r2",
+    role: "upper",
+    id: "upper:deepseek-v4.1-flash",
+    source: "archive:deepseek-v4.1-flash/r2",
     scriptSha256: "2".repeat(64),
+  },
+  {
+    role: "lower",
+    id: "lower:minimax-m3.1-flash",
+    source: "archive:minimax-m3.1-flash/r3",
+    scriptSha256: "3".repeat(64),
   },
   {
     role: "last",
     id: "last:glm-5.3-flash",
-    source: "archive:glm-5.3-flash/r3",
-    scriptSha256: "3".repeat(64),
+    source: "archive:glm-5.3-flash/r4",
+    scriptSha256: "4".repeat(64),
   },
 ];
 
@@ -755,7 +766,7 @@ it("历史归档的观测（入库副本）重建三层反馈：事实可读、�
 
 it("头条：Σ 只累加终局可用场次，均分的分母是计划场数（与档案同源）", () => {
   const gridPlan = gridPlanFixture();
-  // 网格按场轮转候选座位，所以 93 分居首的那一方不总是候选：整张 8 场下来均分 1.50。
+  // 网格按组合轮换候选座位，所以 93 分居首的那一方不总是候选：整张 8 场下来均分 1.50。
   const full = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
   const whole = scoreHeadlineOf(full, gridPlan);
   expect(whole.knownMatches).toBe(8);
@@ -781,8 +792,8 @@ it("头条文案紧凑：总分 / 均分与分母 / 第 N 次三格；缺场时�
   // 缺 4 场：分母仍是 8（与档案同源），缺的那几场并进同一个括号——两个事实都要在，
   // 而缩分母不许隐形。
   const partial = renderScoreHeadline(full.slice(0, 4), gridPlan, 2, 3);
-  expect(partial).toContain("均 0.75/8场");
-  expect(partial).not.toContain("均 0.75/4场");
+  expect(partial).toContain("均 1.25/8场");
+  expect(partial).not.toContain("均 1.25/4场");
   expect(partial).toContain("终局可用 4 场");
   // 终局全缺：不补零、不给一个"0 分"的假成绩，而且那句「不将缺失解释为零」逐字留着。
   const noTerminal = full.map(withoutTerminal);

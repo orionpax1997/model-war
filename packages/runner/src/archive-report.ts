@@ -254,11 +254,13 @@ const candidateScoresOf = (
 /**
  * 网格计划 → 报告投影（不搬逐场明文）。
  *
- * 「跟谁打」= `scripts`（三份，每场都在座）；「哪张图、坐哪、覆盖哪几场」= `coverage`；
+ * 「跟谁打」= `scripts`（四份，每场三份在座）；「哪张图、坐哪、覆盖哪几场」= `coverage`；
  * 逐场细节（哪个种子、哪一号位）以 `source` 指向的计划正文为准——报告不复写一份。
  */
 const gridPlanReportOf = (plan: TrialPlan, source: string): ReportGridPlan => {
-  // 分组维度是地图（`plan.maps` 的顺序），不按「组合」：对手集合不轮换，没有组合这一维。
+  // 分组维度是地图（`plan.maps` 的顺序），不按「组合」：组合只决定「哪一份轮空、候选坐哪」，
+  // 逐组合列出来的那张表会把同一张图的四个座位拆成四行，而读者要的是「这张图我打得怎么样」。
+  // 于是每张图一行，`candidateSeats` 说出这一图覆盖了哪几个座位（v4 = 0/1/2/3 各一次）。
   const coverage = plan.maps.map((map) => {
     const matches = plan.matches.filter((match) => match.map === map.name);
     return {
@@ -455,9 +457,9 @@ export type ReportPlanScript = {
  * （`packages/gen/src/trial-grid.ts`）：报告只**读**它，不新增采集、不改档案形状。
  *
  * ── 只记录不裁决 ──
- * 跨会话分数可不可比是 A2 的事。这里只回答两件事：跟谁打（三份身份）、计划是哪一份
- * （`planSha256`）。对手集合是钉死的那三份，每场都在座，所以这里没有「谁轮空」「谁代位」
- * 这两种话——曾经那一格（在位 = 本席位自己的上一场）随在位档一起消失。
+ * 跨会话分数可不可比是 A2 的事。这里只回答两件事：跟谁打（四份身份）、计划是哪一份
+ * （`planSha256`）。对手集合是钉死的四份、每场坐其中三份，「谁轮空」逐场写在计划里，这里不
+ * 复写；曾经那一格（在位 = 本席位自己的上一场）随在位档一起消失。
  */
 export type ReportCandidateSparring = {
   /** 这条证据属于哪个候选（v3 里就是那次 `evaluate` 的步号）。 */
@@ -468,6 +470,7 @@ export type ReportCandidateSparring = {
   readonly planSha256: string | null;
   /**
    * 陪练身份（`id` / `role` / `source` / `scriptSha256`）；**`null` = 读不到**。
+   * 同族时（slug 与本档模型同名）渲染处会注明「冻结旧档，不是候选本身」。
    *
    * 文件不在 / 没有 `plan` / 形状不合，一律是 `null`——渲染成「未记录」，不猜、不抛。
    */
@@ -479,7 +482,8 @@ export type ReportCandidateSparring = {
  *
  * 报告**不搬逐场明文**：计划正文就在 `ReportGridPlan.source` 指向的存档里；这里只给
  * 「哪张图、坐过哪几个座位、覆盖哪几场」的直读摘要。分组维度是**地图**而不是「陪练组合」：
- * 三份对手每场都在座，没有组合可轮换，剩下的那张可分的表只有图。
+ * 组合只决定「哪一份轮空、候选坐哪」，而读者要的是「这张图我打得怎么样」；每张图一行，
+ * `candidateSeats` 说出这一图覆盖了哪几个座位。
  */
 export type ReportPlanCoverage = {
   readonly map: string;
@@ -493,7 +497,7 @@ export type ReportPlanCoverage = {
 /**
  * 网格计划的报告投影。
  *
- * 三份陪练身份、两张图、计划版本与 `planSha256` 都在这里；`source` 是计划正文在档里的
+ * 四份陪练身份、两张图、计划版本与 `planSha256` 都在这里；`source` 是计划正文在档里的
  * JSON 指针（`<记录来源>#optimization.plan` 或 `#selection.plan`），复现就从那里读。
  */
 export type ReportGridPlan = {
@@ -2150,13 +2154,33 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
       ? `${distinct[0]}–${distinct[distinct.length - 1]}（${distinct.length} 个种子）`
       : distinct.join("/");
   };
+  /**
+   * 陪练 id 里的 slug（`<role>:<slug>` 的后半段）。没有角色前缀时整串就是 slug——v1 / v2 的
+   * 基准脚本 id 是裸名字，这里不猜也不报错。
+   */
+  const slugOfScript = (script: ReportPlanScript): string =>
+    script.id.startsWith(`${script.role}:`) ? script.id.slice(script.role.length + 1) : script.id;
+  /**
+   * 同族陪练的注：陪练 slug 与本档**模型**同名，但它是钉死摘要的**冻结旧档**，
+   * 与正在被生成的这一份候选不是同一份字节。
+   *
+   * 这两种东西在一个模型自己进了陪练池时会同时出现（四份里有一份是
+   * `deepseek-v4.1-flash`），而报告里两边的 id 长得一模一样。不注一句，读者的默认读法会是
+   * 「候选在跟自己的镜像打」——那要么被当成作弊，要么被当成重复计数，两种读法都错。注只
+   * 陈述身份关系，不推断两份脚本是否相同：字节相同由别处的镜像标注回答（候选摘要 vs 计划里的
+   * 摘要），这里不拿「同名」冒充「同字节」。
+   */
+  const sameFamilyNote = (script: ReportPlanScript, model: string): string =>
+    slugOfScript(script) === model
+      ? `；同族陪练=${escape(model)} 的冻结旧档，与候选不是同一份字节`
+      : "";
   /** 一份陪练身份：四要素齐（id / role / source / scriptSha256），复现「跟谁打」用它。 */
-  const renderPlanScript = (script: ReportPlanScript): string =>
-    `${escape(script.id)}（role=${script.role}；source=${escape(script.source)}；scriptSha256=${script.scriptSha256}）`;
-  const renderGridPlan = (plan: ReportGridPlan): string[] => [
+  const renderPlanScript = (script: ReportPlanScript, model: string): string =>
+    `${escape(script.id)}（role=${script.role}；source=${escape(script.source)}；scriptSha256=${script.scriptSha256}${sameFamilyNote(script, model)}）`;
+  const renderGridPlan = (plan: ReportGridPlan, model: string): string[] => [
     `- 生成阶段计划：v${plan.version}；planSha256=${plan.planSha256}；每候选场数=${plan.matchesPerCandidate}；正文 ${escape(plan.source)}（逐场座位/种子/地图从那里读，本报告不搬明文）`,
     `- 地图（${plan.maps.length} 张）：${plan.maps.map((map) => `${escape(map.name)}=${map.sha256}`).join("；")}`,
-    `- 陪练身份（${plan.scripts.length} 份）：${plan.scripts.map(renderPlanScript).join("；")}`,
+    `- 陪练身份（${plan.scripts.length} 份）：${plan.scripts.map((script) => renderPlanScript(script, model)).join("；")}`,
     `- 每图覆盖（${plan.coverage.length} 张）：${plan.coverage
       .map(
         (entry) =>
@@ -2166,7 +2190,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
     `- 逐场种子：${renderSeeds(plan.seeds)}`,
   ];
   /**
-   * 陪练一节（v3）：计划不进 `meta`，三份身份只在候选旁挂的 `.grid.json` 里。
+   * 陪练一节（v3 起）：计划不进 `meta`，四份身份只在候选旁挂的 `.grid.json` 里。
    *
    * ── 为什么每候选一组，而不是合并成一份 ──
    * v3 每次 `evaluate` 各跑一张网格，各自那份旁挂件才是那一次的证据（真档里两次提交之间可能
@@ -2175,7 +2199,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
    *
    * ── 为何又去重，与**谁**比 ──
    * 真档（`archive/gpt-6-luna/2026-11-19T01-33-42-820Z`）两个候选的两份 `.grid.json` 是**逐字
-   * 相同**的（同一 `planSha256`）：把那三行再排一遍只会让人以为两次评测的对手变了。所以
+   * 相同**的（同一 `planSha256`）：把那几行再排一遍只会让人以为两次评测的对手变了。所以
    * 逐字相同的就写「与第 N 步候选逐字相同」，不重复那几份身份——但两个候选各自的文件仍是
    * 分开读的（上一条的那句话只有在两份都读过之后才能说得出来）。
    *
@@ -2186,7 +2210,10 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
    *
    * 读不到就写「未记录」（并指名找的是哪个文件）——不猜、不抛。
    */
-  const renderSparring = (sparring: readonly ReportCandidateSparring[]): string[] => {
+  const renderSparring = (
+    sparring: readonly ReportCandidateSparring[],
+    model: string,
+  ): string[] => {
     const lines: string[] = [];
     // 首次出现且身份可读的那一份：下面每份都与它比，写出来的步号就永远指得到那份真列表。
     let first: ReportCandidateSparring | undefined;
@@ -2210,7 +2237,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
         continue;
       }
       lines.push(`- 陪练（第 ${reading.protocolRound} 步候选，${where}）：`);
-      for (const script of reading.scripts) lines.push(`  - ${renderPlanScript(script)}`);
+      for (const script of reading.scripts) lines.push(`  - ${renderPlanScript(script, model)}`);
       first ??= reading;
     }
     return lines;
@@ -2557,8 +2584,8 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
             ? "；这一跑跟谁打从候选旁挂的 `.grid.json` 读（见下）"
             : "，不追填"),
       );
-    else out.push(...renderGridPlan(report.plan));
-    if (report.sparring.length > 0) out.push(...renderSparring(report.sparring));
+    else out.push(...renderGridPlan(report.plan, report.model));
+    if (report.sparring.length > 0) out.push(...renderSparring(report.sparring, report.model));
     out.push(
       "- 同字节直读：看下表「复用来源」列——标出阶段号的是编译产物与那一阶段字节相同、复用它的网格结果",
       "- 不适用 = 该口径不属本档（v1 历史档没有网格分数；无选拔段时没有复算读数；赛季分数恒不适用）",

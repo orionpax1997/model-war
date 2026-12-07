@@ -23,7 +23,7 @@ v1 / v2 成功档与失败档仍要能被报告、复跑与回放读出。那些
 | `legacy-failure-candidates/` | `archive/mimo-v2.6-pro/failed-2026-11-09T04-05-15-241Z.json` | 带一个 `stage: 0` 候选的传输失败记录（候选描述 + 传输末行） |
 | `v3-glyph-cluster/` | `archive/glyph-cluster/2026-11-19T11-29-52-739Z/` | **v3 真档的唯一副本**（12 步 `bash` + 3 步 `evaluate`、`wall-clock`、3 候选）。升到 v4 之后它证明「v3 照旧可读、不迁移」 |
 | `v1-observed-minimax/` | `archive/minimax-m3.1-flash/observed-2026-10-13T13-48-45-729Z.jsonl` | **观测旁挂件与 `<runId>/` 同级**这个位置，以及 v1 三场观测读出来的三层反馈（座位0 / 同格 / 末位 3 局 / 分差 58） |
-| `sparring-ladder/` | `archive/` 里三份钉死身份（`TRIAL_SPARRING_LADDER`）的 `script.js` | **钉死摘要 == 盘上字节**（身份能核实） |
+| `sparring-ladder/` | `archive/` 里四份钉死身份（`TRIAL_SPARRING_LADDER`）的 `script.js` | **钉死摘要 == 盘上字节**（身份能核实） |
 | `v4-tool-call/` | 由生成侧写入器造（非真档） | **v4 的形状**：一条 steps 里 `bash` / `check` / `probe` / `evaluate` / `done` 五档齐全、`steps[i].toolCall` 带逐字 `argumentsJson`（含 `\u003c` 与多余空格两种与 `action.command` **不同形**的写法） |
 
 每个目录都是一个**报告根的雏形**：`<dir>/archive/<slug>/…`，直接 `cp -r` 到临时目录就能喂
@@ -78,10 +78,10 @@ v1 / v2 成功档与失败档仍要能被报告、复跑与回放读出。那些
 1. **`sparring-ladder/` 只有 `script.js`，没有 `meta.json` / `script.ts`。** 陪练池装载只读两样东西：
    `<slug>/<runId>/script.js` 的字节，与那一层的**目录名**。`meta.json` 是落档那一刻的自述，
    装载故意不信它（摘要现算），所以留一份 `meta.json` 只会让人以为它在参与判定。
-2. **三份钉死身份的 `script.js` 逐字节复制，不裁剪。** 它们的内容摘要钉在
+2. **四份钉死身份的 `script.js` 逐字节复制，不裁剪。** 它们的内容摘要钉在
    `@model-war/schema` 的 `TRIAL_SPARRING_LADDER` 里——裁一刀就不再
-   对得上，「钉死的摘要 == 盘上字节」这条判据也就跟着消失。这三份是这批 fixture 的体积主体
-   （约 70 KB），和 `v3-glyph-cluster/` 逐字节留候选 `.candidate.js` 是同一个理由。
+   对得上，「钉死的摘要 == 盘上字节」这条判据也就跟着消失。这四份是这批 fixture 的体积主体
+   （约 90 KB），和 `v3-glyph-cluster/` 逐字节留候选 `.candidate.js` 是同一个理由。
 3. **`sparring-ladder/` 只保它要证的那条判据。** 一度还放着「在位 = 该模型最近一档」的目录结构
    （一旧一新 + 一条 `feedback-<runId>-<hash>` 旁挂目录），用来钉住「按名字排序取最大」会挑错。
    在位那一席撤掉之后，那条判据连同它的反例一起没了，所以那些目录也一并删掉——留着它们只会

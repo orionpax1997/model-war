@@ -542,7 +542,7 @@ archive/<modelSlug>/<runId>/
 | 评测网格与选拔复算             | `packages/runner/src/trial-plan.test.ts` · `selection-grid.test.ts` · `archive-report-v2.test.ts`                                                                                              |
 | 一次 `evaluate` 真跑满一张网格 | `apps/cli/src/gen-cli.test.ts`                                                                                                                                                                 |
 | 状态与数值确定性               | `packages/replay/src/state-hash.prop.ts` · `state-hash.test.ts` · `gate:no-float`                                                                                                              |
-| 陪练身份与「未记录」           | `packages/runner/src/archive-report-steps.test.ts`(v3 候选旁挂 `.grid.json` 的三份身份与「未记录」)                                                                                            |
+| 陪练身份与「未记录」           | `packages/runner/src/archive-report-steps.test.ts`(v3 候选旁挂 `.grid.json` 的四份身份、同族注与「未记录」)                                                                                     |
 | 档案形状版本与旧档读兼容       | `apps/cli/src/archive-v3.test.ts` · `packages/runner/src/fixtures/archive/README.md`                                                                                                           |
 | 传输韧性与限流处置             | `packages/gen/src/retry.test.ts` · `pipeline.test.ts` · `run.test.ts`                                                                                                                          |
 | 步级度量与受污染分层           | `packages/runner/src/archive-report-steps.test.ts` · `archive-report-v2.test.ts`                                                                                                               |

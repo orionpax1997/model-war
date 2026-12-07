@@ -19,7 +19,7 @@ import { DEFAULT_RANK_POINTS, perMatchScores } from "./ranker.js";
 import { buildTrialPlan, type BuildTrialPlanInput } from "./trial-plan.js";
 import type { TrialGridReading } from "./trial-score.js";
 
-/** 三份陪练的事实（与 `loadSparringPool` 交回的形状一致）。 */
+/** 四份陪练的事实（与 `loadSparringPool` 交回的形状一致）。 */
 const sparringScripts: readonly TrialPlanScript[] = TRIAL_SPARRING_LADDER.map((identity) => ({
   id: `${identity.role}:${identity.id}`,
   role: identity.role,
@@ -27,7 +27,7 @@ const sparringScripts: readonly TrialPlanScript[] = TRIAL_SPARRING_LADDER.map((i
   scriptSha256: identity.scriptSha256,
 }));
 
-/** 生产形状的满网格计划（4 座位 × 2 图）。 */
+/** 生产形状的满网格计划（4 组合 × 2 图 = 8 场，候选四座位各坐两次）。 */
 export const trialGridPlanFixture = (): TrialPlan =>
   buildTrialPlan({
     ruleset: "v2",
