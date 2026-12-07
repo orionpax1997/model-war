@@ -42,28 +42,47 @@ export const HOST_BRIDGE_DRAIN_INTENTS = `${HOST_BRIDGE_PREFIX}drainIntents`;
 export type RunnerKind = "stub" | "quickjs";
 
 /**
+ * 「计异常」那条轨的名字:只有「`loop()` 抛出、且脚本没吞掉」这一条。
+ *
+ * ── 为什么它住在这里,而不在 `quickjs.ts` ──
+ *
+ * 「哪条轨会累加 `exceptionTicks`」是**引擎裁决**的事实(步 0 按它分轨),不是某个执行器的
+ * 实现细节:桩执行器也会交回同形的 `tripped` 观测,所以判据不能只对真沙箱成立。它留在缝上
+ * (`runner/index.ts`),真执行器与探针都从这一处取名字,不会各写一份字面量。
+ *
+ * ── 为什么只有这一条 ──
+ *
+ * 三条预算键(事件 / API / 内存判罚线)触限的后果只有一件:**作废该席位本 tick 的意图**
+ * (单位原地待命),不计异常、不推向判负——「脚本算得慢」与「脚本崩了」是两件事。判负只留给
+ * 这一条轨:它没有可标定的上限(不是规则集键),任一未被吞掉的异常本身即已达阈。
+ */
+export const UNCAUGHT_EXCEPTION_TRACK = "uncaughtException";
+
+/**
  * 观测种类:预算裁决的计量全在执行器侧(计数器住宿主闭包、内存读数要强制回收后取),
  * 而状态写入必须走引擎的 `apply()` 唯一写入口。于是观测只能搭**那一次返回载荷**回来,
  * 由种类分成三条去向:
  *
- * - `tripped`:某条轨已触限——由步 0 落成状态变更(累加 `exceptionTicks`)。判据由执行器算好,
- *   引擎**不做裁决**。阈值判定与淘汰不在引擎这一侧。轨名通常是预算键名;`loop()` 抛异常那条轨没有
- *   预算键(轨名常量见 `quickjs.ts` 的 `UNCAUGHT_EXCEPTION_TRACK`)。
+ * - `tripped`:某条轨已触限——判据由执行器算好,引擎**不做裁决**。阈值判定与淘汰不在引擎这一侧。
+ *   步 0 按轨名分两条路:轨名是 `UNCAUGHT_EXCEPTION_TRACK` 的才落成状态变更(累加
+ *   `exceptionTicks`),三条预算键(事件 / API / 内存判罚线)触限只作废该席位本 tick 的意图
+ *   (本 tick 的 intents 已在执行器侧置空),不计异常、不判负。
  * - `wall-clock-soft`:墙钟软限观测,只披露不判罚——转发给观测出口。
  * - `memory-pressure`:内存压力观测,只披露不判罚——转发给观测出口。
  *
  * 只披露的那两类取值域由真源包 `ObservationLineKind` 定死(观测行的 `kind` 枚举同源),这样
- * 「引擎上报什么」与「观测文件收什么」不可能各写一份。`tripped` 的计数进状态，安全详情走 sidecar。
+ * 「引擎上报什么」与「观测文件收什么」不可能各写一份。`tripped` 的安全详情走 sidecar;
+ * 其中只有未捕获异常那一档累加 `exceptionTicks`,三条预算键那一档只作废本 tick 的意图。
  */
 export type ObservationKind = "tripped" | ObservationLineKind;
 
 /**
  * 一条观测:种类 + 轨名 + 观测值 + 上限值。
  *
- * `track` 是触发它的那条轨的名字(如 `eventTickLimit`),用来读数与定位——`loop()` 抛异常那条轨
- * 不是预算键,但仍按同一个 `tripped` 契约交给唯一写入口。`value` 是观测读数,
- * `limit` 是当时那条轨的上限。引擎在这条载荷上不做裁决:它只把 `tripped` 交给唯一写入口、
- * 把另外两类原样转发。
+ * `track` 是触发它的那条轨的名字(如 `eventTickLimit`),用来读数与定位——也是步 0 分轨的判据:
+ * `UNCAUGHT_EXCEPTION_TRACK` 计异常,其余只截断。`value` 是观测读数,
+ * `limit` 是当时那条轨的上限。引擎在**执行器交回的这条载荷上**不做裁决:阈值判定在执行器侧;
+ * 步 0 只按轨名把 `tripped` 交给唯一写入口或置空意图,把另外两类原样转发。
  */
 export type Observation = {
   readonly kind: ObservationKind;
@@ -91,7 +110,7 @@ export type ActionTickFacts = {
  * 也会带一条观测,于是「有观测」不再意味着「有事情」。
  *
  * 所以这是**另一条通道**,与观测并列而不相交:它只披露,不参与任何判据
- * (`verdictOfTrips` 的零容忍规则一个字不改)。语义上与 `wall-clock-soft` /
+ * (试跑侧的 `verdictOfTrips` 读的是 `tripped` 观测,不读它)。语义上与 `wall-clock-soft` /
  * `memory-pressure` 同类(只披露),但**载体**不同:那两条是「发生了某个可报告的事实」,
  * 它回答的是「用了多少」。
  *

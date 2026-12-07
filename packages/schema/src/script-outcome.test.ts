@@ -62,18 +62,20 @@ it("后果行引用的名字都来自错误码那一档", () => {
 });
 
 /**
- * **两类后果都有行,而且只有这两类。**
+ * **三档后果都有行,而且只有这三档。**
  *
- * 「两类都有行」防的是「某一类定义得整整齐齐,却没有一种情形落在上面」——那等于模型读到一张
- * 空的分类表,而真相是后果只有一种。「只有这两类」防的是有人加第三档:多一档,「要不要兜」
- * 就重新变成一次判断,而这正是这张表存在的理由。
+ * 三档是「丢的范围 × 计不计数」的三种合法组合,一格不多一格不少:单条丢弃、整 tick 但不计数、
+ * 整 tick 且计数。「三档都有行」防的是「某一类定义得整整齐齐,却没有一种情形落在上面」——那
+ * 等于模型读到一张空的分类表;「只有这三档」防的是有人再加一档(比如「延迟到下 tick」),那会
+ * 让「要不要兜」重新变成一次判断。
  *
- * 反例:把某一行改成第三档(并给类加一个键),本条红。
+ * 反例:把某一行改成第四档(并给类加一个键),本条红。
  */
-it("后果只有丢弃与异常两类,且两类都有行", () => {
+it("后果只有丢弃 / 截断 / 异常三档,且三档都有行", () => {
   const used = SCRIPT_OUTCOME_CATALOG.map((entry) => entry.kind);
-  const expected: readonly ScriptOutcomeKind[] = ["discard", "exception"];
-  expect([...new Set(used)].sort(), "落进后果表的类不是那两档").toEqual([...expected]);
+  // 顺序即 `.sort()` 的顺序（判据是「集合相等」，数组按字典序写只是为了让失败措辞读得出来）。
+  const expected: readonly ScriptOutcomeKind[] = ["discard", "exception", "truncate"];
+  expect([...new Set(used)].sort(), "落进后果表的类不是那三档").toEqual([...expected]);
   for (const kind of expected) {
     expect(
       used.filter((used) => used === kind).length,
@@ -85,9 +87,30 @@ it("后果只有丢弃与异常两类,且两类都有行", () => {
     expect(consequence.loss, `${kind} 缺「丢的是什么」`).not.toBe("");
     expect(consequence.tally, `${kind} 缺「累计在哪儿」`).not.toBe("");
   }
-  expect(Object.keys(SCRIPT_OUTCOME_CLASSES).sort(), "类只有这两档,不多不少").toEqual([
+  expect(Object.keys(SCRIPT_OUTCOME_CLASSES).sort(), "类只有这三档,不多不少").toEqual([
     ...expected,
   ]);
+});
+
+/**
+ * **超预算与抛异常必须落在不同的后果行、且分属截断与异常两档。**
+ *
+ * 这组对照是「脚本算得慢」与「脚本崩了」分开的那一格,也是本契约最容易被写错的一处:两者都是
+ * 「整个 tick 白跑」,差别只在**计不计数**——前者只丢这一 tick,后者累计三次就判负出局。把
+ * 超预算归进 `exception`,模型就会以为写得慢是死路;归进 `discard`,它就会以为只丢了某一条。
+ *
+ * 反例:把超预算那一行的 `kind` 改成 `"exception"`(或把它并进抛异常那一行),本条红。
+ */
+it("超预算落在截断档、`loop()` 抛异常落在异常档,两者不是同一行", () => {
+  const rowOf = (needle: string) =>
+    SCRIPT_OUTCOME_CATALOG.filter((entry) => entry.situation.includes(needle));
+  const overBudget = rowOf("超预算");
+  const crashed = rowOf("`loop()` 抛异常");
+  expect(overBudget.length, "「超预算」这一行不见了").toBe(1);
+  expect(crashed.length, "「`loop()` 抛异常」这一行不见了").toBe(1);
+  expect(overBudget[0]?.kind, "超预算只作废本 tick,不计数").toBe("truncate");
+  expect(crashed[0]?.kind, "抛未捕获异常才计数").toBe("exception");
+  expect(overBudget[0]?.situation, "两行不能是同一句").not.toBe(crashed[0]?.situation);
 });
 
 /**

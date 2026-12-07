@@ -21,12 +21,18 @@
  *
  * ── 观测 → 变更这条路径的接通 ──
  *
- * 执行器的返回载荷带观测。本层在它上面**不做裁决**:种类为 `tripped` 的观测转成 `count-exception-tick`
- * 变更(累加该座位的 `exceptionTicks`),另外两类原样转发给观测出口(缺席即静默丢弃)。
- * **一条 `tripped` 计一次**(按异常事件累加),变更带上该观测的轨名——同 tick 两条不同轨
- * 各计一次(见 `apply.ts` 那条变更的注释)。阈值判定(事件/API/内存)与淘汰不在本层:
- * 阈值判定在执行器侧(构造时就拿到阈值),淘汰在步 5 的既有淘汰变更上。本层只负责把
- * 「观测 → 唯一写入口」接通。
+ * 执行器的返回载荷带观测。本层在它上面**不重判阈值**:执行器已经算好哪条轨触限了,本层只决定
+ * **后果**,而后果按轨名分两条:
+ *
+ * - `uncaughtException`(唯一一条计异常轨,常量住在 `runner/index.ts` 的
+ *   `UNCAUGHT_EXCEPTION_TRACK`)→ 落一条 `count-exception-tick` 变更,累加该座位的
+ *   `exceptionTicks`;
+ * - 三条预算键(事件 / API / 内存判罚线)→ **只留观测,不写状态**:该座位本 tick 的意图已经
+ *   在执行器侧置空,这就是全部后果。超预算不该共用「脚本崩了」的死刑——一个写得慢但能打的
+ *   脚本应该变弱,而不是三 tick 后被判负。
+ *
+ * 另外两类观测(墙钟软限 / 内存压力)原样转发给观测出口(缺席即静默丢弃)。淘汰不在本层:
+ * 它落在步 5 的既有淘汰变更上。
  *
  * ── 淘汰方不再被调用 ──
  *
@@ -48,7 +54,7 @@
  */
 
 import type { ScriptExceptionDiagnostic } from "@model-war/replay";
-import type { Observation } from "../../runner/index.js";
+import { UNCAUGHT_EXCEPTION_TRACK, type Observation } from "../../runner/index.js";
 import { apply } from "../../driver/apply.js";
 import { buildSnapshot } from "../../snapshot/snapshot.js";
 import type { PlayerIndex } from "../../world/state.js";
@@ -115,16 +121,21 @@ export const step0Dispatch: Step = (context) => {
     const runner = runnerOf(context, seat);
     runner.setSnapshot(snapshot);
     const output = runner.drainIntents();
-    // 观测在缝上**不做裁决**:每条 `tripped` 落成一条 `count-exception-tick` 变更(唯一写入口)
-    // 并带上轨名,另外两类原样转发给观测出口(tick 与座位在这一层补齐)。阈值判定与淘汰不在本层。
+    // 观测在缝上**不重判阈值**:每条 `tripped` 按轨名分两条路——只有未捕获异常落成
+    // `count-exception-tick`(唯一写入口),三条预算键只留观测、不写状态(见文件头注)。
+    // 另外两类原样转发给观测出口(tick 与座位在这一层补齐)。
     for (const observation of output.observations) {
       if (observation.kind === "tripped") {
-        state = apply(state, context.ruleset.raw, {
-          kind: "count-exception-tick",
-          seat,
-          count: 1,
-          track: observation.track,
-        });
+        if (observation.track === UNCAUGHT_EXCEPTION_TRACK) {
+          state = apply(state, context.ruleset.raw, {
+            kind: "count-exception-tick",
+            seat,
+            count: 1,
+            track: observation.track,
+          });
+        }
+        // 预算三轨的 `tripped` 也进观测文件:它是那一 tick 被截断的取证读数(match 层的问题清单
+        // 读它)。不计异常不等于不留痕。
         const diagnostic = diagnosticOf(observation);
         if (diagnostic !== undefined) {
           context.observations?.record({

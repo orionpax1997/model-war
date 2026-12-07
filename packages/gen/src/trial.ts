@@ -29,7 +29,7 @@
  *
  * ── 退出码是试跑入口的私有协议 ──
  *
- * `0` 通过；`1` 预算超限（stdout = 回喂文本，逐字交回）；其它一律抛错（infra 错误，
+ * `0` 通过；`1` 候选崩了（stdout = 回喂文本，逐字交回）；其它一律抛错（infra 错误，
  * 大声失败，不回喂）。空 stdout 的 `1` 也是抛错：回喂空文本等于往 transcript 里
  * 追加一条空 user 消息，那是入口的协议违约，不是候选的错。
  */
@@ -42,7 +42,7 @@ import { join } from "node:path";
 import type { TrialPlan } from "@model-war/schema";
 
 export type TrialResult = {
-  /** 退出码 0 = 通过；1 = 拦下（`stdout` 为回喂文本）。 */
+  /** 退出码 0 = 通过；1 = 拦下（候选崩了，`stdout` 为回喂文本）。 */
   readonly passed: boolean;
   /**
    * 子进程 stdout。拦下时是**面向模型的文本**——唯一允许回喂给模型的内容；
@@ -182,7 +182,7 @@ export const runTrialScript = (options: {
 /**
  * 跑一次**探针**：同一入口的 `--match-limit` 模式，`stdout` 是三档占用读数文案。
  *
- * 退出码沿用同一套私有协议：`0` = 前 N 场没越线、`1` = 已越线（`stdout` 仍是回喂文本）、
+ * 退出码沿用同一套私有协议：`0` = 前 N 场没崩、`1` = 已经崩了（`stdout` 仍是回喂文本）、
  * 其余 = infra。**没有 `--observations`，也没有 `--expected-plan`**：探针不写证据，也不拿计划
  * 身份当判据（它跑的就是现场重建的那份完整计划的前缀）。
  */

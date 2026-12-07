@@ -282,11 +282,13 @@ export const RULESET_KEY_CATALOG = {
     unit: "exceptions",
     minimum: 0,
     calibration: { state: "final" },
-    description: "累计异常判负阈值(次/整局)。达它则该方判负出局,点位回归中立。",
+    description:
+      "累计未捕获异常的判负阈值(次/整局)。达它则该方判负出局,点位回归中立。" +
+      "**计入这里的只有「脚本抛未被吞掉的异常」**:三条预算键触限只作废本 tick 意图,不往这里添数。",
     schema: {
       type: "integer",
       minimum: 0,
-      description: "累计异常判负阈值(次/整局)。",
+      description: "累计未捕获异常的判负阈值(次/整局)。",
     },
   },
   eventTickLimit: {
@@ -296,7 +298,7 @@ export const RULESET_KEY_CATALOG = {
     calibration: { state: "final" },
     description:
       "单 tick 的控制流事件计数上限(次/tick):以循环回边 / 函数调用 / 函数返回为一格累计。" +
-      "达顶则本 tick 该方 intents 全部丢弃并计一次异常。" +
+      "达顶则本 tick 该方 intents 全部丢弃(单位原地待命),**不累加异常、不判负**。" +
       "**有效分辨率是一整格**(宿主中断粒度,见 hld §5.3):判定只在中断点上发生," +
       "小于一格的取值彼此等价。",
     schema: {
@@ -312,8 +314,12 @@ export const RULESET_KEY_CATALOG = {
     calibration: { state: "final" },
     description:
       "单 tick 的 API 调用计数上限(次/tick)。与控制流事件计数互为盲区:前者抓纯计算死循环," +
-      "后者抓 API 轰炸。",
-    schema: { type: "integer", minimum: 0, description: "单 tick 的 API 调用计数上限(次/tick)。" },
+      "后者抓 API 轰炸。达顶则本 tick 该方 intents 全部丢弃,**不累加异常、不判负**。",
+    schema: {
+      type: "integer",
+      minimum: 0,
+      description: "单 tick 的 API 调用计数上限(次/tick),达顶只作废该 tick 的意图。",
+    },
   },
   memoryLimit: {
     valueType: "integer",
@@ -329,12 +335,13 @@ export const RULESET_KEY_CATALOG = {
     minimum: 0,
     calibration: { state: "final" },
     description:
-      "内存判据的判罚线(bytes):每 tick 末 `runGC()` 后的存活堆读数达它即视同一次异常。" +
+      "内存判据的判罚线(bytes):每 tick 末 `runGC()` 后的存活堆读数达它即作废该 tick 该方的全部" +
+      "意图(单位原地待命),**不累加异常、不判负**。" +
       "软阈是它的 `MEMORY_SOFT_THRESHOLD_RATIO` 倍,是**纯展示项**、不入键清单。",
     schema: {
       type: "integer",
       minimum: 0,
-      description: "内存判据的判罚线(bytes,tick 末存活堆读数)。",
+      description: "内存判据的判罚线(bytes,tick 末存活堆读数),达线只作废该 tick 的意图。",
     },
   },
   wallClockSoftLimit: {

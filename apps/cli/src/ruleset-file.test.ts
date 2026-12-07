@@ -99,11 +99,12 @@ const UNDETERMINED_KEYS = RULESET_KEYS.filter(
 );
 
 /**
- * 定稿键的终值,**逐字抄自标定结论**:v1 的值抄自标定环交接单 §1(`resourcePerSite` 是改值后的
- * 200,不是草案里的 125);v2 只动两个预算键——`eventTickLimit` 50000 / `apiCallTickLimit` 800 取自
- * 测试赛季 1320 局的真峰测量(10 非退化模型 events 真峰 ≤35000、apis 真峰 ≤635,各加余量;旧 sol 单 tick
- * 5.5 万的退化峰值仍在线上,照拦),其余键沿用 v1。四条兵种线的 `spawnTicks`
- * 与 `⌈cost × α⌉` 一致,下面另有断言逐条对)。
+ * 定稿键的终值,**逐字抄自标定结论**:v1 的值抄自标定环交接单 §1(`resourcePerSite` 是改值后那
+ * 一份,不是草案里的旧值);v2 的两条计数键(`eventTickLimit` / `apiCallTickLimit`)取自测试赛季
+ * 1320 局的真峰测量(非退化模型的真峰各加余量,退化峰值仍在线上、照拦),其余键沿用 v1。
+ * `eventTickLimit` 之后被**赛季三 01 号票**抬高一次:那次改的不是标定结论,而是惩罚机制本身
+ * (超预算只作废那一 tick 的意图、不再计异常),旧上限让「算得慢」的脚本每 tick 都白跑,
+ * 所以按新规则重给了一个上限。四条兵种线的 `spawnTicks` 与 `⌈cost × α⌉` 一致,下面另有断言逐条对。
  *
  * **这份抄本存在的唯一理由是把「文件里的数 = 交接单的数」变成机器可判的**,取值真源仍是
  * `rulesets/v2.json`;抄本与文件不一致时红的是下面那条断言,而不是一次看不出所以然的失败。
@@ -127,7 +128,7 @@ const FINAL_VALUES: Partial<Ruleset> = {
   unitCostDivisor: 6,
   // 预算键分批落定稿(计数与异常三键、内存两键、墙钟两键与体积键);八键全部定稿,未定键集为空。
   exceptionTickLimit: 3,
-  eventTickLimit: 50000,
+  eventTickLimit: 100000,
   apiCallTickLimit: 800,
   memoryLimit: 4194304,
   memoryTickCeiling: 524288,

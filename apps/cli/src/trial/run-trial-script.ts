@@ -10,7 +10,7 @@
  *   （不等即 infra，退出 2——那是"计划被换过"或"安装面变了"，不是候选的错）。
  * - `node run-trial-script.js <候选产物.js> --root <安装根> --match-limit <N>`
  *   → **探针模式**：同一份完整计划，只跑**前 N 场**，stdout 打三档占用读数文本，退出码 `0`
- *   （前 N 场没越线）/ `1`（已越线）。**不写观测、不落汇总、不比对计划**（见下节）。
+ *   （前 N 场没崩）/ `1`（已经崩了）。**不写观测、不落汇总、不比对计划**（见下节）。
  *
  * ── `--model` 不再是计划的事实 ──
  *
@@ -35,15 +35,20 @@
  *
  * ── 退出码是 gen 的私有协议，不是 CLI 全局表 ──
  *
- * `0` 通过（含 `--plan`）；`1` 预算超限（stdout = 回喂文本）；`2` 内部/infra 错误（用法错、
+ * `0` 通过（含 `--plan`）；`1` 候选崩了（stdout = 回喂文本）；`2` 内部/infra 错误（用法错、
  * 读不到文件、规则集/地图未过校验、计划与预期不符、作废无法判定、引擎抛错——细节打 stderr）。
  * gen 见 0/1 之外的码即大声失败，不回喂。不要把 `apps/cli/src/exit-codes.ts` 那张表套到这里：
  * 那张表的 1 是"装载期拒跑"，而这里的 1 是"拦下候选"，两码含义不同。
  *
  * ── 跑满，不再早停 ──
  *
- * 网格的观测同时是反馈与分数的原料，所以计划里每一场都跑、一场不少：触限之后仍要跑完并写全部观测，
+ * 网格的观测同时是反馈与分数的原料，所以计划里每一场都跑、一场不少：崩了之后仍要跑完并写全部观测，
  * 只是退出码变成 1（拦截）。判定本身仍是零容忍（`verdictOfTrips`），没有软化。
+ *
+ * ── 预算触限只记录（`0` 仍然是 `0`）──
+ *
+ * 超预算在对局里的后果只有「那一 tick 的意图作废」，不累加异常、不判负（`rules.md` §8）。所以试跑
+ * 也不把它当拒收理由：那些触限逐条写进 stderr 留痕，**不改退出码、不进回喂**。拒收留给崩了的那一条。
  *
  * ── 探针模式：同一份完整计划的前缀，不是另一条执行路径 ──
  *
@@ -96,6 +101,7 @@ import { trialObservationLines, writeTrialObservations } from "./observations.js
 import {
   WATCHED_TRACKS,
   candidateSeatOfPlan,
+  renderBudgetTripObservations,
   probeQuotaOf,
   probeReportOf,
   renderTrialFeedback,
@@ -165,9 +171,9 @@ const probeLimitsOf = (loaded: LoadedTrial): ProbeLimits => {
 /**
  * 探针模式：跑完整计划的**前 `matchLimit` 场**，回三档占用读数文案。
  *
- * 退出码沿用试跑入口那套私有协议：`0` = 前 N 场没越线（含"贴边"与"充裕"两档），`1` = 已越线，
- * `2` = infra。**它不是一个新的判据**：判定还是 `verdictOfTrips` 的零容忍规则，判座位用的是
- * **完整计划**（`candidateSeatOfPlan`），与 `evaluate` 那条路同一个函数。
+ * 退出码沿用试跑入口那套私有协议：`0` = 前 N 场没崩（含"贴边"与"充裕"两档），`1` = 已经崩了，
+ * `2` = infra。**它不是一个新的判据**：判定还是 `verdictOfTrips` 的零容忍规则（盯未捕获异常那条轨），
+ * 判座位用的是**完整计划**（`candidateSeatOfPlan`），与 `evaluate` 那条路同一个函数。
  */
 const runProbe = async (
   loaded: LoadedTrial,
@@ -290,8 +296,19 @@ const main = async (argv: readonly string[]): Promise<number> => {
   );
   if (ignored.length > 0) {
     process.stderr.write(
-      `试跑注：忽略 ${String(ignored.length)} 条非判定触限（对手座位/非看轨），不计入结论。\n`,
+      `试跑注：不计入结论的触限 ${String(ignored.length)} 条（对手座位 / 预算轨——超预算只作废那一` +
+        ` tick 的意图，不判负）。\n`,
     );
+    // 候选座位上的预算触限逐条留痕：它是「这一版在哪一场、哪一 tick、超了多少」的唯一出处，
+    // 只是不进结论（口径见 `trial.ts` 的 `renderBudgetTripObservations`）。
+    for (const line of renderBudgetTripObservations(
+      trips.filter(
+        (trip) =>
+          trip.seat === candidateSeatOf(trip.matchIndex) && !WATCHED_TRACKS.includes(trip.track),
+      ),
+    )) {
+      process.stderr.write(`${line}\n`);
+    }
   }
 
   const verdict = verdictOfTrips(trips, candidateSeatOf);

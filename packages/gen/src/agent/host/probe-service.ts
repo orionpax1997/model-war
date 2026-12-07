@@ -15,7 +15,7 @@
  * 前缀对真档那批预算触限的**漏检率**是这条判据的地基:二值判定在一部分情况下给的是假安心,而
  * "你只用了 24% / 你已贴边 96%"在任何结果下都成立。那两个例数(总例数 / 落在窗口外的例数)
  * 与来历只写在 `@model-war/schema` 的 `probe-limits.ts` 漏检率一段与它的两个常量(本节不复述,
- * 免得两份分叉)。三档文案(已越线 / 贴边 / 充裕)与那两句免责在
+ * 免得两份分叉)。三档文案(已经崩了 / 贴边 / 充裕)与那两句免责在
  * `apps/cli/src/trial/trial.ts` 的 `probeReportOf`。
  *
  * ── 它不占 `evaluate` 的额度,也不产出候选 ──
@@ -208,7 +208,7 @@ export const createProbeService = (deps: ProbeServiceDeps): ProbeService => {
         limit: request.limit,
       });
 
-      // 退出码原样留着:0 = 前 N 场没越线,1 = 已越线。**都不是 `isError`**——它是一次
+      // 退出码原样留着:0 = 前 N 场没崩,1 = 已经崩了。**都不是 `isError`**——它是一次
       // 被受理并跑完的工具调用,读数好坏是 `stdout` 里那段文案的事。
       return {
         exitCode: result.passed ? 0 : 1,

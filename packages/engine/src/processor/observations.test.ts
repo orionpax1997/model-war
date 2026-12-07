@@ -1,12 +1,20 @@
 /**
- * 观测 → 变更这条路径:执行器的返回载荷带观测,步 0 在它上面**不做裁决**——
- * 种类为 `tripped` 的观测落成一条 `count-exception-tick` 变更(累加 `exceptionTicks`)，
- * 同时将安全异常详情旁路转发；另外两类(`wall-clock-soft` / `memory-pressure`)原样转发。
+ * 观测 → 变更这条路径:执行器的返回载荷带观测,步 0 按轨名**分两条路**走——
+ *
+ * - `tripped` + `uncaughtException`:落一条 `count-exception-tick` 变更(累加 `exceptionTicks`),
+ *   并把安全异常详情旁路转发;
+ * - `tripped` + 三条预算键(事件 / API / 内存判罚线):**只转发详情、不写状态**——超限的后果是
+ *   那一 tick 的意图作废(执行器侧已置空),不是一次异常;
+ * - `wall-clock-soft` / `memory-pressure`:原样转发。
+ *
  * 观测出口缺席时只丢弃披露，不影响计数。
  *
  * 本文件用一个**假执行器**(只实现缝的 `setSnapshot` / `drainIntents` 两条方法)证明这条路径通了。
  * 阈值判定与淘汰不在本模块;桩路径的零回归(桩不产出观测 → `exceptionTicks` 恒 0)由
  * `movement.test.ts` / `combat.test.ts` 两条既有断言钉住,这里再补一条。
+ *
+ * 两条路各有一条正反用例:预算轨那一条**必定** `exceptionTicks` 不变(它曾经累加,改判据之后
+ * 再写一遍就是回归),未捕获异常那一条**必定**加一。少任何一半,「哪条轨计异常」就没有机器判据。
  */
 
 import { expect, it } from "vitest";
@@ -16,7 +24,12 @@ import { processTick } from "./index.js";
 import { loadRuleset } from "../ruleset-loader/index.js";
 import { stubRunner } from "../runner/stub.js";
 import { buildTickLine, serializeTickLine } from "../replay-writer/tick-line.js";
-import type { ObservationRecord, RunnerOutput, SeatRunner } from "../runner/index.js";
+import {
+  UNCAUGHT_EXCEPTION_TRACK,
+  type ObservationRecord,
+  type RunnerOutput,
+  type SeatRunner,
+} from "../runner/index.js";
 import type { GameState, PlayerIndex, Site, Terrain } from "../world/state.js";
 
 const RULESET: Ruleset = {
@@ -87,12 +100,18 @@ const fakeRunner = (output: RunnerOutput): SeatRunner => ({
 
 const EMPTY: RunnerOutput = { intents: [], observations: [] };
 
-it("tripped 经步 0 累加计数并旁路安全详情，另外两类观测原样转发", () => {
+it("未捕获异常的 tripped 累加计数并旁路安全详情，另外两类观测原样转发", () => {
   const recorded: ObservationRecord[] = [];
   const seat0 = fakeRunner({
     intents: [],
     observations: [
-      { kind: "tripped", track: "eventTickLimit", value: 9001, limit: 9000 },
+      {
+        kind: "tripped",
+        track: UNCAUGHT_EXCEPTION_TRACK,
+        value: 1,
+        limit: 1,
+        errorName: "TypeError",
+      },
       { kind: "wall-clock-soft", track: "wallClockSoftLimit", value: 12, limit: 10 },
       { kind: "memory-pressure", track: "memoryTickCeiling", value: 100, limit: 90 },
     ],
@@ -105,17 +124,17 @@ it("tripped 经步 0 累加计数并旁路安全详情，另外两类观测原�
     { record: (record) => void recorded.push(record) },
     { exceptionTickLimit: 3 },
   );
-  // tripped 只累加该座位一次，两个软观测不计异常；未达到累计阈值，不判淘汰。
+  // 只有未捕获异常那一条累加该座位一次，两个软观测不计异常；未达到累计阈值，不判淘汰。
   expect(result.state.players.map((player) => player.exceptionTicks)).toEqual([1, 0, 0, 0]);
   expect(result.state.players.every((player) => player.alive)).toBe(true);
-  // 安全详情带发生 tick/seat、原读数及独立累计阈值；两个软观测保持原轨名与数值。
+  // 安全详情带发生 tick/seat、固定错误名及独立累计阈值；两个软观测保持原轨名与数值。
   expect(recorded).toEqual([
     {
       tick: 7,
       seat: 0,
       kind: "exception",
       exceptionTickLimit: 3,
-      diagnostic: { category: "event-budget", used: 9001, limit: 9000 },
+      diagnostic: { category: "uncaught-exception", errorName: "TypeError" },
     },
     {
       tick: 7,
@@ -136,12 +155,59 @@ it("tripped 经步 0 累加计数并旁路安全详情，另外两类观测原�
   ]);
 });
 
-it("同 tick 两条不同轨的 tripped 各计一次并各自披露，未启用累计阈值时不猜值", () => {
+it("预算三轨的 tripped 只留安全详情、不累加计数(超限不是死刑)", () => {
   const recorded: ObservationRecord[] = [];
   const seat2 = fakeRunner({
     intents: [],
     observations: [
       { kind: "tripped", track: "eventTickLimit", value: 9001, limit: 9000 },
+      { kind: "tripped", track: "apiCallTickLimit", value: 401, limit: 400 },
+      { kind: "tripped", track: "memoryTickCeiling", value: 100, limit: 90 },
+    ],
+  });
+  const result = processTick(
+    makeState(),
+    [fakeRunner(EMPTY), fakeRunner(EMPTY), seat2, fakeRunner(EMPTY)],
+    loadRuleset(RULESET),
+    SINK,
+    { record: (record) => void recorded.push(record) },
+    { exceptionTickLimit: 1 },
+  );
+  // 三条预算轨全都触限,一次异常都不记——所以即使阈值是 1 也不判负、仍存活。
+  expect(result.state.players.map((player) => player.exceptionTicks)).toEqual([0, 0, 0, 0]);
+  expect(result.state.players.every((player) => player.alive)).toBe(true);
+  // 不留痕也不行:那一 tick 被截断的事实必须进观测文件(取证读它)。
+  expect(recorded).toEqual([
+    {
+      kind: "exception",
+      tick: 0,
+      seat: 2,
+      exceptionTickLimit: 1,
+      diagnostic: { category: "event-budget", used: 9001, limit: 9000 },
+    },
+    {
+      kind: "exception",
+      tick: 0,
+      seat: 2,
+      exceptionTickLimit: 1,
+      diagnostic: { category: "api-budget", used: 401, limit: 400 },
+    },
+    {
+      kind: "exception",
+      tick: 0,
+      seat: 2,
+      exceptionTickLimit: 1,
+      diagnostic: { category: "memory-budget", used: 100, limit: 90 },
+    },
+  ]);
+});
+
+it("同 tick 一条崩溃 + 一条截断:只有崩溃那一条计数，两条都披露，未启用累计阈值时不猜值", () => {
+  const recorded: ObservationRecord[] = [];
+  const seat2 = fakeRunner({
+    intents: [],
+    observations: [
+      { kind: "tripped", track: UNCAUGHT_EXCEPTION_TRACK, value: 1, limit: 1 },
       { kind: "tripped", track: "apiCallTickLimit", value: 401, limit: 400 },
     ],
   });
@@ -152,13 +218,14 @@ it("同 tick 两条不同轨的 tripped 各计一次并各自披露，未启用�
     SINK,
     { record: (record) => void recorded.push(record) },
   );
-  expect(result.state.players.map((player) => player.exceptionTicks)).toEqual([0, 0, 2, 0]);
+  expect(result.state.players.map((player) => player.exceptionTicks)).toEqual([0, 0, 1, 0]);
+  // 未启用累计阈值(不传 budget)时不猜值:两条详情都不带 `exceptionTickLimit` 这一栏。
   expect(recorded).toEqual([
     {
       kind: "exception",
       tick: 0,
       seat: 2,
-      diagnostic: { category: "event-budget", used: 9001, limit: 9000 },
+      diagnostic: { category: "uncaught-exception", errorName: "unknown" },
     },
     {
       kind: "exception",
@@ -169,7 +236,7 @@ it("同 tick 两条不同轨的 tripped 各计一次并各自披露，未启用�
   ]);
 });
 
-it("观测出口缺席时另外两类静默丢弃,tripped 仍落成状态变更", () => {
+it("观测出口缺席时另外两类静默丢弃,两条 tripped 各自的后果不变", () => {
   const seat1 = fakeRunner({
     intents: [],
     observations: [
@@ -177,14 +244,18 @@ it("观测出口缺席时另外两类静默丢弃,tripped 仍落成状态变更"
       { kind: "tripped", track: "memoryTickCeiling", value: 100, limit: 90 },
     ],
   });
-  // 不传观测出口也不该抛:缺席即静默丢弃。
+  const seat2 = fakeRunner({
+    intents: [],
+    observations: [{ kind: "tripped", track: UNCAUGHT_EXCEPTION_TRACK, value: 1, limit: 1 }],
+  });
+  // 不传观测出口也不该抛:缺席即静默丢弃(计数是状态,与出口在不在无关)。
   const result = processTick(
     makeState(),
-    [fakeRunner(EMPTY), seat1, fakeRunner(EMPTY), fakeRunner(EMPTY)],
+    [fakeRunner(EMPTY), seat1, seat2, fakeRunner(EMPTY)],
     loadRuleset(RULESET),
     SINK,
   );
-  expect(result.state.players.map((player) => player.exceptionTicks)).toEqual([0, 1, 0, 0]);
+  expect(result.state.players.map((player) => player.exceptionTicks)).toEqual([0, 0, 1, 0]);
 });
 
 it("桩执行器不产出观测:exceptionTicks 恒 0(桩路径零回归)", () => {
@@ -200,7 +271,7 @@ it("桩执行器不产出观测:exceptionTicks 恒 0(桩路径零回归)", () =>
 it("exceptionTicks 随每 tick 写进回放行(该栏位在真源包已存在)", () => {
   const seat0 = fakeRunner({
     intents: [],
-    observations: [{ kind: "tripped", track: "eventTickLimit", value: 9001, limit: 9000 }],
+    observations: [{ kind: "tripped", track: UNCAUGHT_EXCEPTION_TRACK, value: 1, limit: 1 }],
   });
   const result = processTick(
     makeState(),

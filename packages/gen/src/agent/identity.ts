@@ -538,9 +538,16 @@ export const digestOf = (manifest: HarnessManifest): string =>
  * 越改越差不会推翻已得的成绩」。这会直接改变它在收尾几步的行为（改与不改、回滚与否），
  * 两套说法下的轨迹不可直接比较，因此断代。
  *
+ * ⚠️ 这一版是**超预算不再是死刑那一版**（2026-12-07 赛季三 01 号票）：契约正文里
+ * 「超预算 → 记一次异常」改成「超预算 → 只作废那一 tick 的意图」，`exceptionTicks` 收窄为
+ * 「未捕获异常的次数」。改的是**模型读到的字节**（`/contract/rules.md` §8 与 `/contract/api.md`
+ * 的后果对照表），而它按整树哈希进身份——所以 `HARNESS_DIGEST` 跟着变。断代而不是调参：
+ * 同一串模型在「算得慢会死」与「算得慢只会白跑一 tick」两套规则下会写出不同的脚本（前者会为了
+ * 躲判负把循环拆小），两套规则下的轨迹不可直接比较。
+ *
  * `HARNESS_VERSION` **不动**:`tool-call/1.0` 说的是协议形状,上限与处方不换协议。
  */
-export const HARNESS_DIGEST = "379d285fcf973216c114bb0142e1c245abdd6b9128f541f7c93b11d2133194c7";
+export const HARNESS_DIGEST = "153d6303cb14f0dcb9c890ee5b6385a8e59791b3eecc28cd116aaac08a9cab7f";
 
 /** 现算的身份:`harnessVersion` + `harnessDigest`,落进档案的就是这两个。 */
 export const harnessIdentity = (): { version: string; digest: string } => ({

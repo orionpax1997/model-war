@@ -120,8 +120,10 @@ export * from "./failure-record.js";
 // 末行 `result` 的终局原因取值域由本模块的 `ReplayOutcomeReason` 定死(09 票销掉 `match-result`)。
 export * from "./replay-line.js";
 
-// 观测行:回放**之外**那份 `observations.jsonl` 的一行(墙钟软限 / 内存压力两类只披露的观测)。
-// 与回放线同级但独立:它永远不进回放、更不进 `stateHash`(hld §5.3)。
+// 观测行:回放**之外**那份 `observations.jsonl` 的一行(墙钟软限 / 内存压力两类只披露的观测),
+// 加上「这一 tick 白跑了」的异常详情行(三条预算键的截断读数与未捕获异常的崩溃名)。
+// 与回放线同级但独立:它永远不进回放、更不进 `stateHash`(hld §5.3);其中只有未捕获异常那一档
+// 累计 `exceptionTicks`。
 export * from "./observation-line.js";
 
 // 各域文件(形状 / 参数清单 / 常量表)一律从这里再导出。

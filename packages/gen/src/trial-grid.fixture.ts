@@ -171,7 +171,7 @@ export const completeGridTrial = (options: CompleteGridTrialOptions = {}): Trial
     }
     return {
       passed: options.passed ?? true,
-      stdout: options.stdout ?? `试跑通过：${String(plan.matches.length)} 场无预算超限。\n`,
+      stdout: options.stdout ?? `试跑通过：${String(plan.matches.length)} 场无未捕获异常。\n`,
     };
   };
 };

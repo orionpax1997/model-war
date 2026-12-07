@@ -1,8 +1,8 @@
 /**
  * 冻结期试跑的纯判定与反馈文案（不经引擎、不起 VM）。
  *
- * 断言对象只有对外可观察的东西：给定一组已记录的预算触限， verdict 给出过/拦、
- * 反馈文本里有没有"第几场、第几 tick、哪项预算、读数/上限/超出"。
+ * 断言对象只有对外可观察的东西：给定一组已记录的触限，verdict 给出过/拦、反馈文本里有没有
+ * "第几场、第几 tick 崩的"，以及**预算触限只留痕不拦**（超限不判负，试跑不该因此拒收）。
  * 真沙箱那一侧（触限怎么被记录下来）由 `match-run` 经真实 `runMatch` + 桩执行器覆盖，
  * 入口脚本（真 VM 跑三场）由手工冒烟与 `gen-cli` e2e 覆盖。
  */
@@ -30,6 +30,7 @@ import {
   candidateSeatOfPlan,
   probeQuotaOf,
   probeReportOf,
+  renderBudgetTripObservations,
   renderScoreSourceObservation,
   renderTrialFeedback,
   verdictOfTrips,
@@ -103,41 +104,36 @@ it("无触限 → 通过，反馈写明场数、地图与种子（05 会重写�
   expect(feedback).toContain(String(TRIAL_GRID_SEED_BASE + TRIAL_MATCHES_PER_CANDIDATE - 1));
 });
 
-it("候选座事件计数超限 → 拦，反馈写明第几场、第几 tick、哪项预算、读数/上限/超出", () => {
+it("候选座预算触限(事件 / API / 内存)→ 不拦:超限不判负,试跑不该拒收", () => {
+  // 新规则下超预算只作废那一 tick 的意图（`rules.md` §8）。试跑若照旧零容忍，新规则在试跑
+  // 阶段就被旧判据拦死——所以这三条轨一次都不许把 verdict 翻成 false。
   const verdict = verdictOfTrips(
-    [trip({ matchIndex: 1, tick: 42, track: "eventTickLimit", value: 55000, limit: 50000 })],
+    [
+      trip({ matchIndex: 1, tick: 42, track: "eventTickLimit", value: 55000, limit: 50000 }),
+      trip({ matchIndex: 2, tick: 118, track: "apiCallTickLimit", value: 812, limit: 800 }),
+      trip({ matchIndex: 3, tick: 9, track: "memoryTickCeiling", value: 600000, limit: 524288 }),
+    ],
     candidateSeatOf,
   );
-  expect(verdict.passed).toBe(false);
-  if (verdict.passed) {
-    return;
-  }
-  expect(verdict.trip.matchIndex).toBe(1);
-  expect(verdict.trip.tick).toBe(42);
-  const feedback = renderTrialFeedback(verdict, plan);
-  expect(feedback).toContain("试跑未通过");
-  expect(feedback).toContain("第 2 场");
-  expect(feedback).toContain("第 42 tick");
-  expect(feedback).toContain("控制流事件计数");
-  expect(feedback).toContain("55000");
-  expect(feedback).toContain("50000");
-  expect(feedback).toContain("5000");
+  expect(verdict.passed, "预算触限不该打回候选").toBe(true);
 });
 
-it("候选座 API 计数超限 → 拦，反馈点名 API 调用计数", () => {
-  const verdict = verdictOfTrips(
-    [trip({ matchIndex: 0, tick: 118, track: "apiCallTickLimit", value: 812, limit: 800 })],
-    candidateSeatOf,
-  );
-  expect(verdict.passed).toBe(false);
-  const feedback = renderTrialFeedback(verdict, plan);
-  expect(feedback).toContain("试跑未通过");
-  expect(feedback).toContain("第 1 场");
-  expect(feedback).toContain("第 118 tick");
-  expect(feedback).toContain("API 调用计数");
-  expect(feedback).toContain("812");
-  expect(feedback).toContain("800");
-  expect(feedback).toContain("12");
+it("预算触限的留痕:写明第几场、第几 tick、哪项预算、读数/上限,并注明不判负", () => {
+  // 「只记录」不是「不记录」：这三行是「这一版在哪一场超了多少」的唯一出处。
+  const lines = renderBudgetTripObservations([
+    trip({ matchIndex: 1, tick: 42, track: "eventTickLimit", value: 55000, limit: 50000 }),
+    trip({ matchIndex: 2, tick: 118, track: "apiCallTickLimit", value: 812, limit: 800 }),
+  ]);
+  expect(lines).toHaveLength(2);
+  expect(lines[0]).toContain("第 2 场");
+  expect(lines[0]).toContain("第 42 tick");
+  expect(lines[0]).toContain("控制流事件计数");
+  expect(lines[0]).toContain("55000");
+  expect(lines[0]).toContain("50000");
+  expect(lines[0]).toContain("不拦");
+  expect(lines[1]).toContain("API 调用计数");
+  // 空输入给空数组（不是一条空行）。
+  expect(renderBudgetTripObservations([])).toEqual([]);
 });
 
 it("对手座位超限 → 通过（基准健康假设：对手的触限不算候选的账）", () => {
@@ -157,37 +153,51 @@ it("对手座位超限 → 通过（基准健康假设：对手的触限不算�
   expect(verdict.passed).toBe(true);
 });
 
-it("候选座未吞异常 / 内存触限 → 通过（试跑只看 events/apis 两轨，其余进联赛三振）", () => {
+it("候选座崩了 → 拦，反馈写明第几场、第几 tick，并说清「崩了」不是「算得慢」", () => {
   const verdict = verdictOfTrips(
-    [
-      trip({ matchIndex: 0, tick: 7, track: "uncaughtException", value: 1, limit: 1 }),
-      trip({ matchIndex: 1, tick: 9, track: "memoryTickCeiling", value: 600000, limit: 524288 }),
-    ],
+    [trip({ matchIndex: 0, tick: 7, track: "uncaughtException", value: 1, limit: 1 })],
+    candidateSeatOf,
+  );
+  expect(verdict.passed, "未捕获异常是唯一会判负的轨，试跑盯的就是它").toBe(false);
+  if (verdict.passed) return;
+  expect(verdict.trip.matchIndex).toBe(0);
+  expect(verdict.trip.tick).toBe(7);
+  const feedback = renderTrialFeedback(verdict, plan);
+  expect(feedback).toContain("试跑未通过");
+  expect(feedback).toContain("第 1 场");
+  expect(feedback).toContain("第 7 tick");
+  expect(feedback).toContain("未被吞掉的异常");
+  expect(feedback).toContain("预算超限只作废那一 tick 的意图，不判负");
+  expect(feedback).toContain("isError");
+});
+
+it("候选座内存触限 → 通过（内存判罚线也只作废那一 tick 的意图）", () => {
+  const verdict = verdictOfTrips(
+    [trip({ matchIndex: 1, tick: 9, track: "memoryTickCeiling", value: 600000, limit: 524288 })],
     candidateSeatOf,
   );
   expect(verdict.passed).toBe(true);
 });
 
-it("多场多触限 → 报首触（先到的场优先），反馈只讲第一条", () => {
+it("多场多触限 → 报首崩的那一场（先到的场优先），预算触限不进结论", () => {
   const verdict = verdictOfTrips(
     [
-      // 第 3 场（matchIndex 2）的候选坐在 3 号位——座位来自计划，不是恒 0。
+      // 第 1 场先触预算、第 3 场才崩：结论必须是第 3 场那次崩溃，预算那一条不参与。
+      trip({ matchIndex: 0, tick: 50, track: "eventTickLimit", value: 55000, limit: 50000 }),
+      // 第 3 场（matchIndex 2）的候选坐在计划给的座位——座位来自计划，不是恒 0。
       trip({
         matchIndex: 2,
         tick: 300,
-        track: "apiCallTickLimit",
-        value: 900,
-        limit: 800,
+        track: "uncaughtException",
+        value: 1,
+        limit: 1,
         seat: candidateSeatOf(2),
       }),
-      trip({ matchIndex: 0, tick: 50, track: "eventTickLimit", value: 55000, limit: 50000 }),
     ],
     candidateSeatOf,
   );
   expect(verdict.passed).toBe(false);
-  if (verdict.passed) {
-    return;
-  }
+  if (verdict.passed) return;
   expect(verdict.trip.matchIndex).toBe(2);
   const feedback = renderTrialFeedback(verdict, plan);
   expect(feedback).toContain("第 3 场");
@@ -253,9 +263,9 @@ it("判据 1（地基）：只用约 60% 预算 → 「充裕」档，三条轨�
   expect(text).not.toContain("API 0/");
   // 充裕档必须自带两句免责。
   expect(text).toContain(`这不等于整张 ${String(TRIAL_MATCHES_PER_CANDIDATE)} 场通过`);
-  // 漏检率那句：场数与其他例数都从 `probe-limits.ts` 的常量**派生**（那组读数的唯一一份），
+  // 「前缀会漏」那句：场数与其他例数都从 `probe-limits.ts` 的常量**派生**（那组读数的唯一一份），
   // 文案里**不逐场列号**，这一条盯的就是那个边界。
-  expect(text).toContain(`漏检率：真档 ${String(PROBE_TRIP_EVIDENCE_TOTAL)} 例预算触限里`);
+  expect(text).toContain(`前缀只看得到这 ${String(PROBE_MATCH_LIMIT)} 场：真档`);
   expect(text).toContain(
     `${String(PROBE_TRIP_EVIDENCE_TOTAL - PROBE_TRIP_EVIDENCE_MISSED)}/${String(PROBE_TRIP_EVIDENCE_TOTAL)}`,
   );
@@ -287,26 +297,24 @@ it("充裕档与贴边档提醒读数只对应旧版本，但 probe 只在可能
   expect(nearLimit.text).toContain("重新 probe");
 });
 
-it("已越线档不催复测：那一档与 evaluate 的拦下话术逐字同源，不许多一句", () => {
-  // 越线时该做的是改，不是复测；加一句就与 `renderTrialFeedback` 的逐字复用不再一致。
+it("已崩档不催复测：那一档与 evaluate 的拦下话术逐字同源，不许多一句", () => {
+  // 崩了该做的是改，不是复测；加一句就与 `renderTrialFeedback` 的逐字复用不再一致。
   const seat = candidateSeatOfPlan(plan)(0);
   const report = probeReportOf({
     plan,
     matchCount: PROBE_MATCH_LIMIT,
-    trips: [
-      { matchIndex: 0, tick: 102, seat, track: "eventTickLimit", value: 61234, limit: 50000 },
-    ],
+    trips: [{ matchIndex: 0, tick: 102, seat, track: "uncaughtException", value: 1, limit: 1 }],
     peakUsage: { eventCount: 61234, apiCalls: 120 },
     limits: PROBE_LIMITS,
   });
   expect(report.text).not.toContain("重新 probe");
 });
 
-it("判据 2（已越线）：一位候选在第 1 场某 tick 越线 → 「已越线」+ evaluate 的同一段话术", () => {
+it("判据 2（已崩）：一位候选在第 1 场某 tick 崩了 → 「已经崩了」+ evaluate 的同一段话术", () => {
   // 夹具按形状构造：候选在第 1 场（matchIndex 0）坐在计划给的座位上。
   const seat = candidateSeatOfPlan(plan)(0);
   const trips: readonly RecordedTrip[] = [
-    { matchIndex: 0, tick: 102, seat, track: "eventTickLimit", value: 61234, limit: 50000 },
+    { matchIndex: 0, tick: 102, seat, track: "uncaughtException", value: 1, limit: 1 },
   ];
   const report = probeReportOf({
     plan,
@@ -318,22 +326,41 @@ it("判据 2（已越线）：一位候选在第 1 场某 tick 越线 → 「已
   expect(report.verdict.passed).toBe(false);
   expect(report.nearLimit).toBe(true);
   const text = report.text;
-  expect(text).toContain("已经越线");
-  // 票面要求的那句：文案含「单 tick 控制流事件计数」（与 evaluate 逐字同源）。
-  expect(text).toContain("单 tick 控制流事件计数");
+  expect(text).toContain("已经崩了");
   expect(text).toContain("第 1 场");
   expect(text).toContain("第 102 tick");
-  // 逐字复用：越线档里那一段与 evaluate 拦下时的文案**完全一致**（只换场数那句话）。
+  // 逐字复用：这一档里那一段与 evaluate 拦下时的文案**完全一致**（只换场数那句话）。
   if (report.verdict.passed) return;
   expect(text).toContain(renderTrialFeedback(report.verdict, plan));
 });
 
-it("判据 3（假绿反例，不许删）：窗口内不越线、窗口外越线 → 「充裕」/「贴边」+ 两句免责", () => {
-  // 同一条坑：触限落在探针窗口**之外**，窗口内抓不到。
+it("判据 2 的反例（不许删）：预算触限不进判定——同一份 trips 换成预算轨就是「充裕」档", () => {
+  // 这一条与上一条成对：同一场、同一 tick，只把轨名从崩溃换成预算触限，判定必须翻成「通过」。
+  // 少了它，「预算触限不再打回」就只是散文里的一句话。
+  const seat = candidateSeatOfPlan(plan)(0);
+  const report = probeReportOf({
+    plan,
+    matchCount: PROBE_MATCH_LIMIT,
+    trips: [
+      { matchIndex: 0, tick: 102, seat, track: "eventTickLimit", value: 61234, limit: 50000 },
+    ],
+    peakUsage: { eventCount: 61234, apiCalls: 120 },
+    limits: PROBE_LIMITS,
+  });
+  expect(report.verdict.passed, "预算触限不判负,evaluate 也不会因此打回").toBe(true);
+  expect(report.text).not.toContain("已经崩了");
+  // 但它仍然留痕：哪一场、哪一 tick、超了多少。
+  expect(report.text).toContain("预算触限");
+  expect(report.text).toContain("只作废那一 tick 的意图，不判负");
+  expect(report.text).toContain("61234");
+});
+
+it("判据 3（假绿反例，不许删）：窗口内没崩、窗口外崩了 → 「充裕」/「贴边」+ 两句免责", () => {
+  // 同一条坑：崩溃落在探针窗口**之外**，窗口内抓不到。
   const outside = TRIAL_MATCHES_PER_CANDIDATE - 1;
   const seat = candidateSeatOfPlan(plan)(outside);
   const trips: readonly RecordedTrip[] = [
-    { matchIndex: outside, tick: 73, seat, track: "apiCallTickLimit", value: 900, limit: 800 },
+    { matchIndex: outside, tick: 73, seat, track: "uncaughtException", value: 1, limit: 1 },
   ];
   const report = probeReportOf({
     plan,
@@ -342,12 +369,12 @@ it("判据 3（假绿反例，不许删）：窗口内不越线、窗口外越�
     peakUsage: { eventCount: 12000, apiCalls: 200 },
     limits: PROBE_LIMITS,
   });
-  // 探针只看前缀 → 那一条不在窗口里，判"没越线"。
+  // 探针只看前缀 → 那一条不在窗口里，判"没崩"。
   expect(report.verdict.passed).toBe(true);
   // 但文案必须写出「这不等于整张网格通过」，否则模型会把绿色读成"整张过了"。
   expect(report.text).toContain(`这不等于整张 ${String(TRIAL_MATCHES_PER_CANDIDATE)} 场通过`);
   expect(report.text).toContain(
-    `另 ${String(TRIAL_MATCHES_PER_CANDIDATE - PROBE_MATCH_LIMIT)} 场若越线`,
+    `另 ${String(TRIAL_MATCHES_PER_CANDIDATE - PROBE_MATCH_LIMIT)} 场若崩了`,
   );
 });
 
@@ -359,9 +386,9 @@ it("判据 3 的另一半：候选座位判据用的是**完整计划**（裁剪
     matchIndex: outside,
     tick: 73,
     seat: seatOutside,
-    track: "apiCallTickLimit",
-    value: 900,
-    limit: 800,
+    track: "uncaughtException",
+    value: 1,
+    limit: 1,
   };
 
   // ① 完整计划 + 全部 trips：拦下（真判定）。

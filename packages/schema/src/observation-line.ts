@@ -22,7 +22,8 @@
  * 由写出侧投影掉。
  *
  * 墙钟软限与内存压力沿用六栏观测；脚本异常详情用独立 `ExceptionLine`，均不进入回放或 stateHash。
- * 普通观测每座位每类只记首条，异常行保留每次触发；两者组成 `MatchObservationLine`。
+ * 普通观测每座位每类只记首条；异常行里三条预算键（截断读数）也每座位每类只记首条，
+ * `uncaught-exception`（崩溃次数）逐次保留。两者组成 `MatchObservationLine`。
  */
 
 import type { ReplaySeat } from "./index.js";
@@ -59,7 +60,16 @@ export type ScriptErrorName =
   | "AggregateError"
   | "unknown";
 
-/** 安全异常详情。预算为宿主已有读数；异常只投影固定名字，绝不保存 message/stack/源码。 */
+/**
+ * 脚本「这一 tick 白跑了」的安全详情。两档判据不同：
+ *
+ * - 三条预算键（`event-budget` / `api-budget` / `memory-budget`）记的是**截断读数**：宿主已有的
+ *   `used` / `limit`，取自 `tripped` 观测的专业词。这一档**不计入 `exceptionTicks`、不判负**
+ *   （「脚本算得慢」与「脚本崩了」是两件事），但照样落一行——它是那一 tick 被截断的取证，
+ *   比赛报告的问题清单读它。
+ * - `uncaught-exception` 记的是**崩溃次数**：只投影固定错误名，绝不保存 message/stack/源码。
+ *   只有这一档给 `exceptionTicks` 加一，累计达阈值则判负出局。
+ */
 export type ScriptExceptionDiagnostic =
   | {
       readonly category: "event-budget" | "api-budget" | "memory-budget";
@@ -72,7 +82,12 @@ export type ExceptionLine = {
   readonly type: "exception";
   readonly tick: number;
   readonly seat: ReplaySeat;
-  /** 当局累计异常淘汰阈值；该轨未启用或旧数据缺失时不提供。 */
+  /**
+   * 当局累计未捕获异常的判负阈值；该数值未配置或旧数据缺失时不提供。
+   *
+   * 它是**读数**，不是距离：预算截断那一档也带它（同一局同一个配置值），
+   * 但那一档不往计数里添数——别把它读成「还差几次就出局」。
+   */
   readonly exceptionTickLimit?: number;
   readonly diagnostic: ScriptExceptionDiagnostic;
 };

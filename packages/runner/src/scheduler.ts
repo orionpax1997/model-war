@@ -31,14 +31,14 @@
  *
  * ── 码 0 的内存披露:读 `observations.jsonl`,不改排名 ──────────────────────
  *
- * 内存超限判负是**正常结果**(exit 0),按 spec/hld §8.4 要在「对局问题清单」里**披露**。码 0 的
+ * 内存压力与预算截断是**正常结果**(exit 0;超限只作废那一 tick,不判负),按 spec/hld §8.4 要在「对局问题清单」里**披露**。码 0 的
  * 局因此额外读同目录的 `observations.jsonl`(有 `kind: "memory-pressure"` 即在 `matchIssues[]`
  * 追加一条 `reason: "memory-pressure"`、`excludedFromRanking: false` 的披露条目——它**仍计入
  * 排名**)。读观测文件是解释性的最佳努力:文件缺失/读不动都不改变该局「成功」的判定。
  *
- * **不用回放的 `players[i].exceptionTicks` 作信号**:它把内存 / API / 未捕获异常 / 事件四条轨的
- * 触限混在一起,单看判不出是不是内存(`tripped` 观测不入 `observations.jsonl`,见 schema 的
- * `observation-line.ts` 头注);内存压力的精确持久化信号只有 `memory-pressure` 观测行。
+ * **不用回放的 `players[i].exceptionTicks` 作信号**:它只数未捕获异常(三条预算轨触限不计入),
+ * 单看它判不出「内存被顶到过」;内存压力的精确持久化信号只有 `memory-pressure` 观测行
+ * (判罚线那一条落的是 `exception` 详情行的 `memory-budget`,去重后每座位每场至多一条)。
  *
  * ── 规则版本隔离是**前置拒绝**,不是报告分组 ─────────────────────────────
  *
