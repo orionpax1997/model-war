@@ -44,9 +44,10 @@ export type ReportPercentiles = {
 };
 
 /**
- * v3 档的形状事实：历史档缺的格一律 `null`，不迁移、不回填。
+ * v3 档的形状事实：所有格都由**形状版本**分派，历史档缺的格一律 `null`，不迁移、不回填。
  *
- * 唯一的例外是 `startedAt`：它是顶层的可选留档字段，与形状版本无关，所以有就读（见 `archiveShapeOf`）。
+ * 时间戳不放这里：`startedAt` 与 `generatedAt` 同类（档里写一笔、照搬进报告的时刻），与形状
+ * 版本无关，所以它挂在 `ArchiveReport` 顶层（见那里的注释），不参与这张表的分派。
  */
 export type ReportArchiveShape = {
   /** `"legacy"` = 没有 `archiveSchemaVersion` 的历史档；报告按它分派整张表。 */
@@ -60,13 +61,6 @@ export type ReportArchiveShape = {
   readonly termination: ArchiveTermination | null;
   /** 终止发生在第几步（0 = 一次模型调用都没有成功）。 */
   readonly atStep: number | null;
-  /**
-   * 这一局会话的起点时刻（绝对 ISO）。`null` = 本档没记到这一格（本字段出现前的历史档），
-   * 报告描成「未记录」，不报错、不猜。
-   *
-   * 只作留档：本报告里由它派生的指标一个也没有——绝对时钟不进确定性路径。
-   */
-  readonly startedAt: string | null;
 };
 
 /**
@@ -292,8 +286,6 @@ const resultOf = (raw: unknown): ReportStepResult | null => {
 
 /**
  * v3 档的形状事实。历史档没有这几格：一律 `null`，不按今天的配置兜底。
- *
- * `startedAt` 是例外：它是顶层可选字段、与形状版本无关，所以两个分支都从记录里读。
  */
 export const archiveShapeOf = (
   record: Record<string, unknown>,
@@ -307,8 +299,6 @@ export const archiveShapeOf = (
       contextLength: null,
       termination: null,
       atStep: null,
-      // 它本来就可选，与形状版本无关：历史档没记到就是 null。
-      startedAt: stringOf(record.startedAt),
     };
   const termination = record.termination;
   if (
@@ -323,7 +313,6 @@ export const archiveShapeOf = (
     contextLength: numberOf(record.contextLength),
     termination: termination === undefined ? null : (termination as ArchiveTermination),
     atStep: numberOf(record.atStep),
-    startedAt: stringOf(record.startedAt),
   };
 };
 

@@ -62,11 +62,12 @@ import type { PricingTable } from "./cost-estimate.js";
 import {
   percent,
   readArchiveReportOf,
-  total,
   type ArchiveReport,
   type ReportCacheHitRate,
-  type ReportTotal,
 } from "./archive-report.js";
+// 四格合计的语义只有一个家（`report-total.ts`）：归档报告与估算成本都从这里取，不经
+// `archive-report.ts` 转手再导出——两条 import 路径迟早会让人以为有两个语义。
+import { total, type ReportTotal } from "./report-total.js";
 
 /**
  * 一局入报告的最小集:凭它 + 存档 + 种子即可独立重算这局的名次与得分(hld §8.2)。
@@ -529,10 +530,10 @@ const generationStatOf = (archiveRef: string, report: ArchiveReport): ModelGener
     input: report.totals.input,
     output: report.totals.output,
     cacheHitRate: report.cacheHitRate,
-    // 生成起点在**档形状投影**（`ReportArchiveShape`）里，与 `contextLength` / `harnessVersion`
-    // 同一层：那些也是「档里写一笔、报告照搬」的事实。没有这一格（旧档）= `null`，不拿
-    // `generatedAt` 顶替：那是冻档时刻，答不了「何时开始」。
-    startedAt: report.shape.startedAt,
+    // 生成起点是报告**顶层**的档级时刻，和 `generatedAt` 同类——不属按形状版本分派的那张表
+    // （`ReportArchiveShape`）。没有这一格（旧档、失败记录）= `null`，不拿 `generatedAt` 顶替：
+    // 那是冻档时刻，答不了「何时开始」。
+    startedAt: report.startedAt,
     // 金额那一格恒在 `totals` 里（渠道没报 = 同形的全空小计，`value` 为 `null`，不是 0）。
     costMicroUsd: report.totals.costMicroUsd,
     // 估算只在给了单价表时存在（`report.estimate === undefined` = 这一跑没给表，这一格就不出现）：

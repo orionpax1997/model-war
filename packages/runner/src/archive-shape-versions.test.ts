@@ -126,7 +126,7 @@ it("v3 真档（glyph-cluster 的瘦身副本）：装载、报告读出，步�
   // v3 档没有工具调用信封:每一格都是 `null`,不会凭空造出一个。
   expect(report.steps?.entries.every((entry) => entry.toolCall === null)).toBe(true);
   // 会话起点本字段出现前的档没有它:读成 `null`(渲染为「未记录」),不报错、不猜、不拿 generatedAt 顶上。
-  expect(report.shape.startedAt).toBeNull();
+  expect(report.startedAt).toBeNull();
 
   // 报告逐字与升版**之前**存下来的那一份相同:读侧的口径不该因为写侧换代而变一个字。
   // golden 是 `archive/glyph-cluster/2026-11-19T11-29-52-739Z` 在 3→4 之前跑出来的那一份
@@ -171,7 +171,7 @@ it("v4 档：装载、报告读出,各档动作各归各档(bash / check / probe
   expect(markdown).toContain(`## ${V4_SLUG} · success`);
   expect(markdown).toContain("archiveSchemaVersion=4");
   // 缺 `startedAt` 的旧档照样装载、照样出报告:那一格写「未记录」而不是 null。
-  expect(report.shape.startedAt).toBeNull();
+  expect(report.startedAt).toBeNull();
   expect(markdown).toContain("- 会话起点：未记录");
   expect(markdown).toContain("| 2 | check |");
   expect(markdown).toContain("| 3 | probe |");

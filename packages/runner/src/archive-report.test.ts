@@ -1078,18 +1078,17 @@ it("会话起点：合成 meta 带 startedAt 就读得出并渲染；缺它写�
   successRecordWithSteps(recorded, { startedAt: "2026-10-12T08:30:00.000Z" });
   const [report] = readArchiveReports(recorded);
   // 跑出来的 ISO 串原样给：报告不把它当时间计算，也不重写成另一种格式。
-  expect(report?.shape.startedAt).toBe("2026-10-12T08:30:00.000Z");
-  // `--json` 的逐档摘要里就是这一格（有则 ISO 串）。
-  expect(await jsonOf(recorded)).toMatchObject([
-    { shape: { startedAt: "2026-10-12T08:30:00.000Z" } },
-  ]);
+  expect(report?.startedAt).toBe("2026-10-12T08:30:00.000Z");
+  // `--json` 的逐档摘要里就是这一格（有则 ISO 串）。它在**报告顶层**，不借 `shape` 分派：
+  // 形状表按 `archiveSchemaVersion` 走，而会话起点与形状版本无关。
+  expect(await jsonOf(recorded)).toMatchObject([{ startedAt: "2026-10-12T08:30:00.000Z" }]);
   expect(await markdownOf(recorded)).toContain("- 会话起点：2026-10-12T08:30:00.000Z");
 
   const without = rootOf();
   successRecordWithSteps(without, {});
   const [missing] = readArchiveReports(without);
   // 可选字段缺席是可读事实，不是坏档：读得出、不抛。
-  expect(missing?.shape.startedAt).toBeNull();
+  expect(missing?.startedAt).toBeNull();
   // 旧档渲染成「未记录」而不是 null，也不拿 generatedAt 顶上。
   expect(await markdownOf(without)).toContain("- 会话起点：未记录");
 });

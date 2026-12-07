@@ -301,12 +301,6 @@ const legacySelectionPlanReportOf = (
 });
 
 /**
- * 四格合计的语义住在 `report-total.ts`（估算成本与 token 合计共用同一句判据），这里原样再导出，
- * 调用方的 `import` 不用改。
- */
-export { total, type ReportTotal };
-
-/**
  * 缓存命中率的合计。比率不可相加，分母单列：只累加「缓存读与总输入都记到」的轮，
  * 缺项不补零；覆盖不完整时 `value` 保持 null，与加总型 `ReportTotal` 同一口径。
  */ export type ReportCacheHitRate = {
@@ -632,6 +626,18 @@ export type ArchiveReport = {
   readonly modelVersion: string | null;
   readonly runId: string;
   readonly source: string;
+  /**
+   * 这一局会话的起点时刻（绝对 ISO，与归档 meta 的 `generatedAt` 同格式）。
+   *
+   * 它**不属档形状**：形状表按 `archiveSchemaVersion` 分派、只放「这一版档有哪些格」，而
+   * `startedAt` 是与版本无关的可选留档字段——和 `generatedAt` 一样是「档里写一笔、报告照搬」
+   * 的时刻，所以挂在顶层与其它档级事实并列，不借 `shape` 分派。
+   *
+   * `null` = 本档没记到这一格（本字段出现前的历史档），渲染成「未记录」：不报错、不猜、也不拿
+   * `generatedAt` 顶替（那是冻档时刻，答不了「何时开始」）。**任何派生指标都不读它**：绝对时钟
+   * 不进确定性路径，它只作留档。失败记录没有这一格，读作 `null`。
+   */
+  readonly startedAt: string | null;
   /**
    * 档案形状的读法分派与形状事实。
    *
@@ -1702,6 +1708,8 @@ const readRecord = (
     kind,
     model: slug,
     modelVersion: typeof record.modelVersion === "string" ? record.modelVersion : null,
+    // 与形状版本无关的可选留档时刻：在就是 ISO 串，不在（本字段出现前的档、失败记录）就是 null。
+    startedAt: typeof record.startedAt === "string" ? record.startedAt : null,
     shape: archiveShapeOf(record, shape),
     steps,
     contamination: contaminationOf({ shape, rounds }),
@@ -2328,7 +2336,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
       `- 形状：archiveSchemaVersion=${report.shape.archiveSchemaVersion}；harness=${escape(report.shape.harnessVersion ?? "null")}；上下文窗口=${report.shape.contextLength ?? "null"}；终止=${report.shape.termination ?? "null"}${report.shape.atStep === null ? "" : `（第 ${report.shape.atStep} 步）`}`,
       // 会话起点只作留档：它与步级 `atMs` 的零点同源，所以「末步 atMs + stepMs」才是这一局的墙钟。
       // 缺它写「未记录」而不是 null：那一格是「本档没记到」，与「记到了空值」不是同一件事。
-      `- 会话起点：${report.shape.startedAt === null ? "未记录" : escape(report.shape.startedAt)}`,
+      `- 会话起点：${report.startedAt === null ? "未记录" : escape(report.startedAt)}`,
       `- 受污染：${renderContamination(report.contamination)}`,
     );
     if (report.failure !== null)
