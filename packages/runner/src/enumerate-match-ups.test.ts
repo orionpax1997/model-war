@@ -78,6 +78,45 @@ it("M × K ≡ 0 (mod 4) 时每个座位的对局数精确相等", () => {
   }
 });
 
+it("每个模型的出场次数精确相等", () => {
+  const participants = ["a", "b", "c", "d", "e", "f"];
+  const matchUps = enumerate({ participants });
+  const appearances = new Map<string, number>(participants.map((player) => [player, 0]));
+  for (const matchUp of matchUps) {
+    for (const seat of matchUp.seats) {
+      appearances.set(seat, (appearances.get(seat) ?? 0) + 1);
+    }
+  }
+  // 每局 4 个座位、名册 6 人:180 局 × 4 ÷ 6 = 120 = C(5,3) × 3 × 4。
+  expect([...new Set(appearances.values())]).toEqual([120]);
+  expect(appearances.size).toBe(6);
+});
+
+it("每对模型的同场次数精确相等", () => {
+  const participants = ["a", "b", "c", "d", "e", "f"];
+  const matchUps = enumerate({ participants });
+  const pairCounts = new Map<string, number>();
+  for (const left of participants) {
+    for (const right of participants) {
+      if (left < right) {
+        pairCounts.set(`${left}-${right}`, 0);
+      }
+    }
+  }
+  for (const matchUp of matchUps) {
+    const seats = [...matchUp.seats].sort();
+    for (let first = 0; first < seats.length; first += 1) {
+      for (let second = first + 1; second < seats.length; second += 1) {
+        const key = `${seats[first] ?? ""}-${seats[second] ?? ""}`;
+        pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
+      }
+    }
+  }
+  // 15 对全在表上(C(6,2)),且每对 72 = 含这两名的组合 C(4,2) 个 × 3 图 × 4 种子。
+  expect(pairCounts.size).toBe(15);
+  expect([...new Set(pairCounts.values())]).toEqual([72]);
+});
+
 it("M × K ≢ 0 (mod 4) 时抛错而非静默偏移", () => {
   expect(() => enumerate({ participants: ["a", "b", "c", "d"], seeds: 2 })).toThrow(/M × K/);
   expect(() => enumerate({ participants: ["a", "b", "c", "d"], seeds: 3 })).toThrow(/mod 4/);
