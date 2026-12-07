@@ -128,8 +128,11 @@ export type CompleteGridTrialOptions = {
   readonly matches?: number;
   /** 完全不写观测与汇总（试跑入口没落盘那条路径）。 */
   readonly writeEvidence?: boolean;
-  /** `.grid.json` 里的成绩；缺省按夹具的终局事实给。 */
-  readonly score?: TrialGridScore;
+  /**
+   * `.grid.json` 里的成绩；缺省按夹具的终局事实给。给**序列**时按调用序号取（超出取最后一项）：
+   * 会话里的候选分数可以不单调（先高后低），而「冻结哪一版」正是按分数选的。
+   */
+  readonly score?: TrialGridScore | readonly TrialGridScore[];
   /** 记下每次调用（用例据此断言「试跑真的被调了几次」）。 */
   readonly calls?: Array<{ readonly artifactPath: string; readonly observationsPath: string }>;
 };
@@ -140,15 +143,20 @@ export type CompleteGridTrialOptions = {
  * 它会：按调用方给的产物现算摘要 → 把观测与汇总写进 `observationsPath`（与真入口同一约定）
  * → 回一个结论。判据全在消费端（服务与 pipeline），这里只造形状。
  */
-export const completeGridTrial =
-  (options: CompleteGridTrialOptions = {}): TrialProbe =>
-  (request) => {
+export const completeGridTrial = (options: CompleteGridTrialOptions = {}): TrialProbe => {
+  /** 本会话第几次试跑（0 起）；`score` 给序列时按它取。 */
+  let call = 0;
+  return (request) => {
     const plan = options.plan ?? request.plan ?? gridPlanFixture();
     const scriptSha256 = sha256Hex(readFileSync(request.artifactPath));
     options.calls?.push({
       artifactPath: request.artifactPath,
       observationsPath: request.observationsPath,
     });
+    const score = Array.isArray(options.score)
+      ? options.score[Math.min(call, options.score.length - 1)]
+      : options.score;
+    call += 1;
     if (options.writeEvidence !== false) {
       writeFileSync(
         request.observationsPath,
@@ -157,7 +165,7 @@ export const completeGridTrial =
       );
       writeFileSync(
         gridSummaryPathOf(request.observationsPath),
-        `${JSON.stringify(fixtureGridSummary(plan, scriptSha256, options.score))}\n`,
+        `${JSON.stringify(fixtureGridSummary(plan, scriptSha256, score))}\n`,
         "utf8",
       );
     }
@@ -166,3 +174,4 @@ export const completeGridTrial =
       stdout: options.stdout ?? `试跑通过：${String(plan.matches.length)} 场无预算超限。\n`,
     };
   };
+};

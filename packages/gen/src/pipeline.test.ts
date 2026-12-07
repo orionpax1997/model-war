@@ -1133,7 +1133,7 @@ it("快照字节 == 评估时的工作区字节:评完之后改文件不影响�
   ).toBe(true);
 }, 60_000);
 
-it("meta.scriptSha256 等于末位候选的产物哈希(胜者取末位,不是某一版的源哈希)", async () => {
+it("meta.scriptSha256 等于胜者候选的产物哈希(并列均分时取较晚那一次,不是源哈希)", async () => {
   const root = mkRoot();
   const model = stubClient(
     sessionOf(["var a = 1;\nfunction loop() {}\n", "var b = 2;\nfunction loop() {}\n"]),
@@ -1151,14 +1151,57 @@ it("meta.scriptSha256 等于末位候选的产物哈希(胜者取末位,不是�
   if (outcome.kind !== "frozen") return;
   const candidates = candidatesOf(outcome.meta);
   expect(candidates).toHaveLength(2);
+  // 两次分数相同（夹具默认给同一个值）：决胜落到「较晚的那一次」。
   const final = candidates[candidates.length - 1]!;
   expect(outcome.meta.scriptSha256).toBe(final.scriptSha256);
   // 冻结的 script.js 字节就是那份产物(复算认编译产物,不认 script.ts)。
   expect(sha256Hex(readFileSync(join(root, "archive/alpha/r1/script.js")))).toBe(
     final.scriptSha256,
   );
-  // 且与首条候选不同(否则这条断言证明不了「取末位」)。
+  // 且与首条候选不同(否则这条断言证明不了「并列取较晚」)。
   expect(final.scriptSha256).not.toBe(candidates[0]?.scriptSha256);
+}, 60_000);
+
+it("胜者取均分最高的那一版,不是末位:越改越差不推翻已得的最高分", async () => {
+  const root = mkRoot();
+  // 三次 evaluate，分数 7 / 0 / 2（总分）：最高分在**第一次**，末位是 2 分的第三次。
+  const best = "var best = 1;\nfunction loop() {}\n";
+  const worst = "var worst = 2;\nfunction loop() {}\n";
+  const middle = "var middle = 3;\nfunction loop() {}\n";
+  const model = stubClient(sessionOf([best, worst, middle]));
+  const workspaceDir = join(root, "ws");
+  mkdirSync(workspaceDir, { recursive: true });
+  const counted = TRIAL_MATCHES_PER_CANDIDATE;
+  const outcome = await withRealBash(workspaceDir, () =>
+    generateOneModel(
+      requestWith(root, {
+        createClient: () => model,
+        workspaceDir,
+        maxSteps: 10,
+        trial: completeGridTrial({
+          score: [
+            { totalPoints: 7, averagePoints: 0.875, countedMatches: counted },
+            { totalPoints: 0, averagePoints: 0, countedMatches: counted },
+            { totalPoints: 2, averagePoints: 0.25, countedMatches: counted },
+          ],
+        }),
+      }),
+      configOf(),
+    ),
+  );
+
+  expect(outcome.kind).toBe("frozen");
+  if (outcome.kind !== "frozen") return;
+  const candidates = candidatesOf(outcome.meta);
+  expect(candidates).toHaveLength(3);
+  const archiveDir = join(root, "archive/alpha");
+  // 冻结的三件套是**第一次**那份字节（均分最高），不是末位的第三次。
+  expect(readFileSync(join(archiveDir, "r1/script.ts"), "utf8")).toBe(best);
+  expect(outcome.meta.scriptSha256).toBe(candidates[0]?.scriptSha256);
+  // 候选序本身不动：三条都在，分数原样（它记录的是会话里发生过什么，不是胜者）。
+  expect(
+    candidates.map((candidate) => (candidate["score"] as { totalPoints: number }).totalPoints),
+  ).toEqual([7, 0, 2]);
 }, 60_000);
 
 it("计划与现场事实不符即 infra:会话大声失败,不把环境故障解释成模型手滑", async () => {

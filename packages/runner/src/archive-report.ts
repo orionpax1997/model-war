@@ -167,7 +167,10 @@ const NOT_APPLICABLE_SCORE: ReportScoreReading = {
 /** 计划的事实投影（种子 / 场数）。判据：v1 的选拔计划有 `seeds`，v2 就是生成阶段那张网格。 */
 const planFactsOf = (
   plan: SelectionPlan | TrialPlan,
-): { readonly seeds: readonly number[]; readonly matchesPerCandidate: number } =>
+): {
+  readonly seeds: readonly number[];
+  readonly matchesPerCandidate: number;
+} =>
   "seeds" in plan
     ? { seeds: [...plan.seeds], matchesPerCandidate: plan.matchesPerCandidate }
     : {
@@ -297,7 +300,10 @@ const legacySelectionPlanReportOf = (
   matchesPerCandidate: plan.matchesPerCandidate,
   seeds: [...plan.seeds],
   map: { name: plan.map, sha256: plan.mapSha256 },
-  baselines: plan.baselines.map(({ id, scriptSha256 }) => ({ id, scriptSha256 })),
+  baselines: plan.baselines.map(({ id, scriptSha256 }) => ({
+    id,
+    scriptSha256,
+  })),
 });
 
 /**
@@ -318,7 +324,10 @@ export type UsageReading = {
   readonly state: "recorded" | "missing" | "null" | "invalid" | "unknown";
   readonly semantic: "total-input" | "unknown" | null;
   readonly conflict: boolean;
-  readonly candidates: readonly { readonly source: string; readonly value: number | null }[];
+  readonly candidates: readonly {
+    readonly source: string;
+    readonly value: number | null;
+  }[];
 };
 export type ReportUsage = Readonly<
   Record<
@@ -376,7 +385,10 @@ export type ReportObservations = {
   readonly observedMatches: number | null;
   readonly noScoreSource: number | null;
   readonly readings: readonly TrialObservationLine[];
-  readonly issues: readonly { readonly line: number; readonly reason: string }[];
+  readonly issues: readonly {
+    readonly line: number;
+    readonly reason: string;
+  }[];
 };
 
 /**
@@ -511,7 +523,10 @@ export type ReportLegacySelectionPlan = {
   readonly matchesPerCandidate: number;
   readonly seeds: readonly number[];
   readonly map: ReportPlanMap;
-  readonly baselines: readonly { readonly id: string; readonly scriptSha256: string }[];
+  readonly baselines: readonly {
+    readonly id: string;
+    readonly scriptSha256: string;
+  }[];
 };
 
 /**
@@ -817,7 +832,10 @@ const normalizeUsage = (raw: unknown): ReportUsage => {
         Object.hasOwn(root, "cache_read_input_tokens") ||
         Object.hasOwn(root, "cache_creation_input_tokens")));
   // messages 输入为未缓存量；完整输入须三项齐全，不能替缺缓存补零。
-  input = { ...input, semantic: input.state === "unknown" ? "unknown" : "total-input" };
+  input = {
+    ...input,
+    semantic: input.state === "unknown" ? "unknown" : "total-input",
+  };
   if (semantic === "anthropic" || (!Object.hasOwn(root, "prompt_tokens") && anthropicInput)) {
     const paths = USAGE_ANTHROPIC_INPUT_PATHS;
     input = sumUsageFields(raw, paths);
@@ -881,7 +899,10 @@ const observationSchema = z.fromJSONSchema(
   JSON.parse(
     JSON.stringify({
       ...TRIAL_OBSERVATION_JSON_SCHEMA,
-      properties: { ...TRIAL_OBSERVATION_JSON_SCHEMA.properties, actionFacts: actionFactsShape },
+      properties: {
+        ...TRIAL_OBSERVATION_JSON_SCHEMA.properties,
+        actionFacts: actionFactsShape,
+      },
     }),
   ) as z.core.JSONSchema.JSONSchema,
 );
@@ -946,7 +967,11 @@ const expectedMatchOf = (
   const match = caliber.plan.matches.find((entry) => entry.matchIndex === matchIndex);
   return match === undefined
     ? undefined
-    : { seed: match.seed, candidateSeat: match.candidateSeat, seats: match.seats };
+    : {
+        seed: match.seed,
+        candidateSeat: match.candidateSeat,
+        seats: match.seats,
+      };
 };
 
 const observationsOf = (
@@ -1167,7 +1192,9 @@ const candidateObservationsOf = (
         return [];
       return [
         {
-          ...observationsOf(root, `${directory}/${entry.name}`, { caliber: { kind: "legacy" } }),
+          ...observationsOf(root, `${directory}/${entry.name}`, {
+            caliber: { kind: "legacy" },
+          }),
           protocolRound,
         },
       ];
@@ -1288,7 +1315,10 @@ const selectionFailureOf = (
   record: Record<string, unknown>,
   descriptors: readonly ArchiveOptimizationCandidate[],
   protocolRounds: number,
-): { plan: SelectionPlan | TrialPlan; candidates: SelectionCandidateIdentity[] } | null => {
+): {
+  plan: SelectionPlan | TrialPlan;
+  candidates: SelectionCandidateIdentity[];
+} | null => {
   if (record.selectionFailure === undefined) return null;
   const parsed = selectionFailureSchema.safeParse(record.selectionFailure);
   if (!parsed.success || record.classification !== "selection" || descriptors.length !== 3)
@@ -1599,15 +1629,19 @@ const readRecord = (
             ? { kind: "self" }
             : { kind: "legacy" };
   /**
-   * 冻结候选的**位置**：v3 = 选拔胜者所在的位置、选拔缺席时 = 候选序末位；
-   * one-shot 档保持原判据（选拔胜者的 `stage`、缺席时第三阶段 2），旧档照旧。
+   * 冻结候选的**位置**：有选拔段时 = 选拔胜者所在的位置；agent 形态无选拔段时 = `meta.scriptSha256`
+   * 直接指名的那一位（胜者取均分最高，不一定是末位）；one-shot 档保持原判据（缺席时第三阶段 2），旧档照旧。
    */
-  const frozenPosition =
-    selection === undefined
-      ? agentShape
-        ? descriptors.length - 1
-        : 2
-      : selectedPositionOf(selection);
+  const frozenPosition = ((): number => {
+    if (selection !== undefined) return selectedPositionOf(selection);
+    if (!agentShape) return 2;
+    // 反查失败就退回末位：装载期的 `checkAgentCandidateRelations` 已经拒过「冻结字节不在候选序里」
+    // 这种档，报告侧不必再抛一次（它也要能读失败档）。
+    const index = descriptors.findIndex(
+      (descriptor) => descriptor.scriptSha256 === optimizationMeta?.scriptSha256,
+    );
+    return index >= 0 ? index : descriptors.length - 1;
+  })();
   const optimizationCandidates = descriptors.map((descriptor) =>
     candidateReportOf(
       root,
@@ -1642,9 +1676,17 @@ const readRecord = (
           ),
         )
       : [];
-  /** 末位候选：v3 是候选序末位；one-shot 档仍是第三阶段（旧判据不改）。 */
-  const finalCandidateOf = (candidates: readonly ReportCandidate[]): ReportCandidate | null =>
-    agentShape ? (candidates[candidates.length - 1] ?? null) : (candidates[2] ?? null);
+  /** 最终候选：agent 形态是冻结位置上的那一位（不一定是末位）。 */
+  const finalCandidateOf = (candidates: readonly ReportCandidate[]): ReportCandidate | null => {
+    if (!agentShape) return candidates[2] ?? null;
+    // 失败档的 `optimization` 缺席，描述符是另一组（`failureDescribed`）：冻结位置对不上它，
+    // 回退末位（旧行为）。没冻结脚本的档本就没有「胜者」这回事。
+    const index =
+      frozenPosition >= 0 && frozenPosition < candidates.length
+        ? frozenPosition
+        : candidates.length - 1;
+    return candidates[index] ?? null;
+  };
   const optimizedFinal = finalCandidateOf(optimizationCandidates);
   const observations =
     optimizedFinal?.observations ??
@@ -1988,9 +2030,9 @@ export const readArchiveReports = (
         entry.isDirectory() && (options.model === undefined || entry.name === options.model),
     )
     .sort((a, b) => a.name.localeCompare(b.name))) {
-    for (const entry of readdirSync(join(archive, slug.name), { withFileTypes: true }).sort(
-      (a, b) => a.name.localeCompare(b.name),
-    )) {
+    for (const entry of readdirSync(join(archive, slug.name), {
+      withFileTypes: true,
+    }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (entry.name.startsWith(".tmp-")) continue;
       let source: string;
       let kind: "success" | "failure";
@@ -2014,8 +2056,8 @@ export const readArchiveReports = (
         reports.push(
           readRecord(root, source, slug.name, kind, runId, options.runId, options.pricing),
         );
-      } catch {
-        const reason = "记录 JSON、优化/选拔元数据或候选身份不合法，无法生成摘要";
+      } catch (error) {
+        const reason = `记录 JSON、优化/选拔元数据或候选身份不合法，无法生成摘要：${error instanceof Error ? error.message : String(error)}`;
         if (options.onReadIssue === undefined) throw new Error(reason);
         options.onReadIssue({ source, reason });
       }
@@ -2261,7 +2303,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
     "> 三类分数互不替代：生成阶段（网格平均名次积分，分母 = 每候选场数）／选拔复算（独立子进程重跑同一张网格，只作校验读数，不是第二个排名依据）／赛季（赛季报告口径，本报告不冒充）。不属本档口径的分数写「不适用」，不补零、不留空。",
     "> 配置和渠道能力是请求意图与支持声明；HTTP 接受不证明参数执行，服务端模型回报不认证后端身份。证据来源自由文本、prompt、原响应与诊断不公开。",
     "> --run-id 显式指定本轮标识：其它记录为历史；未指定时全部未分轮，不将历史失败当作本轮失败或参赛资格。",
-    "> 最终观测独立读取 observed-<runId>.jsonl；旧档标记最后完成试跑，可能在 infra 后留旧读数。回喂前后的候选按协议 round 单列，不合并命中数。成功档最后 round 与最终文件精确匹配且新事实 hash 符合 meta 编译 JS hash 时标记最终候选。",
+    "> 最终观测独立读取 observed-<runId>.jsonl；旧档标记最后完成试跑，可能在 infra 后留旧读数。回喂前后的候选按协议 round 单列，不合并命中数。成功档标记的最终候选是**冻结字节命中**的那一位（胜者取均分最高，历史档是末位），不是按位置假定。",
     // 命中率的口径必须写在报告正面：它一旦被当效率指标读，结论就会反。
     "> 缓存命中率是**回归哨兵**，不是效率指标：agent 形态每步重发完整历史，分子分母同步长，命中率是步数的函数而不是缓存效率的函数。它低于该步的理论值只说明前缀被打断了（时间戳注入、序列化不确定、中途改 system）——那是别处看不见的真 bug 信号。有信息量的是每步 prompt 大小与增长。",
     "> 步级耗时是诊断列，不是排名主指标：`stepMs = sendMs + harnessMs`（模型慢还是沙箱慢由两列分开回答），会话总墙钟由 `max(atMs + sendMs + harnessMs)` 跨步聚合，档案顶层不另放一份。分位按最近秩（不插值）；缺数据写 null，不写 0。",
@@ -2556,7 +2598,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
             ]),
         `- 独立 seeds=${renderSeeds(plan.seeds)}；不同 JS=${selection.distinctScripts}；已执行 ${selection.executedMatches} 场；复用 ${selection.reusedMatches} 场`,
         `- 环境：rulesetSha256=${selection.rulesetSha256}；runtime=${selection.sandboxRuntimeHash}`,
-        `- 实际冻结候选位置=${report.frozenCandidate?.stage ?? "null"}；冻结字节校验=${report.frozenCandidate?.scriptState ?? "null"}；末位候选位置=${report.finalCandidate?.stage ?? "null"}`,
+        `- 实际冻结候选位置=${report.frozenCandidate?.stage ?? "null"}；冻结字节校验=${report.frozenCandidate?.scriptState ?? "null"}；最终候选位置=${report.finalCandidate?.stage ?? "null"}`,
       );
     }
     if (report.failure?.classification === "selection")
@@ -2618,11 +2660,14 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
     /**
      * 候选分节：**同一份候选只列一次**。
      *
-     * v3 的候选可能是 1 个，那时「初次」与「最终」是同一份（末位即最终候选），逐节列会把同
+     * v3 的候选可能是 1 个，那时「初次」与「最终」是同一份，逐节列会把同
      * 一份字节写两遍——读起来像两次评测。所以按候选身份（source + hash）合并标签：重复的那几
      * 份只出一节，标题写全它担任的角色。
      */
-    const candidateSections: { labels: string[]; candidate: ReportCandidate }[] = [];
+    const candidateSections: {
+      labels: string[];
+      candidate: ReportCandidate;
+    }[] = [];
     for (const [label, candidate] of [
       ["初次候选", report.initialCandidate],
       ...report.intermediateCandidates.map((candidate) => ["中间候选", candidate] as const),
@@ -2748,7 +2793,10 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
 
 export const runArchiveReport = async (
   args: readonly string[],
-  io: { readonly stdout: (text: string) => void; readonly stderr: (text: string) => void } = {
+  io: {
+    readonly stdout: (text: string) => void;
+    readonly stderr: (text: string) => void;
+  } = {
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(text),
   },

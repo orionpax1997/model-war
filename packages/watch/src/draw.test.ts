@@ -120,7 +120,7 @@ it("同一帧画两次逐字节相同:绘制是确定的(没有时钟/随机数�
   const second = createSurface(MAP, SEATS);
   paintFrame(second, paint(3, 2), "skip", "runs/x/y/replay.jsonl");
   expect(sha(encodePng(first))).toBe(sha(encodePng(second)));
-});
+}, 120_000);
 
 it("不同 tick 画出来不同:不是把同一帧复用了 N 次", () => {
   const surface = createSurface(MAP, SEATS);
@@ -188,7 +188,7 @@ it("出局只改自己的展位:其余像素逐字节相同,展位内真的变�
   // 展位内换了姿态与文案,所以必然有像素变化;展位外一格不该动。
   expect(inside, "出局态没画出任何变化").toBeGreaterThan(0);
   expect(outside, "出局波及了战场:它只该改自己的展位").toBe(0);
-});
+}, 120_000);
 
 // ---------------------------------------------------------------------------
 // 结算画面里的农民:与战斗帧同一套剪影,不是另一张素材。

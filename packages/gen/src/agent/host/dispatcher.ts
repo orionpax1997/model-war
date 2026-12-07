@@ -132,7 +132,7 @@ export const TOOL_USAGE = {
     "同一份快照上全部块命中才落盘,任一块对不上则零改写。改已有脚本默认用它,不要用 sed -i。",
   finish:
     "用法:finish(不接受参数)——收工。调用它之后不会有下一轮:会话在这一步结束," +
-    "成绩取你最后一次 evaluate 评的那一版。计一步。",
+    "成绩取你**均分最高**的那一版 evaluate(并列时取较晚的那一次),不是最后写的那一版。计一步。",
 } as const;
 
 /** 带参数时的拒绝:一句用法 + 点名多出来的参数(不执行、不吃配额)。 */
@@ -317,7 +317,10 @@ export const createSessionTools = (options: SessionToolsOptions): SessionTools =
         const parsed = parsedArgumentsOf(call.argumentsJson);
         const content = parsed?.["content"];
         if (typeof content !== "string") return argumentShapeRefusal("write", call.argumentsJson);
-        return await file.write({ workspaceDir: options.workspaceDir, content });
+        return await file.write({
+          workspaceDir: options.workspaceDir,
+          content,
+        });
       }
       case "edit": {
         const parsed = parsedArgumentsOf(call.argumentsJson);

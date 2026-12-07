@@ -53,6 +53,7 @@ import {
   type ArchiveStep,
   type ArchiveTermination,
   type ArchiveValidation,
+  compareSelectionCandidates,
   type FailureClassification,
   type FailureRecord,
   type TrialGridScore,
@@ -167,7 +168,9 @@ export type GenerationLogEntry = {
 };
 
 /** 传输末行:形状上的差别只有 `kind` 与缺少用量/停止原因。 */
-export type GenerationTransportLogEntry = GenerationLogEntry & { readonly kind: "transport" };
+export type GenerationTransportLogEntry = GenerationLogEntry & {
+  readonly kind: "transport";
+};
 
 /**
  * 失败结论。
@@ -311,7 +314,10 @@ type StepFacts = {
   infra?: string;
 };
 
-const createStepFacts = (): { readonly current: StepFacts; readonly reset: () => void } => {
+const createStepFacts = (): {
+  readonly current: StepFacts;
+  readonly reset: () => void;
+} => {
   const current: StepFacts = {};
   return {
     current,
@@ -388,7 +394,11 @@ const observeServices = (options: {
         // 执行器在沙箱返回后大声失败;这一步回一条**工具响应**只是为了让通道收得住。
         const message = cause instanceof Error ? cause.message : String(cause);
         options.facts.infra = message;
-        return { exitCode: 1, stdout: "", stderr: `evaluate:评测基础设施失败:${message}\n` };
+        return {
+          exitCode: 1,
+          stdout: "",
+          stderr: `evaluate:评测基础设施失败:${message}\n`,
+        };
       }
       if (outcome.submission !== undefined) {
         options.facts.submission = {
@@ -451,7 +461,13 @@ const createExecutor =
           ? // `bash` 且命令串只有空白:不起一次只为退出 0 的 `bash`。动作层已经拒掉了**空**
             // `command`(归 `malformed-arguments`),所以这里只剩「一串空白」这一种。
             (request.command ?? "").trim() === ""
-            ? { stdout: "", stderr: "", exitCode: 0, timedOut: false, isError: undefined }
+            ? {
+                stdout: "",
+                stderr: "",
+                exitCode: 0,
+                timedOut: false,
+                isError: undefined,
+              }
             : {
                 ...(await sandbox.run({
                   command: request.command ?? "",
@@ -483,7 +499,10 @@ const createExecutor =
       ...(executed.isError === undefined ? {} : { isError: executed.isError }),
       ...(facts.submission === undefined
         ? {}
-        : { submission: facts.submission, evaluateCall: facts.evaluateCall ?? 1 }),
+        : {
+            submission: facts.submission,
+            evaluateCall: facts.evaluateCall ?? 1,
+          }),
     };
   };
 
@@ -539,7 +558,11 @@ const sendWithTransportRetry = async (options: {
   readonly sleep: RetrySleep;
 }): Promise<
   | { readonly ok: true; readonly response: ModelResponse }
-  | { readonly ok: false; readonly message: string; readonly diagnostics: readonly string[] }
+  | {
+      readonly ok: false;
+      readonly message: string;
+      readonly diagnostics: readonly string[];
+    }
 > => {
   const attempt = await retryTransport({
     send: async () => {
@@ -565,7 +588,11 @@ const sendWithTransportRetry = async (options: {
   });
   return attempt.ok
     ? { ok: true, response: attempt.response }
-    : { ok: false, message: attempt.failure.message, diagnostics: attempt.failure.diagnostics };
+    : {
+        ok: false,
+        message: attempt.failure.message,
+        diagnostics: attempt.failure.diagnostics,
+      };
 };
 
 /**
@@ -621,7 +648,10 @@ export const scoreFromCandidateEvidence = (deps: {
       expectedPlan: plan,
       scriptSha256: productSha256,
     });
-    return { score: summary.score, matchCount: summary.plan.matchesPerCandidate };
+    return {
+      score: summary.score,
+      matchCount: summary.plan.matchesPerCandidate,
+    };
   };
 };
 
@@ -928,8 +958,14 @@ export const generateOneModel = async (
       if (result === undefined) continue;
       validation =
         result.kind === "tsc"
-          ? { passed: false, errors: ["最后一次 check 的类型检查没通过", ...result.errorCodes] }
-          : { passed: result.errorCodes.length === 0, errors: [...result.errorCodes] };
+          ? {
+              passed: false,
+              errors: ["最后一次 check 的类型检查没通过", ...result.errorCodes],
+            }
+          : {
+              passed: result.errorCodes.length === 0,
+              errors: [...result.errorCodes],
+            };
     }
 
     const agentFields: AgentArchiveFields = {
@@ -959,12 +995,19 @@ export const generateOneModel = async (
       };
     }
 
-    // 成绩取最后一次 evaluate 的那一版:候选序的末位。
+    // 成绩取**均分最高**的那一版,不是最后一次提交的那一版。
     //
-    // 冻结的是**评估时那份快照**,不是会话停下时的工作区:模型在最后一次 `evaluate` 之后又改坏
+    // 候选是一串迭代,而迭代不保证单调:`evaluate` 给了分数,模型仍可能把好设计改坏
+    // (把逐单位的目标分配改成全军一个目标,分数就掉下来了),而它未必回滚到分数最高的那一次。
+    // 旧规则取末位,于是冻结的恰好可能是最差的一份——判据不能假设「最后一次提交 = 最好的一次」。
+    //
+    // 顺序与选拔复算同源(`@model-war/schema` 的 `compareSelectionCandidates`):均分降序 →
+    // 较晚的那一次 → 摘要字典序。两处必须是同一条判据,否则写出来的档与读它的复算会各挑一个胜者。
+    //
+    // 冻结的仍是**评估时那份快照**,不是会话停下时的工作区:模型在最后一次 `evaluate` 之后又改坏
     // 文件不影响成绩(它可能只是想清理一下)。屏幕上的 `script.ts` / `script.js` 与候选条目的
     // `scriptSha256` 因此字节同源。
-    const final = candidates[candidates.length - 1]!;
+    const final = winnerOf(candidates);
     const frozen = freezeFromCandidate({
       root: request.root,
       slug,
@@ -1003,11 +1046,20 @@ export const generateOneModel = async (
       validation,
       tscVersion: frozen.tscVersion,
       scriptSha256: frozen.scriptSha256,
-      optimization: { version: 3, candidates } satisfies ArchiveOptimizationAgent,
+      optimization: {
+        version: 3,
+        candidates,
+      } satisfies ArchiveOptimizationAgent,
       ...agentFields,
     });
 
-    const commit = commitArchive({ root: request.root, slug, runId, stagingDir, meta });
+    const commit = commitArchive({
+      root: request.root,
+      slug,
+      runId,
+      stagingDir,
+      meta,
+    });
     if (!commit.ok) {
       return {
         kind: "failed",
@@ -1085,6 +1137,32 @@ const submissionOfStep = (
  * 两个哈希在这里各归各位:**源**的 sha256 只在候选快照的文件名里(报告侧对不上时自己算),
  * 而档案契约要的 `meta.scriptSha256` 是**产物**的字节哈希(契约§3「复算认编译产物」)。
  */
+/**
+ * 从候选序里选出冻结哪一版:**均分最高**,并列时取较晚的那一次。
+ *
+ * 顺序由 `@model-war/schema` 的 `compareSelectionCandidates` 定,与选拔复算同一条判据。
+ * agent 形态的候选没有 `stage`,把步号同时投影成 `stage` 与 `protocolRound`:一次 `evaluate`
+ * 占一个协议轮,`step` 就是那个轮号(见 `ArchiveOptimizationCandidateAgent` 的注解)。
+ */
+const winnerOf = (
+  candidates: readonly ArchiveOptimizationCandidateAgent[],
+): ArchiveOptimizationCandidateAgent =>
+  candidates.reduce(
+    (best, candidate) =>
+      compareSelectionCandidates(orderingOf(candidate), orderingOf(best), "later-stage") < 0
+        ? candidate
+        : best,
+    candidates[0]!,
+  );
+
+/** 候选投影成决胜顺序的四项;四条顺序的定义在 schema 的 `selection-order.ts`。 */
+const orderingOf = (candidate: ArchiveOptimizationCandidateAgent) => ({
+  averagePoints: candidate.score.averagePoints,
+  stage: candidate.step,
+  protocolRound: candidate.step,
+  scriptSha256: candidate.scriptSha256,
+});
+
 const freezeFromCandidate = (options: {
   readonly root: string;
   readonly slug: string;
@@ -1102,7 +1180,11 @@ const freezeFromCandidate = (options: {
       readonly validation: ArchiveValidation;
       readonly scriptSha256: string;
     }
-  | { readonly ok: false; readonly diagnostics: readonly string[]; readonly message: string } => {
+  | {
+      readonly ok: false;
+      readonly diagnostics: readonly string[];
+      readonly message: string;
+    } => {
   const archiveDir = join(options.root, "archive", options.slug);
   const sourcePath = join(archiveDir, candidateSourceFile(options.observationsFile));
   const scriptPath = join(archiveDir, options.scriptFile);

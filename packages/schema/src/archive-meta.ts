@@ -112,7 +112,7 @@ export const OPTIMIZATION_GRID_VERSION = 2 as const;
  * v3 = 分步（agent）形态的候选序。
  *
  * 只有 `{version, candidates}`：候选条数 1..3、**没有 `stage`**。`stage` 连同它对应的
- * 阶段机制一起消失，候选的数组下标就是「第几次评测」，末位即最终候选。
+ * 阶段机制一起消失，候选的数组下标就是「第几次评测」，胜者取**均分最高**的那一次（并列取较晚）。
  * 阶段概念的其余下游（反馈轮数、跨阶段复用、网格计划与陪练身份）也随之作废，所以 v3 的
  * 优化段里既不写 `feedbackRounds`，也不写 `plan` / `sparring` / `reusedFromStage`。
  */
@@ -423,8 +423,9 @@ export type ArchiveStep = {
 /**
  * v3 的候选：**没有 `stage`**，`step` 是那次 `evaluate` 的步号。
  *
- * 数组下标即「第几次评测」；末位即最终候选（`optimization` 缺席时也就是胜者）。
- * `score` / `matchCount` 必填：成绩取最后一次 `evaluate` 评的那个版本，且分母不许缩。
+ * 数组下标即「第几次评测」。`optimization` 缺席时（非成功档）没有胜者这回事；
+ * 有冻结脚本时，**胜者是均分最高的那一次**（并列取较晚），可以不是末位。
+ * `score` / `matchCount` 必填：成绩来自那次 `evaluate` 评的那个版本，且分母不许缩。
  */
 export type ArchiveOptimizationCandidateAgent = {
   readonly step: number;
@@ -638,7 +639,7 @@ const OPTIMIZATION_CANDIDATE_PROPERTIES = {
   // - `plan` 不在档里那一版（v3 起）：计划搬到了候选旁挂的 `.grid.json`，写入端由
   //   `packages/gen/src/trial-grid.ts` 的 `parseTrialGridSummary` 拿它与 expected plan 逐字比，
   //   连 `countedMatches` 一起核（不缩分母）；档案这一格由 `checkAgentCandidateRelations`
-  //   核步号、独占文件与末位 hash——它**不**比场数，因为 v3 起那件事已经不在 `meta` 里了。
+  //   核步号、独占文件与冻结字节 hash——它**不**比场数，因为 v3 起那件事已经不在 `meta` 里了。
   //
   // 另有一条**不相干**的路：计划**自身**的形状（`trial-plan.ts` 的 `TRIAL_PLAN_JSON_SCHEMA`）
   // 用 `const TRIAL_PLAN_VERSION` 与「能否由事实重建」把异代计划明着拒掉——那是为了在报告里
