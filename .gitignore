@@ -50,6 +50,10 @@ runs/**
 renders/**
 !renders/.gitkeep
 
+# 早期漏写 s 的落点(`-o render/`):产物与 renders/ 同类,一并忽略,
+# 免得六个 mp4 长期挂着让 `git status` 不干净。新产物请写进 renders/。
+render/**
+
 # 脚本生成的工作区(`<slug>/<runId>/`):一个候选一份脚本 + 观测记录,随生成跑一次多一批。
 # 与 `packages/tools/src/scope/test-inputs.ts` 的 `OUTPUT_ROOTS` 同一条判据——那边早就把它
 # 当产物落点,这边不忽略就等于让每次 `gen` 都往工作区里扔一堆未跟踪文件。
