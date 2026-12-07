@@ -395,7 +395,7 @@ tick 末存活堆占用 ≥ `memoryTickCeiling`。·异常·与 `loop()` 抛异�
 **参数取值**
 
 键·值·量纲·说明
-`tickLimit`·600·tick·对局上限(总 tick 数)。超时走终局名次结算,不由超时判负。
+`tickLimit`·1200·tick·对局上限(总 tick 数)。超时走终局名次结算,不由超时判负。
 `captureTicks`·10·tick·占领一个点位所需的累积 tick。基地与资源点**统一单值**,不分类型(gdd §4)。
 `initialResources`·16·resources·开局资金。保证 tick 0 就能在「补经济」与「补兵」之间作选择;下界取 0(开局一无所有是自洽的)。
 `harvestRate`·1·resources/tick·单个农民在一个有效采集 tick 里获得的资源量。

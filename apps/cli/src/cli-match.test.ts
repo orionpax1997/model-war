@@ -1,5 +1,5 @@
 /**
- * 真沙箱里的**整场对局**:`match` 跑满 600 tick 写回放、真实基准脚本当执行体、`--root` 的
+ * 真沙箱里的**整场对局**:`match` 跑满 `tickLimit` 写回放、真实基准脚本当执行体、`--root` 的
  * 解析顺序。
  *
  * 这批用例每一例都要起一个真 bwrap 沙箱跑完整场(4–8s),是本仓最贵的一组进程级断言。
@@ -10,6 +10,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { prepareCli, sandboxRuntimeHash, type CliHarness } from "./cli-harness.js";
 
@@ -47,8 +48,11 @@ it(
     expect(lines[0].wasiRandomFill).toBeTruthy();
     expect(lines[0].wasiTimezoneOffset).toBeTruthy();
     expect(lines.at(-1).type).toBe("result");
-    // 600 tick + meta + result。
-    expect(lines).toHaveLength(602);
+    // `tickLimit` + meta + result。行数从 rulesets 现读,不另抄一份上限。
+    const { tickLimit } = JSON.parse(
+      readFileSync(fileURLToPath(new URL("../../../rulesets/v2.json", import.meta.url)), "utf8"),
+    ) as { tickLimit: number };
+    expect(lines).toHaveLength(tickLimit + 2);
     // 回放能渲染:第二条命令看得到画面。
     const shown = cli.run(["replay", replayPath]);
     expect(shown.status).toBe(0);

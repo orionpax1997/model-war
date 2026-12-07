@@ -112,7 +112,7 @@ const UNDETERMINED_KEYS = RULESET_KEYS.filter(
  * 类型标注是 `Partial<Ruleset>`:键名拼错、兵种线六个子字段写错或写漏,由 `tsc -b` 先拦一道。
  */
 const FINAL_VALUES: Partial<Ruleset> = {
-  tickLimit: 600,
+  tickLimit: 1200,
   captureTicks: 10,
   initialResources: 16,
   harvestRate: 1,
