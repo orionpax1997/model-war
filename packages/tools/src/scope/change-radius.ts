@@ -325,6 +325,11 @@ export const RADIUS: readonly Radius[] = [
     why: "赛季配置样例,被解析侧的单测当夹具读",
   },
   {
+    area: "showcase.example.yaml",
+    suites: ["test"],
+    why: "娱乐条线配置样例;与 season.example.yaml 同一个装载器,形状判据在同一组单测里",
+  },
+  {
     area: "skills-lock.json",
     suites: [],
     why: "技能锁(提交时间与内容快照),按路径读",

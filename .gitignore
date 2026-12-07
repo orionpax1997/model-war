@@ -26,6 +26,8 @@ stryker-setup-*.js
 /models.yaml
 /season.yaml
 /season-*.yaml
+# 娱乐条线的配置同理:每期一个种子一个目录,内容随 runs/ 漂;模板见 `showcase.example.yaml`。
+/showcase-*.yaml
 
 # 本地冻结档案与模型生成档案;已跟踪的历史文件不受忽略规则影响
 /archive/
