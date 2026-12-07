@@ -360,6 +360,8 @@ it("冒烟:假端点后端到端跑通一次会话(真网格,有候选即成功�
 
     const meta = JSON.parse(readFileSync(join(slugDir, runId, "meta.json"), "utf8")) as {
       archiveSchemaVersion: number;
+      generatedAt: string;
+      startedAt: string;
       protocolRounds: number;
       prompts: readonly string[];
       steps: readonly { action: { kind: string }; stdout: string }[];
@@ -382,6 +384,11 @@ it("冒烟:假端点后端到端跑通一次会话(真网格,有候选即成功�
       };
     };
     expect(meta.archiveSchemaVersion).toBe(ARCHIVE_SCHEMA_VERSION);
+    // 会话起点：真 CLI 跑出来的档里它就在盘上，是合法 ISO，且不晚于冻档时刻（取值在会话开始前）。
+    // 这一格只作留档：报告里由它派生的指标一个也没有（见 `archive-report` 的会话起点那一行）。
+    expect(meta.startedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u);
+    expect(meta.startedAt).toBe(new Date(meta.startedAt).toISOString());
+    expect(Date.parse(meta.startedAt)).toBeLessThanOrEqual(Date.parse(meta.generatedAt));
     // v3 的公式:轮数 = 过程记录条数;起始 prompt 恒一条(不是每步一份)。
     expect(meta.protocolRounds).toBe(3);
     expect(meta.steps).toHaveLength(3);

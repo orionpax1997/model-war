@@ -13,6 +13,15 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import {
+  estimateCostOf,
+  readPricingTable,
+  type PricingTable,
+  type ReportCostEstimate,
+  type RoundCostUnpricedReason,
+  type RoundTokenCounts,
+} from "./cost-estimate.js";
+import { total, type ReportTotal } from "./report-total.js";
+import {
   USAGE_NUMERIC_FIELDS,
   USAGE_READING_PATHS,
   USAGE_ANTHROPIC_INPUT_PATHS,
@@ -291,18 +300,10 @@ const legacySelectionPlanReportOf = (
   baselines: plan.baselines.map(({ id, scriptSha256 }) => ({ id, scriptSha256 })),
 });
 
-export type ReportTotal = {
-  readonly value: number | null;
-  readonly recordedTotal: number | null;
-  readonly recordedRounds: number;
-  readonly expectedRounds: number;
-};
-
 /**
  * 缓存命中率的合计。比率不可相加，分母单列：只累加「缓存读与总输入都记到」的轮，
  * 缺项不补零；覆盖不完整时 `value` 保持 null，与加总型 `ReportTotal` 同一口径。
- */
-export type ReportCacheHitRate = {
+ */ export type ReportCacheHitRate = {
   readonly value: number | null;
   readonly recordedValue: number | null;
   readonly cacheReadTotal: number | null;
@@ -321,7 +322,15 @@ export type UsageReading = {
 };
 export type ReportUsage = Readonly<
   Record<
-    "input" | "output" | "cacheRead" | "cacheWrite" | "cacheWrite5m" | "cacheWrite1h" | "reasoning",
+    | "input"
+    | "output"
+    | "cacheRead"
+    | "cacheWrite"
+    | "cacheWrite5m"
+    | "cacheWrite1h"
+    | "reasoning"
+    /** 渠道自报标价金额（整数微美元）。只作留档：派生指标一个都不读它。 */
+    | "costMicroUsd",
     UsageReading
   >
 >;
@@ -618,6 +627,18 @@ export type ArchiveReport = {
   readonly runId: string;
   readonly source: string;
   /**
+   * 这一局会话的起点时刻（绝对 ISO，与归档 meta 的 `generatedAt` 同格式）。
+   *
+   * 它**不属档形状**：形状表按 `archiveSchemaVersion` 分派、只放「这一版档有哪些格」，而
+   * `startedAt` 是与版本无关的可选留档字段——和 `generatedAt` 一样是「档里写一笔、报告照搬」
+   * 的时刻，所以挂在顶层与其它档级事实并列，不借 `shape` 分派。
+   *
+   * `null` = 本档没记到这一格（本字段出现前的历史档），渲染成「未记录」：不报错、不猜、也不拿
+   * `generatedAt` 顶替（那是冻档时刻，答不了「何时开始」）。**任何派生指标都不读它**：绝对时钟
+   * 不进确定性路径，它只作留档。失败记录没有这一格，读作 `null`。
+   */
+  readonly startedAt: string | null;
+  /**
    * 档案形状的读法分派与形状事实。
    *
    * `archiveSchemaVersion: "legacy"` 是**分派结果**而不是历史档的一个字段：旧档没有这一格，
@@ -657,18 +678,18 @@ export type ArchiveReport = {
   readonly rounds: readonly ArchiveReportRound[];
   readonly totals: Readonly<Record<"sendMs" | keyof ReportUsage, ReportTotal>>;
   readonly cacheHitRate: ReportCacheHitRate;
-};
-
-const total = (values: readonly (number | null)[], expectedRounds: number): ReportTotal => {
-  const recorded = values.filter((value): value is number => value !== null);
-  const recordedTotal =
-    recorded.length === 0 ? null : recorded.reduce((sum, value) => sum + value, 0);
-  return {
-    value: recorded.length === expectedRounds && expectedRounds > 0 ? recordedTotal : null,
-    recordedTotal,
-    recordedRounds: recorded.length,
-    expectedRounds,
-  };
+  /**
+   * 按外部单价表补录的**估算**成本（只看收敛响应）。
+   *
+   * **没给单价表时这一格不存在**（不是 `null`）：报告不给估算，`--json` 里也就不出现这个键，
+   * 不会凭空多出一列金额。给了表就是 `ReportCostEstimate`（哪怕算不出值：模型不在表里 /
+   * 用量缺项时 `costMicroUsd` 是四格全空，`rounds` 里写明每轮为什么没值）。
+   *
+   * 它**与 `totals.costMicroUsd`（渠道自报标价）是两种口径**：这里的是按目录价重算的估算，
+   * 两者并列展示、永不相加、永不互相覆盖，也都不参与任何派生指标（命中率、均分、排名）。
+   * 归档 `meta.json` 里不会出现它：它只在报告层派生。
+   */
+  readonly estimate?: ReportCostEstimate;
 };
 
 const cacheHitRateTotal = (
@@ -825,6 +846,8 @@ const normalizeUsage = (raw: unknown): ReportUsage => {
     cacheWrite5m: pickUsageField(raw, USAGE_READING_PATHS.cacheWrite5m),
     cacheWrite1h: pickUsageField(raw, USAGE_READING_PATHS.cacheWrite1h),
     reasoning: pickUsageField(raw, USAGE_READING_PATHS.reasoning),
+    // 写侧归一好的整数微美元，读侧只验白名单与数字形状，不重算、也不按 token 乘单价。
+    costMicroUsd: pickUsageField(raw, USAGE_READING_PATHS.costMicroUsd),
   };
 };
 
@@ -1442,7 +1465,9 @@ const readRecord = (
   slug: string,
   kind: "success" | "failure",
   runId: string,
-  currentRunId?: string,
+  currentRunId: string | undefined,
+  /** 外部单价表；不给 = 这份报告不出估算（不凭空多出金额列）。 */
+  pricing: PricingTable | undefined,
 ): ArchiveReport => {
   let record: Record<string, unknown>;
   try {
@@ -1683,6 +1708,8 @@ const readRecord = (
     kind,
     model: slug,
     modelVersion: typeof record.modelVersion === "string" ? record.modelVersion : null,
+    // 与形状版本无关的可选留档时刻：在就是 ISO 串，不在（本字段出现前的档、失败记录）就是 null。
+    startedAt: typeof record.startedAt === "string" ? record.startedAt : null,
     shape: archiveShapeOf(record, shape),
     steps,
     contamination: contaminationOf({ shape, rounds }),
@@ -1894,10 +1921,43 @@ const readRecord = (
         convergedRounds.map((round) => round.usage.reasoning.value),
         protocolRounds,
       ),
+      costMicroUsd: total(
+        convergedRounds.map((round) => round.usage.costMicroUsd.value),
+        protocolRounds,
+      ),
     },
     cacheHitRate: cacheHitRateTotal(convergedRounds, protocolRounds),
+    /**
+     * 估算成本只在**这里**派生（报告层），不回写归档。只看收敛响应，与上面几格同一批轮：
+     * 未收敛的 transport 尝试没有可用的完整 usage，把它也算进去只会凭空造出金额。
+     *
+     * 没给单价表就**不产生这个键**（条件展开，而不是写一个 `null`）：报告 JSON 里「没有估算」
+     * 与「估算是 null」不是同一件事，前者连键都不该有——`JSON.stringify` 会跳过 `undefined`，
+     * 于是这一格在没表时于输出里彻底消失。
+     */
+    ...(pricing === undefined
+      ? {}
+      : {
+          estimate: estimateCostOf({
+            model: slug,
+            rounds: convergedRounds.map(roundTokenCountsOf),
+            expectedRounds: protocolRounds,
+            table: pricing,
+          }),
+        }),
   };
 };
+
+/** 一轮 usage → 估算层的纯数字（缺项是 `null`，估算层不补 0）。 */
+const roundTokenCountsOf = (round: ArchiveReportRound): RoundTokenCounts => ({
+  round: round.round,
+  input: round.usage.input.value,
+  output: round.usage.output.value,
+  cacheRead: round.usage.cacheRead.value,
+  cacheWrite: round.usage.cacheWrite.value,
+  cacheWrite5m: round.usage.cacheWrite5m.value,
+  cacheWrite1h: round.usage.cacheWrite1h.value,
+});
 
 export type ArchiveReportReadIssue = {
   readonly source: string;
@@ -1911,6 +1971,12 @@ export const readArchiveReports = (
     readonly model?: string;
     /** 显式给出本轮标识；未提供时不将任何历史失败认定为本轮失败。 */
     readonly runId?: string;
+    /**
+     * 外部单价表：给了就多出一份**估算**读数（只进报告、不写归档）。不给时报告里连估算的键都不
+     * 出现——不是「键在、值为 null」，而是整格不存在（见 `ArchiveReport.estimate`）；没价格就没
+     * 估算，不凭空造金额。
+     */
+    readonly pricing?: PricingTable;
     readonly onReadIssue?: (issue: ArchiveReportReadIssue) => void;
   } = {},
 ): readonly ArchiveReport[] => {
@@ -1945,7 +2011,9 @@ export const readArchiveReports = (
         continue;
       }
       try {
-        reports.push(readRecord(root, source, slug.name, kind, runId, options.runId));
+        reports.push(
+          readRecord(root, source, slug.name, kind, runId, options.runId, options.pricing),
+        );
       } catch {
         const reason = "记录 JSON、优化/选拔元数据或候选身份不合法，无法生成摘要";
         if (options.onReadIssue === undefined) throw new Error(reason);
@@ -1954,6 +2022,63 @@ export const readArchiveReports = (
     }
   }
   return reports;
+};
+
+/**
+ * 百分比只用于渲染：JSON 里保留原比率，不把四舍五入后的值当读数。
+ * 缺失就是 null，不渲染成 0%——没记录和真实零命中是两件事。
+ */
+export const percent = (value: number | null): string =>
+  value === null ? "null" : `${(value * 100).toFixed(1)}%`;
+
+/**
+ * 读一份**指定**档案（`archive/<slug>/<runId>`）的报告。
+ *
+ * 与 `modelwar report` 走同一条解析路径（`readRecord`）：赛季报告的生成侧统计复用它，
+ * 不另写一套 token 归一与合计口径。按引用直取而不是扫整个目录，是因为同一个 slug 下可能
+ * 堆着许多历史批次，而赛季只认配置里点名的这一份。
+ *
+ * 读不出（引用不是 `archive/<slug>/<runId>` 形态、`meta.json` 不在、记录不合法）时返回
+ * `null`：调用方渲染占位行，不猜、不补 0。失败原因也被吞在这里（调用方只需知道「读不出」）——
+ * 要逐条原因的场景走 `readArchiveReports` 的 `onReadIssue`。
+ */
+export const readArchiveReportOf = (
+  root: string,
+  archiveRef: string,
+  /** 外部单价表（可选，口径同 `readArchiveReports`）。 */
+  pricing?: PricingTable,
+): ArchiveReport | null => {
+  const segments = archiveRef.split("/");
+  const [prefix, slug, runId] = segments;
+  if (
+    segments.length !== 3 ||
+    prefix !== "archive" ||
+    slug === undefined ||
+    slug === "" ||
+    runId === undefined ||
+    runId === ""
+  )
+    return null;
+  const source = `archive/${slug}/${runId}/meta.json`;
+  if (!existsSync(join(root, source))) return null;
+  try {
+    return readRecord(root, source, slug, "success", runId, undefined, pricing);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * 「这一轮为什么没估算值」的中文标签（闭集，与 `RoundCostUnpricedReason` 同源）。
+ *
+ * 报告里的金额永远不带自由文本：原因只在这四个里挑（`RoundCostUnpricedReason` 是四档闭集），
+ * 所以「模型不在表里」与「表里没这一档的价」不会被写成同一句话，也不会把拼错的键名当成「免费」。
+ */
+const UNPRICED_LABELS: Readonly<Record<RoundCostUnpricedReason, string>> = {
+  "model-not-in-table": "模型不在单价表里",
+  "usage-incomplete": "用量缺项无法拆分",
+  "token-inconsistency": "token 口径对不上",
+  "missing-price": "表里缺这一档的价",
 };
 
 const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
@@ -2052,13 +2177,8 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
     "cacheWrite5m",
     "cacheWrite1h",
     "reasoning",
+    "costMicroUsd",
   ] as const;
-  /**
-   * 百分比只用于渲染：JSON 里保留原比率，不把四舍五入后的值当读数。
-   * 缺失就是 null，不渲染成 0%——没记录和真实零命中是两件事。
-   */
-  const percent = (value: number | null): string =>
-    value === null ? "null" : `${(value * 100).toFixed(1)}%`;
   /** 空集合写「无」（关联失败的那一侧真的没有），不写 0。 */
   const renderNumbers = (values: readonly number[]): string =>
     values.length === 0 ? "无" : values.join(" / ");
@@ -2089,6 +2209,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
     cacheWrite5m: "缓存写 5m",
     cacheWrite1h: "缓存写 1h",
     reasoning: "推理",
+    costMicroUsd: "渠道标价（微美元）",
   };
   const renderTerminal = (reading: TrialObservationLine): string[] => {
     const summary = reading.terminalSummary;
@@ -2136,7 +2257,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
   const out = [
     "# 生成归档报告",
     "",
-    "> usage 的 cache / reasoning 是组成明细，不重复加总。缺失用 null；部分数据只给已记录小计。缓存写再按 TTL 分 5m / 1h 两档，它们与总量是组成关系而非互相冲突；缓存命中率 = 缓存读 / 总输入，只算两项都记到的轮，合计覆盖不完整时不给值。收敛响应与全部 HTTP 尝试是重叠证据，不相加作账单；传输错误消费未知。",
+    "> usage 的 cache / reasoning 是组成明细，不重复加总。缺失用 null；部分数据只给已记录小计。缓存写再按 TTL 分 5m / 1h 两档，它们与总量是组成关系而非互相冲突；缓存命中率 = 缓存读 / 总输入，只算两项都记到的轮，合计覆盖不完整时不给值。收敛响应与全部 HTTP 尝试是重叠证据，不相加作账单；传输错误消费未知。渠道标价是渠道按目录价自报的金额（整数微美元），不是实际扣费；订阅制下真实成本体现在额度扣减，不在这里。",
     "> 三类分数互不替代：生成阶段（网格平均名次积分，分母 = 每候选场数）／选拔复算（独立子进程重跑同一张网格，只作校验读数，不是第二个排名依据）／赛季（赛季报告口径，本报告不冒充）。不属本档口径的分数写「不适用」，不补零、不留空。",
     "> 配置和渠道能力是请求意图与支持声明；HTTP 接受不证明参数执行，服务端模型回报不认证后端身份。证据来源自由文本、prompt、原响应与诊断不公开。",
     "> --run-id 显式指定本轮标识：其它记录为历史；未指定时全部未分轮，不将历史失败当作本轮失败或参赛资格。",
@@ -2146,6 +2267,20 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
     "> 步级耗时是诊断列，不是排名主指标：`stepMs = sendMs + harnessMs`（模型慢还是沙箱慢由两列分开回答），会话总墙钟由 `max(atMs + sendMs + harnessMs)` 跨步聚合，档案顶层不另放一份。分位按最近秩（不插值）；缺数据写 null，不写 0。",
     "",
   ];
+  /**
+   * 估算成本的口径声明：**只在给了单价表时**出现（没表就没估算，也不留一句空话）。
+   *
+   * 三句话必须写在正面，而不是塞进脚注：这数不是账单（失败档/探活/重试不在归档里）、它是按
+   * 外部目录价重算的估算（不是渠道自报的那个数）、它与自报值是两种口径（分列、不相加）。
+   * 表的来源与抓取时刻在这里只写一次，逐档只写命中的条目与没定价的原因。
+   */
+  const pricing = reports.find((report) => report.estimate !== undefined)?.estimate;
+  if (pricing !== undefined)
+    out.push(
+      `> 估算成本按外部单价表（来源：${escape(pricing.pricingSource)}；取得：${escape(pricing.pricingRetrievedAt)}）逐类计价：未缓存输入 / 缓存读 / 缓存写（表里分 5m / 1h 就分档）/ 输出，总输入超过长上下文阈值时整轮换用另一组价。它只在报告层派生，**不写回归档**，也不参与命中率、均分、排名等任何派生指标。`,
+      "> 估算只算归档里**存在**的收敛记录：失败档、探活与重试的请求不在其中，所以它与渠道后台的账单/用量天然存在差额——那是口径差，不是算错了，不据此对账。",
+      "> 它与「渠道标价」（渠道按目录价自报的金额）是**两种口径**：有自报值时两者并列展示、估算作为对照；两者分列、**永不相加、永不互相覆盖**。金额单位都是整数微美元。",
+    );
   if (reports.length === 0) out.push("没有匹配的生成档案。", "");
   for (const [scope, label] of [
     ["current-run", "本轮"],
@@ -2199,6 +2334,9 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
       // 分组维度与形状事实：步级分位的分组键就是这两格。
       `- 分组键：modelVersion=${escape(report.modelVersion ?? "null")}；harnessDigest=${escape(report.shape.harnessDigest ?? "null")}`,
       `- 形状：archiveSchemaVersion=${report.shape.archiveSchemaVersion}；harness=${escape(report.shape.harnessVersion ?? "null")}；上下文窗口=${report.shape.contextLength ?? "null"}；终止=${report.shape.termination ?? "null"}${report.shape.atStep === null ? "" : `（第 ${report.shape.atStep} 步）`}`,
+      // 会话起点只作留档：它与步级 `atMs` 的零点同源，所以「末步 atMs + stepMs」才是这一局的墙钟。
+      // 缺它写「未记录」而不是 null：那一格是「本档没记到」，与「记到了空值」不是同一件事。
+      `- 会话起点：${report.startedAt === null ? "未记录" : escape(report.startedAt)}`,
       `- 受污染：${renderContamination(report.contamination)}`,
     );
     if (report.failure !== null)
@@ -2355,7 +2493,8 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
       for (const attempt of round.attempts) {
         out.push(
           `- 第 ${round.round} 轮 attempt ${attempt.attempt}：${attempt.outcome}；失败细分=${attempt.failureKind ?? "null"}；停止 ${escape(JSON.stringify(attempt.stop))}；token ${shownFields
-            .filter((field) => field !== "sendMs")
+            // 这一行的前缀是「token」：金额是渠道对整次响应标的价，不按尝试拆读。
+            .filter((field) => field !== "sendMs" && field !== "costMicroUsd")
             .map((field) => `${labels[field]}=${attempt.usage[field].value ?? "null"}`)
             .join("；")}`,
         );
@@ -2438,6 +2577,28 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
     out.push(
       `- 缓存命中率：${percent(hit.value)}（已记录 ${percent(hit.recordedValue)}；${hitTotals}）`,
     );
+    /**
+     * 估算成本与渠道标价 **各占一行**：两种口径，分列、不相加。有自报值时两行都在（估算作对照），
+     * 只有估算时也不会被当成账单。没给单价表时这几行不下发（`estimate` 这一格不存在）。
+     */
+    if (report.estimate !== undefined) {
+      const estimate = report.estimate;
+      out.push(
+        `- 估算成本（微美元）：${estimate.costMicroUsd.value ?? "null"}（已记录小计 ${estimate.costMicroUsd.recordedTotal ?? "null"}；覆盖 ${estimate.costMicroUsd.recordedRounds}/${estimate.costMicroUsd.expectedRounds}）`,
+      );
+      /** 没定价的轮次按原因归类数出来：覆盖率得看得出「为什么少了几轮」。 */
+      const reasons = new Map<RoundCostUnpricedReason, number>();
+      for (const round of estimate.rounds)
+        if (round.unpriced !== null)
+          reasons.set(round.unpriced, (reasons.get(round.unpriced) ?? 0) + 1);
+      const unpricedRounds = [...reasons.values()].reduce((sum, count) => sum + count, 0);
+      const longContextRounds = estimate.rounds.filter(
+        (round) => round.tier === "long-context",
+      ).length;
+      out.push(
+        `- 估算口径：单价表条目 ${estimate.modelEntry === null ? "不在表里（这一档不估算，不拿其他模型的平均价兜底）" : escape(estimate.modelEntry)}；长上下文阈值 ${estimate.longContextThresholdInputTokens ?? "不适用"}（本档 ${longContextRounds} 轮按该档计价）；未定价 ${unpricedRounds} 轮${reasons.size === 0 ? "" : `（${[...reasons].map(([reason, count]) => `${UNPRICED_LABELS[reason]}=${count}`).join("；")}）`}`,
+      );
+    }
     out.push("", "### 逐轮字段来源", "");
     for (const round of report.rounds) {
       out.push(`- 第 ${round.round} 轮 sendMs：${round.sendMs ?? "null"}（generationLog.sendMs）`);
@@ -2600,14 +2761,31 @@ export const runArchiveReport = async (
         model: { type: "string" },
         "run-id": { type: "string" },
         json: { type: "boolean" },
+        /** 外部单价表（相对 `--root` 解析）；不给就不出估算。 */
+        pricing: { type: "string" },
       },
       strict: true,
       allowPositionals: false,
     });
+    const root = resolve(values.root ?? process.cwd());
+    /**
+     * 单价表读不懂就 **断言失败**（退出码 1），不降级成「没给表」：
+     * 把一份错的表当成没有表，报告会安静地少一列估算，而读者会以为「渠道没报、也没法估」。
+     */
+    let pricing: PricingTable | undefined;
+    if (values.pricing !== undefined) {
+      try {
+        pricing = readPricingTable(resolve(root, values.pricing));
+      } catch (cause) {
+        io.stderr(`modelwar report: ${cause instanceof Error ? cause.message : String(cause)}\n`);
+        return 1;
+      }
+    }
     const readIssues: ArchiveReportReadIssue[] = [];
-    const reports = readArchiveReports(resolve(values.root ?? process.cwd()), {
+    const reports = readArchiveReports(root, {
       ...(values.model === undefined ? {} : { model: values.model }),
       ...(values["run-id"] === undefined ? {} : { runId: values["run-id"] }),
+      ...(pricing === undefined ? {} : { pricing }),
       onReadIssue: (issue) => readIssues.push(issue),
     });
     io.stdout(

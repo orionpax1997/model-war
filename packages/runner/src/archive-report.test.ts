@@ -639,6 +639,50 @@ it("usage 整体缺键/null/空对象各有状态；原生 Anthropic 缓存缺�
   ]);
 });
 
+it("渠道标价：缺键与显式 null 分开记，非整数或无本单位浮点不入读数，合计不补 0", () => {
+  const root = rootOf();
+  writeRecord(
+    root,
+    "success",
+    [
+      // 1：渠道没报金额（缺键）。
+      { round: 1, usage: { prompt_tokens: 10 } },
+      // 2：渠道明说金额为空（显式 null）。
+      { round: 2, usage: { prompt_tokens: 11, cost_micro_usd: null } },
+      // 3：归一后的整数微美元。
+      { round: 3, usage: { prompt_tokens: 12, cost_micro_usd: 68 } },
+      // 4：直接塞进归档的原始渠道载荷（未经写侧归一）：不是白名单键，读侧不取它。
+      { round: 4, usage: { prompt_tokens: 13, opencode: { list_cost: 0.000068 } } },
+      // 5：金额不是整数就不当读数（写侧只写整数微美元）。
+      { round: 5, usage: { prompt_tokens: 14, cost_micro_usd: 68.5 } },
+    ],
+    5,
+  );
+  expect(readArchiveReports(root)).toMatchObject([
+    {
+      rounds: [
+        { usage: { costMicroUsd: { value: null, state: "missing", source: null } } },
+        { usage: { costMicroUsd: { value: null, state: "null" } } },
+        {
+          usage: {
+            costMicroUsd: {
+              value: 68,
+              state: "recorded",
+              source: "usage.cost_micro_usd",
+            },
+          },
+        },
+        { usage: { costMicroUsd: { value: null, state: "missing" } } },
+        { usage: { costMicroUsd: { value: null, state: "invalid" } } },
+      ],
+      // 覆盖 1/5：`value` 保持 null，只给部分小计；不拿部分小计冒充合计，更不补 0。
+      totals: {
+        costMicroUsd: { value: null, recordedTotal: 68, recordedRounds: 1, expectedRounds: 5 },
+      },
+    },
+  ]);
+});
+
 it("billing_usage-only Anthropic 也可归一，保留嵌套来源且不同缓存时长明细不加第二次", () => {
   const root = rootOf();
   writeRecord(root, "success", [
@@ -985,6 +1029,69 @@ const markdownOf = async (root: string): Promise<string> => {
   });
   return stdout.join("");
 };
+
+const jsonOf = async (root: string): Promise<unknown> => {
+  const stdout: string[] = [];
+  expect(
+    await runArchiveReport(["--root", root, "--json"], {
+      stdout: (text) => stdout.push(text),
+      stderr: () => {},
+    }),
+  ).toBe(0);
+  return JSON.parse(stdout.join(""));
+};
+
+/**
+ * 一份 v3 形态的**成功**合成 meta：与 `failureRecordWithSteps` 同一手法（先写最小合法档，
+ * 再补 agent 字段）。验证的是「读侧对**最新写侧形状**的读法」，所以它带 `archiveSchemaVersion`。
+ */
+const successRecordWithSteps = (root: string, extra: Record<string, unknown>): void => {
+  writeRecord(root, "success", [{ round: 1 }, { round: 2 }], 2);
+  const path = join(root, "archive/alpha/r1/meta.json");
+  const record = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  writeFileSync(
+    path,
+    JSON.stringify({
+      ...record,
+      archiveSchemaVersion: 4,
+      harnessVersion: "bash-mini/0.1",
+      harnessDigest: "d".repeat(64),
+      contextLength: 100000,
+      termination: "done",
+      atStep: 2,
+      steps: [1, 2].map((step) => ({
+        step,
+        action: { kind: "done" },
+        stdout: "",
+        stderr: "",
+        exitCode: 0,
+        atMs: step * 1000,
+        harnessMs: 10,
+      })),
+      ...extra,
+    }),
+  );
+};
+
+it("会话起点：合成 meta 带 startedAt 就读得出并渲染；缺它写「未记录」，不报错也不编一个时间", async () => {
+  const recorded = rootOf();
+  successRecordWithSteps(recorded, { startedAt: "2026-10-12T08:30:00.000Z" });
+  const [report] = readArchiveReports(recorded);
+  // 跑出来的 ISO 串原样给：报告不把它当时间计算，也不重写成另一种格式。
+  expect(report?.startedAt).toBe("2026-10-12T08:30:00.000Z");
+  // `--json` 的逐档摘要里就是这一格（有则 ISO 串）。它在**报告顶层**，不借 `shape` 分派：
+  // 形状表按 `archiveSchemaVersion` 走，而会话起点与形状版本无关。
+  expect(await jsonOf(recorded)).toMatchObject([{ startedAt: "2026-10-12T08:30:00.000Z" }]);
+  expect(await markdownOf(recorded)).toContain("- 会话起点：2026-10-12T08:30:00.000Z");
+
+  const without = rootOf();
+  successRecordWithSteps(without, {});
+  const [missing] = readArchiveReports(without);
+  // 可选字段缺席是可读事实，不是坏档：读得出、不抛。
+  expect(missing?.startedAt).toBeNull();
+  // 旧档渲染成「未记录」而不是 null，也不拿 generatedAt 顶上。
+  expect(await markdownOf(without)).toContain("- 会话起点：未记录");
+});
 
 it("失败档：候选缺席渲染成「未保留」，候选描述符数与过程记录步数两列并置", async () => {
   const root = rootOf();

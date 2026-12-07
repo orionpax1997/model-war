@@ -415,11 +415,12 @@ v0 采用 `quickjs-wasi`(MIT、零第三方依赖),版本**精确锁版**到根 
 archive/<modelSlug>/<runId>/
   script.ts      # 定版源码,一字不改
   script.js      # 定版前用 tsc 编译为 script-mode JS;文本 + sha256 入 meta.json
-  meta.json      # 十一项必填 + 可选的 channelId / optimization / selection
+  meta.json      # 十一项必填 + 可选的 channelId / startedAt / optimization / selection
 ```
 
 - **十一项必填**(`packages/schema/src/archive-meta.ts` 是形状的家):`model`、`modelVersion`、`generatedAt`、`protocolRounds`、`prompts`、`generationLog`、`ruleset`、`validation`、`tscVersion`、`scriptSha256`、`sandboxRuntimeHash`。必填集不再改,生成管线**只填值、不改形状**。
 - **可选 `channelId`(渠道身份含档位)**:新档必写、历史档缺席照过。它回答「从哪条渠道、哪个档位调到的」,而 `baseUrl` 答不了——同一 URL 可挂多个档位,差别在可用 modelId 与配额窗口。票 03 把它列为榜键四维之一,回填历史档等于伪造证据,故它不进必填集、装载期不因缺它拒跑。
+- **可选 `startedAt`(会话起点,绝对 ISO)**:新档必写、历史档缺席照过。语义是**会话起点**而不是批次起点——批次起点已编码在 `runId` 里,而多模型串行批次下两者可差整场会话;步级 `atMs` 的零点正是会话起点,所以只有取会话起点,「末步 `atMs + stepMs`」才是这一局的墙钟。与 `generatedAt` 同一条纪律:**只作留档**,报告里由它派生的指标一个也没有(绝对时钟不进确定性路径)。
 - **runner 启动即校验元数据完整性,缺档报错退出**(不跳过)。这里指第一个执行脚本的进程(装载段),不是赛季调度器那个包。
 - **写盘原子、一跑一目录**:三件套先在临时目录组装,冻结期校验全过才 rename 到目标目录;目标已存在即拒绝。失败不留半截目录,因此「目录存在 ⇔ 三件套完整」是不变量。`runId` 是生成时间戳,旧目录不删——这是「定版副本不可变」的落地方式。
 - **失败的模型不写 `archive/`**:只写 `archive/<modelSlug>/failed-<runId>.json`(逐轮 prompt 链 + 生成日志 + 最终诊断 + 失败分类),供报告侧读成失败名单。
@@ -459,13 +460,15 @@ archive/<modelSlug>/<runId>/
 
 ### 8.3 报告输出
 
-| 产物                  | 内容                                                       | 消费者            |
-| --------------------- | ---------------------------------------------------------- | ----------------- |
-| `report.md`           | 排名、对局均分、代表性对局叙事、校验失败名单、规则版本标注 | 人类 / 自媒体素材 |
-| `report.json`         | 每个对局的输入引用 + 名次 + 分数                           | 机器复算          |
-| `narrative/<对局>.md` | 从 events 生成的叙事战报                                   | 自媒体文案        |
+| 产物                  | 内容                                                                                                           | 消费者            |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `report.md`           | 排名、对局均分、代表性对局叙事、每档生成侧统计、校验失败名单、规则版本标注                                     | 人类 / 自媒体素材 |
+| `report.json`         | 每个对局的输入引用 + 名次 + 分数；每档生成侧统计 `generationStats`；单价表取证 `pricing`（没给表时整格不存在） | 机器复算          |
+| `narrative/<对局>.md` | 从 events 生成的叙事战报                                                                                       | 自媒体文案        |
 
 生成归档报告是另一件事:它只读冻结脚本与失败记录的摘要,区分生成阶段、选拔胜者与实际冻结身份,披露证据覆盖,并把**三类分数分列**:生成阶段分数(网格均分,分母为计划场数)、选拔复算分数(只作校验,应与前者逐位相同)、赛季分数(归档里不适用,不拿上面两类冒充),不许互相替代;**不透传 prompt / 响应、provider 错误体、失败诊断原文与任意自由文本**。
+
+**估算成本**是报告层的派生物,不写回归档:渠道自报的标价与「按外部单价表重算的估算」是两种口径,在两处报告里**分列展示、永不相加、也永不互相覆盖**,且都不参与排名、均分、命中率等任何派生指标。单价表是**外部输入**(不入库,价格会变):格式的真源是 `packages/runner/src/cost-estimate.ts` 的 `PricingTable` / `parsePricingTable`,按模型 slug 给出未缓存输入 / 缓存读 / 缓存写(可拆 5m / 1h)/ 输出的单价与长上下文阈值,并自带来源与抓取时刻;示例见 `packages/runner/src/fixtures/pricing/README.md`。不给 `--pricing` 时报告里**连估算的字段都不出现**:`report.md` 不出那一列,`report.json` 里也没有 `pricing` 键与逐档的 `estimatedCostMicroUsd`(归档报告的 `--json` 同样没有 `estimate`)——「没给表」是整格缺席,不是「键在、值为 `null`」;没价格就没估算,不凭空造金额。估算是给「渠道没报金额」补的替补读数,它只覆盖归档里存在的收敛记录(失败档、探活与重试不在其中),所以与渠道后台账单天然有差额,报告正面会写明这一条。
 
 ### 8.4 对局异常的处理
 
@@ -478,8 +481,8 @@ archive/<modelSlug>/<runId>/
 | 命令                                                                                                              | 承载包          | 说明                                                                                                                                                                                                                                                         |
 | ----------------------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `modelwar gen --config models.yaml [--model <slug>] [--score-source-feedback] [--select-best-candidate]`          | gen             | 生成并冻结脚本;只有它联网、只有它读 `.env` 里的凭证。开启 `--score-source-feedback` 后每个候选都在整张评测网格上跑满一遍,`--select-best-candidate` 按同一张计划复算校验而不是另跑实验;生成侧与执行侧经私有子进程的 `--plan` / `--expected-plan` 交换计划数据 |
-| `modelwar run --config season.yaml`                                                                               | runner          | 整轮赛季 + 报告;**对局阶段不联网**;同配置再跑即断点续跑                                                                                                                                                                                                      |
-| `modelwar report [--model <slug>] [--run-id <id>] [--json]`                                                       | runner          | 只读生成记录摘要;不联网                                                                                                                                                                                                                                      |
+| `modelwar run --config season.yaml [--pricing <单价表.json>]`                                                      | runner          | 整轮赛季 + 报告;**对局阶段不联网**;同配置再跑即断点续跑;给了 `--pricing` 报告里多一列**估算**成本                                                                                                                                                             |
+| `modelwar report [--model <slug>] [--run-id <id>] [--pricing <单价表.json>] [--json]`                              | runner          | 只读生成记录摘要;不联网;给了 `--pricing` 才出估算成本                                                                                                                                                                                                        |
 | `modelwar match <input.json>`                                                                                     | engine          | 执行一个对局(runner 与调试都走这条路径)                                                                                                                                                                                                                      |
 | `modelwar replay <replay.jsonl>`                                                                                  | replay          | 终端 ASCII 回放,单步/暂停;只读回放,**不依赖 engine**                                                                                                                                                                                                         |
 | `modelwar render <replay.jsonl> -o <out.mp4> [--mode even\|skip] [--speed <倍速>] [--no-audio] [--root <仓库根>]` | watch           | 观战渲染:单场回放 + 地图 → mp4(1080p / 30fps / h264 + aac);只读回放与地图,**不重跑引擎**;`--speed` 是「一个 tick 占几帧」(默认 6,即一 tick 停 200ms);带战场动效与音效,`--no-audio` 只出画面;落 `frames.manifest.json` 供字幕/解说层消费                      |
@@ -539,6 +542,7 @@ archive/<modelSlug>/<runId>/
 | 档案形状版本与旧档读兼容       | `apps/cli/src/archive-v3.test.ts` · `packages/runner/src/fixtures/archive/README.md`                                                                                                           |
 | 传输韧性与限流处置             | `packages/gen/src/retry.test.ts` · `pipeline.test.ts` · `run.test.ts`                                                                                                                          |
 | 步级度量与受污染分层           | `packages/runner/src/archive-report-steps.test.ts` · `archive-report-v2.test.ts`                                                                                                               |
+| 估算成本与单价表               | `packages/runner/src/cost-estimate.test.ts` · `fixtures/pricing/README.md`                                                                                                                     |
 
 这张表**不由门禁守,是导航不是承诺**:判定以落点本身为准,表只回答「去哪里找」。曾有一道 `gate:landings` 逐行验落点的存在性,已删除——它要 658 行判据 + 14 条用例来维护,而它能验的只有「token 存在」,防不了「表里写的那件事其实没被验」。**所以每格只写落点,不写它断言什么**;写了就会与落点分叉,而分叉之后没有任何东西会响。
 

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { scheduleSeason, type SeasonSchedulerDeps } from "./scheduler.js";
+import { parsePricingTable } from "./cost-estimate.js";
 import { buildSelectionPlan, buildArchiveSelection, selectionInputSha256 } from "./selection.js";
 import { trialGridPlanFixture } from "./trial-grid.fixture.js";
 
@@ -160,6 +161,14 @@ type ReportShape = {
     averagePoints: number;
     rank: number;
   }[];
+  /** 这一季报告用的单价表取证（**没给 `--pricing` 时这一格不存在**，不是 `null`）。 */
+  pricing?: { source: string; retrievedAt: string };
+  generationStats: readonly {
+    model: string;
+    costMicroUsd: { value: number | null } | null;
+    /** 同上：没给表时这一格不存在（不是 `null`）。 */
+    estimatedCostMicroUsd?: { value: number | null; recordedRounds: number } | null;
+  }[];
   validationFailures: readonly unknown[];
   matchIssues: readonly {
     matchId: string;
@@ -178,6 +187,95 @@ type ReportShape = {
 
 const readReport = (root: string, outputDir = "runs/fixture"): ReportShape =>
   JSON.parse(readFileSync(join(root, outputDir, "report.json"), "utf8")) as ReportShape;
+
+/** 给四份档各写一条能计价的用量（未缓存 400 / 缓存读 600 / 输出 50）。 */
+const writePricedUsage = (root: string): void => {
+  for (const model of MODELS) {
+    const dir = join(root, "archive", model, "r1");
+    const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    writeFileSync(
+      join(dir, "meta.json"),
+      `${JSON.stringify(
+        {
+          ...meta,
+          generationLog: [
+            JSON.stringify({
+              round: 1,
+              responseConverged: true,
+              usage: {
+                prompt_tokens: 1_000,
+                completion_tokens: 50,
+                prompt_tokens_details: { cached_tokens: 600 },
+                usage_semantic: "openai",
+              },
+            }),
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+  }
+};
+
+it("给了单价表就把估算带进赛季报告(与渠道自报并列);不给时报告里没有估算", async () => {
+  const pricing = parsePricingTable({
+    source: "测试目录（示例数字）",
+    retrievedAt: "2026-12-06",
+    currency: "USD",
+    priceUnit: "usd_per_million_tokens",
+    models: Object.fromEntries(
+      MODELS.map((model) => [model, { input: 1, cacheRead: 0.1, output: 5 }]),
+    ),
+  });
+
+  // 不给表：报告里没有单价表取证，逐档的估算读数也不在（不凭空出金额）。
+  const withoutPricing = buildFixture();
+  writePricedUsage(withoutPricing.root);
+  expect(
+    await scheduleSeason(
+      { root: withoutPricing.root, configPath: withoutPricing.configPath },
+      { spawnMatch: scriptedSpawn(() => 0).spawnMatch },
+    ),
+  ).toBe(0);
+  const bare = readReport(withoutPricing.root);
+  // 没给表 = 键不存在（不是 `null`）：`report.json` 的原文里连这两串都搜不到。
+  expect(bare).not.toHaveProperty("pricing");
+  expect(bare.generationStats.map((stat) => "estimatedCostMicroUsd" in stat)).toEqual([
+    false,
+    false,
+    false,
+    false,
+  ]);
+  const bareJson = readFileSync(join(withoutPricing.root, "runs/fixture/report.json"), "utf8");
+  expect(bareJson).not.toContain('"pricing"');
+  expect(bareJson).not.toContain("estimatedCostMicroUsd");
+
+  // 给了表：取证记一处，逐档各算各的（未缓存 400 × 1 + 缓存读 600 × 0.1 + 输出 50 × 5 = 710）。
+  const { root, configPath } = buildFixture();
+  writePricedUsage(root);
+  expect(
+    await scheduleSeason(
+      { root, configPath, pricing },
+      { spawnMatch: scriptedSpawn(() => 0).spawnMatch },
+    ),
+  ).toBe(0);
+  const report = readReport(root);
+  expect(report.pricing).toEqual({ source: pricing.source, retrievedAt: pricing.retrievedAt });
+  expect(report.generationStats.map((stat) => stat.estimatedCostMicroUsd?.value)).toEqual([
+    710, 710, 710, 710,
+  ]);
+  // 渠道没报金额 → 自报那一格仍是空读数，不被估算顶替。
+  expect(report.generationStats.map((stat) => stat.costMicroUsd?.value)).toEqual([
+    null,
+    null,
+    null,
+    null,
+  ]);
+});
 
 it("跑通一整季:退 0,每局物化 input.json(键集恰 5 项)并写出 report.json", async () => {
   const { root, configPath } = buildFixture();

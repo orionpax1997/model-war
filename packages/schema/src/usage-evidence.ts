@@ -28,9 +28,25 @@ const TOKEN_FIELDS = [
 ] as const;
 const CACHE_CREATION_FIELDS = ["ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"] as const;
 
+/**
+ * 渠道标价金额的落盘键：**整数微美元**。
+ *
+ * 它是渠道**按目录价自报**的金额，**不是实际扣费**——订阅制下真实成本体现在额度扣减里，
+ * 不在这一格。所以它只作留档：报告的任何派生指标（命中率、均分、排名）都不读它。
+ *
+ * 为什么是整数而不是浮点美元：本仓的计数口径是「安全非负整数」，而渠道报的
+ * `opencode.list_cost` 是形如 `6.8e-05` 的浮点美元。写侧归一一次（×1000000 四舍五入成微美元），
+ * 读数才可精确相加、可逐轮比较；原始 `opencode` 命名空间仍然不进档（里面的 `tokens.*` 与本仓
+ * 的 token 字段不同源，混用会让两套口径互相冒充）。
+ */
+export const USAGE_COST_FIELDS = ["cost_micro_usd"] as const;
+
+/** 根级（`usage.*`）的数字键：token 计数 + 渠道标价金额。金额没有嵌套形态，只在这一层。 */
+const ROOT_NUMERIC_FIELDS = [...TOKEN_FIELDS, ...USAGE_COST_FIELDS] as const;
+
 /** 对象路径 -> 可保留的数字键；仅允许这些有限深度的已知对象。 */
 export const USAGE_NUMERIC_FIELDS = {
-  "": TOKEN_FIELDS,
+  "": ROOT_NUMERIC_FIELDS,
   prompt_tokens_details: TOKEN_FIELDS,
   completion_tokens_details: TOKEN_FIELDS,
   input_tokens_details: TOKEN_FIELDS,
@@ -89,6 +105,8 @@ export const USAGE_READING_PATHS = {
     "output_tokens_details.thinking_tokens",
     "thoughtsTokenCount",
   ],
+  /** 渠道标价金额（整数微美元，写侧从 `opencode.list_cost` 归一而来）。**不是**账单金额。 */
+  costMicroUsd: ["cost_micro_usd"],
 } as const;
 
 /** Anthropic 的三项互斥输入分量；缺任何一项都不能补零。 */

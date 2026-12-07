@@ -43,7 +43,12 @@ export type ReportPercentiles = {
   readonly count: number;
 };
 
-/** v3 档的形状事实：旧档一律 `null`，不迁移、不回填。 */
+/**
+ * v3 档的形状事实：所有格都由**形状版本**分派，历史档缺的格一律 `null`，不迁移、不回填。
+ *
+ * 时间戳不放这里：`startedAt` 与 `generatedAt` 同类（档里写一笔、照搬进报告的时刻），与形状
+ * 版本无关，所以它挂在 `ArchiveReport` 顶层（见那里的注释），不参与这张表的分派。
+ */
 export type ReportArchiveShape = {
   /** `"legacy"` = 没有 `archiveSchemaVersion` 的历史档；报告按它分派整张表。 */
   readonly archiveSchemaVersion: ArchiveShapeVersion;
@@ -279,7 +284,9 @@ const resultOf = (raw: unknown): ReportStepResult | null => {
   return { kind, errorCodes: value.errorCodes as readonly string[] };
 };
 
-/** v3 档的形状事实。旧档没有这几格：一律 `null`，不按今天的配置兜底。 */
+/**
+ * v3 档的形状事实。历史档没有这几格：一律 `null`，不按今天的配置兜底。
+ */
 export const archiveShapeOf = (
   record: Record<string, unknown>,
   shape: ArchiveShapeVersion,

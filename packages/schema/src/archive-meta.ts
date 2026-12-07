@@ -30,6 +30,16 @@
  * 没有它,回填等于伪造证据。装载期因此不得因缺它拒跑——与 `optimization` / `selection`
  * 同一条纪律:新档写,老档不迁移。
  *
+ * ── 可选的 `startedAt`：会话起点,只作留档 ────────────────────────────────
+ *
+ * 它回答「这一局从几点开始」。不取批次起点：批次起点已编码在 `runId` 里,而多模型串行批次下
+ * 批次起点与单个模型的会话起点可差整场时间;步级 `atMs` 的零点正是会话起点,只有取会话起点,
+ * 「末步 `atMs + stepMs`」才是这一局的墙钟。
+ *
+ * 与 `generatedAt` 一样**只作留档**:任何派生指标(命中率、均分、排名)都不读它,绝对时钟不进
+ * 确定性路径。它同样不进 `required`(历史档没有它),同样不触发档形状版本升级(可选键的并集
+ * 扩展,老档一个字节都不用改)。
+ *
  * ── 档案形状版本:一档一读法,不靠猜 ────────────────────────────────────────
  *
  * 本文件里有**三个版本号,各管一件事**:
@@ -473,6 +483,17 @@ export type ArchiveMeta = {
    */
   readonly channelId?: string;
   readonly generatedAt: string;
+  /**
+   * 这一局会话的起点时刻（绝对 ISO，与 `generatedAt` 同格式）。
+   *
+   * 可选:本字段出现前冻结的历史档没有它,那些档仍要能装载、能进报告。它只作留档——
+   * **任何派生指标都不读它**（与 `generatedAt` 同一条纪律:绝对时钟不进确定性路径）。
+   *
+   * 语义是**会话起点**而不是批次起点:批次起点已编码在 `runId` 里(一个多模型串行批次与其中
+   * 单个模型的起点可差整场会话),而步级 `atMs` 的零点正是会话起点——只有取会话起点,
+   * 「末步 `atMs + stepMs`」才是这一局的墙钟。
+   */
+  readonly startedAt?: string;
   /** 协议迭代轮数,与 `prompts` 的长度双存,装载期断言两者相等。 */
   readonly protocolRounds: number;
   /**
@@ -955,6 +976,12 @@ export const ARCHIVE_META_JSON_SCHEMA = {
       type: "string",
       minLength: 1,
       description: "生成日期,冻结时刻。只作留档,任何计算都不读它,所以不约束它的具体格式。",
+    },
+    startedAt: {
+      type: "string",
+      minLength: 1,
+      description:
+        "这一局会话的起点时刻(绝对 ISO,与 generatedAt 同格式)。语义是会话起点而不是批次起点——批次起点已编码在 runId 里,而步级 atMs 的零点正是会话起点。**刻意不进 required**:本字段出现前的历史档没有它,缺它是配置代差而不是坏档;回填等于伪造证据。它只作留档,任何派生指标都不读它。",
     },
     protocolRounds: {
       type: "integer",

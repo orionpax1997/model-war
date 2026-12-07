@@ -65,6 +65,7 @@ import {
   responseAttemptEvidence,
   transportFailureAttemptEvidence,
   usageCaliberOf,
+  withChannelCostMicroUsd,
   type AttemptEvidence,
   type UsageCaliber,
 } from "./generation-evidence.js";
@@ -774,6 +775,17 @@ export const generateOneModel = async (
   /** 当前在途的那一次 `send`(退避等待累加到它身上)。会话内 send 串行,一个就够。 */
   let inFlightSend: SendRecord | undefined;
 
+  /**
+   * 这一局会话的起点时刻:注入时钟在**启动会话前**取一次。
+   *
+   * 不把 loop 的内部局部变量 `startedAt` 提升成结果字段:那个变量只为了把步级耗时算成相对偏移
+   * 而存在,而「这一局从几点开始」是一个纯展示用的绝对时刻——把它塞进 agent 循环的返回契约,
+   * 等于让一个留档字段参与「循环产出什么」的定义。管线本来就握着注入时钟,取一次就是全部。
+   *
+   * 它只作留档:报告里任何派生指标(命中率、均分、排名)都不读它,绝对时钟不进确定性路径。
+   */
+  const sessionStartedAt = request.now().toISOString();
+
   try {
     const loop = await runAgentSession({
       model: {
@@ -863,7 +875,13 @@ export const generateOneModel = async (
                 responseConverged: true,
                 model: config.modelId,
                 params,
-                usage: caliber === undefined ? turn.usage : projectUsage(turn.usage, caliber),
+                usage:
+                  caliber === undefined
+                    ? // 没有 `generationPolicy` 的模型写原始 usage（不按白名单裁剪）。但渠道自有
+                      // 命名空间（`opencode` 的 `allowance` / `tokens.*`）整块不进档，金额那一格
+                      // 由同一个归一函数写成整数微美元：两条分支同一字段只允许一种口径。
+                      withChannelCostMicroUsd(turn.usage)
+                    : projectUsage(turn.usage, caliber),
                 finishReason: turn.finishReason,
                 attempts: turn.attempts,
                 requestEvidence: generationRequestEvidence(config),
@@ -980,6 +998,7 @@ export const generateOneModel = async (
       modelVersion: config.modelId,
       channelId: config.channelId,
       generatedAt: request.now().toISOString(),
+      startedAt: sessionStartedAt,
       generationLog,
       validation,
       tscVersion: frozen.tscVersion,

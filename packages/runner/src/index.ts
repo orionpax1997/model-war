@@ -22,6 +22,12 @@ export * from "./season-config.js";
 export * from "./scheduler.js";
 
 export * from "./archive-report.js";
+// 四格合计（`ReportTotal` / `total`）：归档报告与估算成本共用的那一份语义，包级也直出它，
+// 不靠 `archive-report.ts` 转手（包内取证一律走 `report-total.ts`）。
+export * from "./report-total.js";
+// 按外部单价表补录的估算成本：单价表的形状与校验（`cost-estimate`）+ 四格合计的共用语义。
+// 估算**只在报告层**派生，不写回归档；它与渠道自报的标价是两种口径（分列、不相加）。
+export * from "./cost-estimate.js";
 // 档案 v3 的报告读模型（过程记录 / 步级度量 / 受污染分层）：形状与报告类型同住在这里。
 export * from "./archive-report-steps.js";
 

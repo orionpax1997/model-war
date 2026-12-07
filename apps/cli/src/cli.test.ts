@@ -83,6 +83,14 @@ it("`run` 不再是「未实现」:帮助里列出 --config", () => {
   expect(help.stdout).toContain("--config");
 });
 
+it("`report` / `run` 的帮助都列出 --pricing(单价表是外部输入,估算成本靠它)", () => {
+  for (const name of ["report", "run"]) {
+    const help = cli.run([name, "--help"]);
+    expect(help.status, `${name} --help 应当成功`).toBe(0);
+    expect(help.stdout, `${name} --help 应含 --pricing`).toContain("--pricing");
+  }
+});
+
 it("`run` 缺 --config 时非零退出,不走「未实现」那条路径", () => {
   const result = cli.run(["run"]);
   expect(result.status).not.toBe(0);

@@ -579,6 +579,9 @@ it("v3 三候选：步级 stepMs/sendMs 分位、prompt 大小与增长、命中
     termination: "done",
     atStep: 4,
   });
+  // 会话起点不在这张形状表里（它与形状版本无关）；这份合成档没写它，读侧给 null，不构造一个时间。
+  expect(report).not.toHaveProperty("shape.startedAt");
+  expect(report?.startedAt).toBeNull();
   expect(report?.modelVersion).toBe("fixture/v3-model");
   const steps = report?.steps;
   expect(steps?.entries.map((entry) => entry.step)).toEqual([1, 2, 3, 4]);

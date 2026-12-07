@@ -105,8 +105,21 @@ it("一场会话:写出可装载的 v3 档案,报告读得出候选", { timeout:
   // 第一步写脚本。这里用 heredoc 而不是首条消息的起手式(`cp`):假执行器只把 `/workspace`
   // 改写成宿主路径,`/contract` 在宿主上不存在——「沙箱里有没有 `cp`」是**内容物**的事实,
   // 只有真 bwrap 那条用例(以及 `gate:rootfs` 的文件集门禁)能判它。
+  //
+  // 第一步带着渠道形状的 usage(`opencode` 命名空间):这份配置**没有** `generationPolicy`,
+  // 于是它走「写原始 usage」那条分支,金额口径的断言见下。
   const model = stubClient([
-    bashOf("cat > /workspace/script.ts <<'EOF'\nfunction loop() {}\nEOF"),
+    toolCall(
+      "bash",
+      JSON.stringify({ command: "cat > /workspace/script.ts <<'EOF'\nfunction loop() {}\nEOF" }),
+      {
+        usage: {
+          prompt_tokens: 1200,
+          completion_tokens: 40,
+          opencode: { list_cost: 0.000068, allowance: { input: 1 }, tokens: { input: 3 } },
+        },
+      },
+    ),
     toolOf("check"),
     toolOf("evaluate"),
     toolOf("finish"),
@@ -142,6 +155,10 @@ it("一场会话:写出可装载的 v3 档案,报告读得出候选", { timeout:
   expect(meta.contextLength).toBe(100_000);
   expect(meta.termination).toBe("done");
   expect(meta.atStep).toBe(4);
+  // 会话起点：绝对 ISO 字串，与 `generatedAt` 同格式；取值在会话开始前，所以不晚于冻档时刻。
+  expect(meta.startedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u);
+  expect(meta.startedAt).toBe(new Date(meta.startedAt ?? "").toISOString());
+  expect(Date.parse(meta.startedAt ?? "")).toBeLessThanOrEqual(Date.parse(meta.generatedAt));
 
   // ── 步 = 一次模型调用;四步里第三步那次 evaluate 产出一个候选 ──
   expect(meta.steps).toHaveLength(4);
@@ -206,6 +223,33 @@ it("一场会话:写出可装载的 v3 档案,报告读得出候选", { timeout:
     meta.generationLog.map((line) => (JSON.parse(line) as { backoffMs?: number }).backoffMs),
   ).toEqual([0, 0, 0, 0]);
   expect(report?.contamination?.backoffMs).toBe(0);
+
+  // ── 渠道标价在「写原始 usage」那条分支上的口径 ──
+  //
+  // 这条分支不按白名单裁剪(原始 usage 是没有 `generationPolicy` 时唯一能拿到的证据),但渠道
+  // 自有命名空间 `opencode` 整块不进档:`allowance` 是订阅额度扣减而不是花费,`tokens.*` 与本仓
+  // 的 token 字段不同源。金额由同一个归一函数写成整数微美元——同一字段只允许一种口径,不会一会
+  // 儿是整数、一会儿是渠道的原始浮点。读侧读得到同一个整数,写读往返不缺格。
+  const firstUsage = (JSON.parse(meta.generationLog[0]!) as { usage?: Record<string, unknown> })
+    .usage;
+  expect(firstUsage?.["cost_micro_usd"]).toBe(68);
+  expect(firstUsage).not.toHaveProperty("opencode");
+  // 命名空间里的两块谁也不许以别的名字落进来:额度扣减不是花费,渠道 token 与本仓 token 不同源。
+  const logText = meta.generationLog.join("");
+  expect(logText).not.toContain("allowance");
+  expect(logText).not.toContain("list_cost");
+  expect(report?.rounds[0]?.usage.costMicroUsd).toMatchObject({
+    value: 68,
+    state: "recorded",
+    source: "usage.cost_micro_usd",
+  });
+  // 四轮里只有第一轮带金额:合计不给值,只给部分小计与覆盖轮数(不补 0)。
+  expect(report?.totals.costMicroUsd).toMatchObject({
+    value: null,
+    recordedTotal: 68,
+    recordedRounds: 1,
+    expectedRounds: 4,
+  });
 });
 
 it("零候选会话:落成同形失败档,且 archive/<slug>/ 里不留旁挂产物", async () => {
@@ -293,6 +337,11 @@ it("429 两次:实测退避落进日志行,报告受污染读数读到同一个�
   const meta = JSON.parse(
     readFileSync(join(root, "archive/alpha/r-backoff/meta.json"), "utf8"),
   ) as ArchiveMeta;
+  // 会话起点就是注入时钟在会话开始前的那一刻:此时还没退避过,钟一步没走。
+  expect(meta.startedAt).toBe(new Date(base).toISOString());
+  // 而冻档时刻在会话结束之后(退避已把钟推过 3 秒):两格不是同一个数,也不是同一个读法。
+  expect(Date.parse(meta.generatedAt)).toBeGreaterThan(Date.parse(meta.startedAt ?? ""));
+  expect(meta.generatedAt).toBe(new Date(base + clock).toISOString());
   const logs = meta.generationLog.map(
     (line) => JSON.parse(line) as { backoffMs?: number; attemptEvidence?: unknown[] },
   );
