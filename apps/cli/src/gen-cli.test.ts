@@ -67,7 +67,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLI_TEST_CACHE_ROOT } from "./build-externals.js";
 import { bundleCli } from "./bundle-cli.js";
-import { HARNESS_VERSION } from "@model-war/gen";
+import { CANDIDATE_SURVIVAL_FLOOR_TICKS, HARNESS_VERSION } from "@model-war/gen";
 import {
   ARCHIVE_SCHEMA_VERSION,
   RULESET_VERSION,
@@ -104,8 +104,43 @@ const toolAction = (name: string): FakeToolCall => ({ name, argumentsJson: "{}" 
 const AGENT_TEMPLATE = "{{contractIndex}}\n\n任务:\n\ncontract: {{contractDigest}}\n";
 /** `system` 的模板:原样使用,不渲染。 */
 const AGENT_SYSTEM_TEMPLATE = "# 协议:每一步一次工具调用\n\n恰好一次调用。\n";
-/** 过得了 tsc 与静态校验的最简脚本:假服务的回文本。 */
-const VALID_SCRIPT = `var ticks = 0;\nfunction loop() {\n  ticks += 1;\n  return ticks;\n}\n`;
+
+/**
+ * 冒烟里那份「模型写出来的」脚本(假服务的回文本)。
+ *
+ * ── 为什么不能是「过得了 tsc 却什么都不做」的最简桩 ──
+ *
+ * 一次 `evaluate` 走完之后还有**及格线**这一道:零战斗单位、八局全垫底、全部秒崩的候选一律
+ * 拒收并落到失败档。夹具什么都不做,就必然把整场生成推到失败档,这条冒烟就再也验不到
+ * 「有候选 → 成功档 → 三件套落地」那半条链。所以夹具必须是一版真能打的脚本。
+ *
+ * ── 为什么读基准脚本的字节,而不是再写一份 ──
+ *
+ * `benchmarks/cell-a-melee-pressure/script.ts`(爆兵压制)入库、参与 `gate:bench`、过得了参赛
+ * 脚本的 strict 编译,而且真的会造近战、真的会开打。现场读它的字节而不是抄一份进来:抄本会和
+ * 基准脚本漂移,而漂移的那一份只会以「及格线拒收」的形式在这里变红,看得人一头雾水。
+ */
+const SMOKE_SCRIPT = readFileSync(
+  fileURLToPath(new URL("../../../benchmarks/cell-a-melee-pressure/script.ts", import.meta.url)),
+  "utf8",
+);
+
+/**
+ * 冒烟夹具的比赛长度(tick),从及格线的存活下限**现算**,不写成一个数。
+ *
+ * 及格线里那条「全部秒崩」读的是候选的存活窗口(等于 `min(存活, 比赛长度)`),所以比赛长度
+ * 必须盖住下限——否则 8 局全是短局、再能打的脚本也会被拒,这条冒烟验的就不再是接线,
+ * 变成了及格线自己。留 24 tick 余量:让「活到最后」的场次稳定落在下限之上,而不是卡在等号上。
+ */
+const SMOKE_TICK_LIMIT = CANDIDATE_SURVIVAL_FLOOR_TICKS + 24;
+
+/**
+ * 预算轨那两条用例的比赛长度:4 tick 就够跑出「每 tick 都撞上限」,且秒级跑完。
+ *
+ * 那两条要证的是「试跑拦不拦」——拦与不拦跟对局长度无关,所以不必为及格线抬高它
+ * (抬高反而要为一个死循环脚本花掉几十倍的事件预算)。
+ */
+const BUDGET_TRACK_TICK_LIMIT = 4;
 
 /**
  * 评测网格要三份**真存档陪练**（钉死内容摘要）。它们的 `script.js` 字节入库在
@@ -160,7 +195,7 @@ const startFakeEndpoint = async (
     {
       name: "bash",
       argumentsJson: JSON.stringify({
-        command: `cat > /workspace/script.ts <<'EOF'\n${VALID_SCRIPT}EOF`,
+        command: `cat > /workspace/script.ts <<'EOF'\n${SMOKE_SCRIPT}EOF`,
       }),
     },
   ],
@@ -230,7 +265,7 @@ const startFakeEndpoint = async (
 };
 
 /** 造一个装得上 gen 管线的临时根(与 `gen-archive.test.ts` 同一形态:安装面走符号链接)。 */
-const mkRoot = (baseUrl: string): string => {
+const mkRoot = (baseUrl: string, tickLimit: number): string => {
   const root = mkdtempSync(`${scratch}/root-`);
   symlinkSync(join(repoRoot, "node_modules"), join(root, "node_modules"), "dir");
   symlinkSync(join(repoRoot, "packages"), join(root, "packages"), "dir");
@@ -259,13 +294,14 @@ const mkRoot = (baseUrl: string): string => {
   writeFileSync(join(root, "prompts", "agent.md"), AGENT_TEMPLATE);
   writeFileSync(join(root, "prompts", "agent-system.md"), AGENT_SYSTEM_TEMPLATE);
   mkdirSync(join(root, "rulesets"), { recursive: true });
-  // 网格满场：把 tick 上限压到 4，让端到端稳定在秒级（断言的是接线，不是对局长度）。
+  // 网格满场：每场打多少 tick 由调用点给（夹具取值）。冒烟那一条要盖住及格线的存活下限，
+  // 预算轨那两条只要秒级跑完——两个取值的理由分别在 `SMOKE_TICK_LIMIT` / `BUDGET_TRACK_TICK_LIMIT` 上。
   const ruleset = JSON.parse(
     readFileSync(join(repoRoot, "rulesets", `${RULESET_VERSION}.json`), "utf8"),
   ) as Record<string, unknown>;
   writeFileSync(
     join(root, "rulesets", `${RULESET_VERSION}.json`),
-    JSON.stringify({ ...ruleset, tickLimit: 4 }),
+    JSON.stringify({ ...ruleset, tickLimit }),
   );
   writeFileSync(
     join(root, "models.yaml"),
@@ -298,6 +334,16 @@ type ObservationRow = {
   readonly delivered: number;
   readonly captures: number;
   readonly noScoreSource: boolean;
+  /** 候选座位的行动事实（v2 观测行才有；本夹具的脚本恒能写出这两栅）。 */
+  readonly actionFacts?: {
+    readonly calls: { readonly attack: number };
+    readonly productionOrders: {
+      readonly worker: number;
+      readonly melee: number;
+      readonly ranged: number;
+      readonly cavalry: number;
+    };
+  };
 };
 
 const readObservationLines = (path: string): readonly ObservationRow[] =>
@@ -328,18 +374,18 @@ const runCli = (
     });
   });
 
-it("冒烟:假端点后端到端跑通一次会话(真网格,有候选即成功档)", { timeout: 120_000 }, async () => {
+it("冒烟:假端点后端到端跑通一次会话(真网格,候选过线即成功档)", { timeout: 120_000 }, async () => {
   // 一次 agent 会话三步:写脚本 → evaluate(提交并跑满整张网格) → done。
   const endpoint = await startFakeEndpoint([
-    writeScriptAction("bash", VALID_SCRIPT),
+    writeScriptAction("bash", SMOKE_SCRIPT),
     toolAction("evaluate"),
     toolAction("finish"),
   ]);
   try {
-    const root = mkRoot(endpoint.baseUrl);
+    const root = mkRoot(endpoint.baseUrl, SMOKE_TICK_LIMIT);
     const result = await runCli(["gen", "--config", "models.yaml", "--root", root]);
-    // 这条用例验的是**接线**:CLI → 真 HTTP 适配器 → 假端点 → 单会话 loop → 真网格 → 落档。
-    // 真网格接上之后,那次 evaluate 有成绩 → 有候选 → 成功档、退出 0。
+    // 这条用例验的是**接线**:CLI → 真 HTTP 适配器 → 假端点 → 单会话 loop → 真网格 → 及格线 → 落档。
+    // 真网格接上之后,那次 evaluate 有成绩 → 有候选 → 过了及格线 → 成功档、退出 0。
     expect(result.status, result.stderr).toBe(0);
 
     // 真打到了假端点：POST /chat/completions，带上 Bearer 鉴权头；三步各一次调用。
@@ -464,11 +510,18 @@ it("冒烟:假端点后端到端跑通一次会话(真网格,有候选即成功�
     expect(observations.map((line) => line.matchIndex)).toEqual(
       Array.from({ length: TRIAL_MATCHES_PER_CANDIDATE }, (_, index) => index),
     );
-    expect(
-      observations.every(
-        (line) => line.noScoreSource && line.delivered === 0 && line.captures === 0,
-      ),
-    ).toBe(true);
+    // 逐场读数讲的是**这版脚本自己**的事,而它是一版真能打的脚本:每一场都造过战斗单位、
+    // 每一场都开过打。旧夹具是「什么都不做」的最简桩,这几栅恒为 0——它恰好因此过不了及格线,
+    // 也正是夹具必须换成基准脚本的那个原因(取舍见 `SMOKE_SCRIPT`)。
+    //
+    // 只钉「有没有」,不钉具体数值:数值跟着对局走,接线不跟着。
+    const combatOrdersOf = (line: ObservationRow): number => {
+      const orders = line.actionFacts?.productionOrders;
+      return orders === undefined ? 0 : orders.melee + orders.ranged + orders.cavalry;
+    };
+    expect(observations.every((line) => combatOrdersOf(line) > 0)).toBe(true);
+    expect(observations.every((line) => (line.actionFacts?.calls.attack ?? 0) > 0)).toBe(true);
+    expect(observations.some((line) => line.delivered > 0)).toBe(true);
 
     // 派生视图(聚合 + 逐场 + 最差三场)留在工作区,不进档案。
     const observationsDir = join(workspaceOf(root, runId), ".observations");
@@ -504,7 +557,7 @@ it(
       toolAction("finish"),
     ]);
     try {
-      const root = mkRoot(endpoint.baseUrl);
+      const root = mkRoot(endpoint.baseUrl, BUDGET_TRACK_TICK_LIMIT);
       const result = await runCli(["gen", "--config", "models.yaml", "--root", root]);
       // 零候选 → 非零退出。走到这里的**不是**试跑:超事件预算只作废那一 tick 的意图,
       // 整张网格照跑,分数照出。
@@ -563,7 +616,7 @@ it("崩了就拦:抛未捕获异常的脚本试跑仍打回,失败档诊断带�
     toolAction("finish"),
   ]);
   try {
-    const root = mkRoot(endpoint.baseUrl);
+    const root = mkRoot(endpoint.baseUrl, BUDGET_TRACK_TICK_LIMIT);
     const result = await runCli(["gen", "--config", "models.yaml", "--root", root]);
     expect(result.status, result.stderr).toBe(1);
 
