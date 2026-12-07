@@ -226,17 +226,18 @@ it("一场会话:写出可装载的 v3 档案,报告读得出候选", { timeout:
 
   // ── 渠道标价在「写原始 usage」那条分支上的口径 ──
   //
-  // 这条分支刻意不裁剪任何键(原始 usage 是没有 `generationPolicy` 时唯一能拿到的证据),所以
-  // `opencode` 整块留着;但金额那一格仍由同一个归一函数产生:同一字段只允许一种口径,即整数
-  // 微美元——不会一会儿是这个值、一会儿是渠道的原始浮点。读侧读得到同一个整数,写读往返不缺格。
+  // 这条分支不按白名单裁剪(原始 usage 是没有 `generationPolicy` 时唯一能拿到的证据),但渠道
+  // 自有命名空间 `opencode` 整块不进档:`allowance` 是订阅额度扣减而不是花费,`tokens.*` 与本仓
+  // 的 token 字段不同源。金额由同一个归一函数写成整数微美元——同一字段只允许一种口径,不会一会
+  // 儿是整数、一会儿是渠道的原始浮点。读侧读得到同一个整数,写读往返不缺格。
   const firstUsage = (JSON.parse(meta.generationLog[0]!) as { usage?: Record<string, unknown> })
     .usage;
   expect(firstUsage?.["cost_micro_usd"]).toBe(68);
-  expect(firstUsage?.["opencode"]).toEqual({
-    list_cost: 0.000068,
-    allowance: { input: 1 },
-    tokens: { input: 3 },
-  });
+  expect(firstUsage).not.toHaveProperty("opencode");
+  // 命名空间里的两块谁也不许以别的名字落进来:额度扣减不是花费,渠道 token 与本仓 token 不同源。
+  const logText = meta.generationLog.join("");
+  expect(logText).not.toContain("allowance");
+  expect(logText).not.toContain("list_cost");
   expect(report?.rounds[0]?.usage.costMicroUsd).toMatchObject({
     value: 68,
     state: "recorded",

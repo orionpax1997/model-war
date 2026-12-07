@@ -877,8 +877,9 @@ export const generateOneModel = async (
                 params,
                 usage:
                   caliber === undefined
-                    ? // 没有 `generationPolicy` 的模型写原始 usage（不投影）。金额那一格仍要归一：
-                      // 两条分支同一字段只允许一种口径，否则归档里会混着整数微美元与原始浮点。
+                    ? // 没有 `generationPolicy` 的模型写原始 usage（不按白名单裁剪）。但渠道自有
+                      // 命名空间（`opencode` 的 `allowance` / `tokens.*`）整块不进档，金额那一格
+                      // 由同一个归一函数写成整数微美元：两条分支同一字段只允许一种口径。
                       withChannelCostMicroUsd(turn.usage)
                     : projectUsage(turn.usage, caliber),
                 finishReason: turn.finishReason,

@@ -129,16 +129,31 @@ export const projectUsage = (
 };
 
 /**
- * 不投影的分支（模型没有 `generationPolicy`）写的是**原始 usage**：那条路径刻意不裁剪任何键。
+ * 裁掉渠道自有命名空间（`opencode`），其余原样。
  *
- * 但金额那一格必须与投影路径同源同单位，否则同一个字段会一会儿是整数微美元、一会儿是渠道的
- * 原始浮点，读侧根本无法分辨。所以这里只补这一格：其余原样保留（包括 `opencode` 命名空间），
- * 有归一值才补，没有就不产生这个键。
+ * 那一块整块不进档：`allowance` 是订阅额度扣减而不是花费，`tokens.*` 与本仓的 token 字段不同源，
+ * 混进来就是两套口径互相冒充。金额另由 `listCostMicroUsdOf` 归一成 `cost_micro_usd`。
+ */
+const withoutChannelNamespace = (usage: Record<string, unknown>): Record<string, unknown> => {
+  if (!Object.hasOwn(usage, LIST_COST_NAMESPACE)) return usage;
+  const rest = { ...usage };
+  delete rest[LIST_COST_NAMESPACE];
+  return rest;
+};
+
+/**
+ * 不投影的分支（模型没有 `generationPolicy`）写的是**原始 usage**：那条路径不按白名单裁剪。
+ *
+ * 两件事它仍要做，因为它们与「投影还是不投影」无关，只与**落盘口径**有关：
+ * 1. 渠道自有命名空间整块裁掉（见 `withoutChannelNamespace`）；
+ * 2. 金额那一格与投影路径同源同单位，否则同一个字段会一会儿是整数微美元、一会儿是渠道的
+ *    原始浮点，读侧根本无法分辨。有归一值才补，没有就不产生这个键。
  */
 export const withChannelCostMicroUsd = (usage: unknown): unknown => {
   if (!isRecord(usage)) return usage;
   const costMicroUsd = listCostMicroUsdOf(usage);
-  return costMicroUsd === undefined ? usage : { ...usage, cost_micro_usd: costMicroUsd };
+  const kept = withoutChannelNamespace(usage);
+  return costMicroUsd === undefined ? kept : { ...kept, cost_micro_usd: costMicroUsd };
 };
 
 export type AttemptEvidence = {

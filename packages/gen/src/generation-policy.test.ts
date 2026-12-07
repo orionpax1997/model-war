@@ -9,7 +9,7 @@ import {
   parseGenerationPolicy,
 } from "./generation-policy.js";
 import { policyFixture } from "./generation-policy.fixture.js";
-import { projectUsage, usageCaliberOf } from "./generation-evidence.js";
+import { projectUsage, usageCaliberOf, withChannelCostMicroUsd } from "./generation-evidence.js";
 
 const canonical = `models:
   - slug: fixture
@@ -458,4 +458,30 @@ it("渠道标价只从 opencode.list_cost 归一成整数微美元；不读 allo
   expect(projectUsage({ opencode: { list_cost: null } })).toBeUndefined();
   // 原载荷里的同名键不被当权威：没有 `opencode.list_cost` 就没有金额。
   expect(projectUsage({ cost_micro_usd: 68, prompt_tokens: 12 })).toEqual({ prompt_tokens: 12 });
+});
+
+it("没有 generationPolicy 时写的原始 usage 同样裁掉渠道命名空间，只补归一后的金额", () => {
+  // 「原始 usage」这条分支不按白名单裁剪，但渠道自有命名空间整块不进档：里面的 `allowance`
+  // 是订阅额度扣减、`tokens.*` 与本仓 token 字段不同源。金额那一格与投影路径同源同单位。
+  expect(
+    withChannelCostMicroUsd({
+      prompt_tokens: 12,
+      completion_tokens: 7,
+      opencode: {
+        billing_source: "CHANNEL_OWNED_USAGE_MARKER",
+        list_cost: 0.000068,
+        allowance: { input: 1 },
+        tokens: { input: 3, output: 199 },
+      },
+    }),
+  ).toEqual({ prompt_tokens: 12, completion_tokens: 7, cost_micro_usd: 68 });
+  // 渠道没报金额：命名空间照样裁掉，也不会凭空多个 `cost_micro_usd: 0`。
+  expect(withChannelCostMicroUsd({ prompt_tokens: 12, opencode: { list_cost: null } })).toEqual({
+    prompt_tokens: 12,
+  });
+  // 没有命名空间的原始载荷原样返回（同一个对象，不做无谓拷贝）。
+  const plain = { prompt_tokens: 12 };
+  expect(withChannelCostMicroUsd(plain)).toBe(plain);
+  // 非对象原样返回：这条分支不做形状校验，那是读侧的事。
+  expect(withChannelCostMicroUsd(undefined)).toBeUndefined();
 });
