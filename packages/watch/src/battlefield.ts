@@ -103,6 +103,12 @@ const colorOf = (field: Battlefield, owner: number): string | undefined =>
 const cssOf = ([r, g, b]: readonly [number, number, number], delta: number): string =>
   `rgb(${String(Math.min(255, Math.max(0, r + delta)))},${String(Math.min(255, Math.max(0, g + delta)))},${String(Math.min(255, Math.max(0, b + delta)))})`;
 
+/** `#rrggbb` + 透明度 → css 颜色。底光的渐变必须带 alpha,否则四团色块互相盖住。 */
+const withAlpha = (color: string, alpha: number): string => {
+  const channels = [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16));
+  return `rgba(${String(channels[0] ?? 0)},${String(channels[1] ?? 0)},${String(channels[2] ?? 0)},${String(alpha)})`;
+};
+
 /**
  * 确定性伪随机:同一 (x,y,seed) 永远同值。
  * 不需要与 Python 的数列相同,只要「同一格永远长同一撮草」。
@@ -288,6 +294,54 @@ export const footOf = (
   Math.max(1, Math.min(LOGIC_H - 3, cy + 2)),
 ];
 
+/** 底光半径(逻辑像素)。成片是它的 2 倍:36 px 直径,约合两格宽。 */
+const GLOW_RADIUS = 9;
+/** 纵向压扁比。格子本身是扁的,正圆底光会读成浮在空中的球。 */
+const GLOW_SQUASH = 0.55;
+/** 圆心透明度。高到能读出归属,又不至于把脚下的草染成一块纯色地皮。 */
+const GLOW_ALPHA = 0.34;
+
+/**
+ * 单位脚下那团阵营色底光。
+ *
+ * 仗打起来一屏几十个人,一个兵只有十来像素高,衣裳上那几颗阵营色像素在缩略尺寸下读不出
+ * 归属;脚下一团光是画面上最大的一块颜色,「这是谁的人」靠它一眼就分得出来。
+ *
+ * 三个几何都是刻意的:
+ *
+ * - 圆心落在**脚点**而不是格心:光贴地。落在格心会把上半圈压在身上,人染成一块色斑。
+ * - 压成椭圆(纵半径 55%):鬼影是贴着地面的,正圆会因为格子本身是扁的而显得浮起来。
+ * - 径向渐变而不是实心圆:硬边读成一块地皮,渐变才像光。
+ *
+ * 画在据点与单位**之前**:底光属于地面,谁站上去都盖得住它。
+ * 无主单位不画:灰光会读成「这里有个人,但中立」,而它本来就不该被强调。
+ */
+const paintUnitGlows = (field: Battlefield, paint: Paint): void => {
+  const { ctx } = field;
+  for (const unit of paint.view.tick.units) {
+    // 农民也算:底光属于地面,跟「这张贴图由哪一层画」无关。启了 `skipWorkers` 就
+    // 只给兵画、不给农民画,同一阵营的人一半有光一半没光,反而把归属读乱了。
+    const color = colorOf(field, unit.owner);
+    if (color === undefined) continue;
+    // 底光跟着**插值后**的位置走,否则行进中会与剪影脱开半格。
+    const moved = paint.motion?.get(unit.id);
+    const [cx, cy] = moved?.cell ?? cellCenter(field, unit.x, unit.y);
+    const [x, y] = footOf(field, cx, cy, 10);
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, GLOW_RADIUS);
+    glow.addColorStop(0, withAlpha(color, GLOW_ALPHA));
+    glow.addColorStop(0.55, withAlpha(color, GLOW_ALPHA * 0.55));
+    glow.addColorStop(1, withAlpha(color, 0));
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, GLOW_SQUASH);
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, GLOW_RADIUS, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+};
+
 export const SITE_SCALE = {
   base: [34, 27],
   outpost: [14, 17],
@@ -327,6 +381,9 @@ export const siteRoleOf = (
 export const drawBattlefield = (field: Battlefield, paint: Paint): void => {
   const { ctx } = field;
   const { tick } = paint.view;
+
+  // 底光属于地面,在地形之上、所有实体之下。
+  paintUnitGlows(field, paint);
 
   type Layer = {
     readonly y: number;
