@@ -2063,8 +2063,8 @@ export const readArchiveReportOf = (
 /**
  * 「这一轮为什么没估算值」的中文标签（闭集，与 `RoundCostUnpricedReason` 同源）。
  *
- * 报告里的金额永远不带自由文本：原因只在这五个里挑，所以「模型不在表里」与「表里没这一档
- * 的价」不会被写成同一句话，也不会把拼错的键名当成「免费」。
+ * 报告里的金额永远不带自由文本：原因只在这四个里挑（`RoundCostUnpricedReason` 是四档闭集），
+ * 所以「模型不在表里」与「表里没这一档的价」不会被写成同一句话，也不会把拼错的键名当成「免费」。
  */
 const UNPRICED_LABELS: Readonly<Record<RoundCostUnpricedReason, string>> = {
   "model-not-in-table": "模型不在单价表里",

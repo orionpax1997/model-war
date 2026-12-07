@@ -18,7 +18,7 @@ v1 / v2 成功档与失败档仍要能被报告、复跑与回放读出。那些
 |---|---|---|
 | `legacy-v1-selection/` | `archive/claude-haiku-5-5/2026-10-13T13-48-45-710Z/` | 优化 v1（三场单图试跑）+ 选拔 v1（12 场 / 三基准 / 种子 401–403） |
 | `legacy-v2-grid-selection/` | `archive/deepseek-v4.1-flash/2026-11-09T03-12-35-241Z/` | 优化 v2（评测网格 + 四陪练身份）+ 选拔 v2（逐场观测摘要） |
-| `legacy-plain/` | `archive/claude-haiku-5-5/2026-10-10T16-31-38-484Z/` | 最早的 11 键形状：无 `optimization`、无 `selection`、无 `channelId` |
+| `legacy-plain/` | `archive/claude-haiku-5-5/2026-10-10T16-31-38-484Z/` | 最早的 11 键形状：无 `optimization`、无 `selection`、无 `channelId`、无 `startedAt`（会话起点读成 `null`，渲染「未记录」） |
 | `legacy-failure-transport/` | `archive/deepseek-v4.1-flash/failed-2026-10-08T14-49-44-003Z.json` | 零 prompt 的传输失败记录（无候选、无日志行） |
 | `legacy-failure-candidates/` | `archive/mimo-v2.6-pro/failed-2026-11-09T04-05-15-241Z.json` | 带一个 `stage: 0` 候选的传输失败记录（候选描述 + 传输末行） |
 | `v3-glyph-cluster/` | `archive/glyph-cluster/2026-11-19T11-29-52-739Z/` | **v3 真档的唯一副本**（12 步 `bash` + 3 步 `evaluate`、`wall-clock`、3 候选）。升到 v4 之后它证明「v3 照旧可读、不迁移」 |
