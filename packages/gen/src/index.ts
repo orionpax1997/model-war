@@ -96,10 +96,12 @@ export { fixtureScripts, gridPlanFixture } from "./trial-plan.fixture.js";
 export {
   FIXTURE_AVERAGE_POINTS,
   completeGridTrial,
+  fixtureCandidateFacts,
   fixtureGridSummary,
   fixtureObservationsText,
   fixtureReadings,
   type CompleteGridTrialOptions,
+  type FixtureCandidateProfile,
 } from "./trial-grid.fixture.js";
 export {
   ARCHIVE_META_NAME,
