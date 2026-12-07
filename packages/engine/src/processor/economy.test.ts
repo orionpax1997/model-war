@@ -115,6 +115,7 @@ const makeState = (
   // 默认非 null:这些用例不该被「首触」事件干扰(战斗用例的同一条处置)。
   firstContactTick: 0,
   economyDeadAtTick: options.economyDeadAtTick ?? [null, null, null, null],
+  truncatedAtTick: [null, null, null, null],
 });
 
 /** 一个**不产生终局**的底座:中立副点位 + 座位 3 的占位部队(见头注)。 */

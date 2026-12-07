@@ -1276,6 +1276,7 @@ const makeState = (): GameState => ({
   eliminatedAtTick: [null, null, null, null],
   firstContactTick: null,
   economyDeadAtTick: [null, null, null, null],
+  truncatedAtTick: [null, null, null, null],
 });
 
 it("撑内存的座位经步 0 只作废意图、不累加 exceptionTicks(内存判罚线也不是死刑)", async () => {

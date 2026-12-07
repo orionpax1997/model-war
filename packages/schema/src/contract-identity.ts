@@ -20,4 +20,4 @@
  * 打出来,把那个值写回下面这一行。手写而不是自动生成:它是入库事实,改它应该是一次有意的动作。
  */
 export const CONTRACT_TREE_HASH =
-  "7eae800d8f11e85b427c79cb424e83d123e4a937601ce6c7110fd6c837aae8c0";
+  "ad5d551a30ea85e7bc6f130f1bfea779802f8495925d8669a99b25f33e339dc1";

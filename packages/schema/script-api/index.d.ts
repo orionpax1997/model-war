@@ -16,7 +16,7 @@
  * `packages/schema/src/script-surface.ts` 那张表回答「脚本运行时能拿到哪些**名字**」;
  * 本文件回答「拿到的那些值的**形状**对不对、参数给不给得过」。名字只有表里那一处,
  * 形状只有本文件这一处:两者由 `packages/tools/src/script-api/declarations.ts` 的严格读法
- * 在编译期与生成期各查一次对齐(22 个值逐条,不多不少)。
+ * 在编译期与生成期各查一次对齐(24 个值逐条,不多不少)。
  *
  * 收录判据与符号表同一条,逐字照搬:**收脚本在运行时能把它当值用到的名字;不产生运行时值的名字一律不收。**
  * 所以下面这些 `type` 声明(擦掉类型标注后什么也不剩)对脚本是**不可引用**的值——它们是形状,
@@ -169,7 +169,7 @@ type ErrCode =
  */
 type ErrResult = { readonly code: ErrCode };
 
-// ── 查询函数:只读本 tick 的快照副本,不改引擎状态 ──────────────────────────────
+// ── 查询函数:只读本 tick 的快照副本或上一 tick 的预算读数,不改引擎状态 ──────────
 
 /** 当前 tick 号。脚本每 tick 都要读一次时间轴。 */
 declare function getTick(): number;
@@ -204,6 +204,24 @@ declare function findPath(
   tx: number,
   ty: number,
 ): { readonly x: number; readonly y: number }[] | null;
+
+/**
+ * 上一 tick 的 `loop()` 是不是被预算截断了(本 tick 该方全部意图作废、单位原地待命)。
+ *
+ * 截断来自三条预算轨里的任意一条(控制流事件、API 调用、内存判罚线);它与「`loop()` 抛异常」
+ * 是两件事——后者会累计 `exceptionTicks` 并推向判负,截断只丢掉那一个 tick。
+ * 第 0 tick 没有上一 tick,读到的就是 `false`。
+ */
+declare function getLastTickTruncated(): boolean;
+
+/**
+ * 上一 tick 的控制流事件计数读数与控制流事件轨的上限;`null` = 那一 tick 没有这条读数
+ * (第 0 tick,或本轨未启用)。
+ *
+ * 读它就知道自己上一 tick 用了多少、还剩多少余量——「写得省」于是成为一个可以自己优化的目标,
+ * 而不是一道摸黑撞死的墙。只报**控制流事件**那一条:API 调用数脚本自己数得出来。
+ */
+declare function getLastTickEventBudget(): { readonly used: number; readonly limit: number } | null;
 
 // ── 动作函数:收集一条意图 + 参数界检查,合法性终裁归引擎 ──────────────────────
 

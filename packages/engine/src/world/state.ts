@@ -194,6 +194,26 @@ export type GameState = {
    * 脚本可见面里没有任何一栏断言玩家的经济状态。长度恒为四(下标即座位号)。
    */
   readonly economyDeadAtTick: readonly (number | null)[];
+  /**
+   * 每个座位**最近一次**「本 tick 意图被预算轨作废」发生的 tick;下标即座位号,`null` = 从未发生。
+   *
+   * ── 为什么它是一栏独立的、而不挂在 `Player` 上 ──
+   * 与 `eliminatedAtTick` 同一条理由:`Snapshot.players` 的类型就是 `Player[]`,而 `Player` 的形状
+   * 是**已冻结的契约面**(`index` / `resources` / `alive` / `exceptionTicks` 四栏)。给 `Player`
+   * 加一栏会**静默**把它塞进脚本可见面并让契约面失真。预算截断是引擎的内部记账,与
+   * `nextId` / `outcome` / `eliminatedAtTick` / `firstContactTick` 同列——**不进 `Snapshot`**。
+   *
+   * ── 没进快照,脚本怎么读到它 ──
+   * 经两个只答自己的查询(`getLastTickTruncated` / `getLastTickEventBudget`,见 `api.md` §2.4):
+   * 步 0 把这一栏与当前 tick 一比,得出「上一 tick 是否被截断」,随下一 tick 的快照一起交进 guest。
+   * 所以「脚本能读到」与「快照多一栏」是两件事——前者靠同一次桥的第二栏,后者会改回放形状。
+   *
+   * ── 为什么记时刻而不是布尔 ──
+   * 查询问的是「**上一** tick」:拿一栏时刻与当前 tick 一比才能回答「是不是上一 tick」,
+   * 而布尔在“上一 tick 被截断、这一 tick 没被截断”时会停在上一次的值上撒谎。与
+   * `firstContactTick` / `economyDeadAtTick` 同形。长度恒为四(下标即座位号)。
+   */
+  readonly truncatedAtTick: readonly (number | null)[];
 };
 
 /**
@@ -204,9 +224,9 @@ export type GameState = {
  * 靠一个 `Pick` 隐式跟着状态走的话,给状态加一栏会**静默**把那一栏塞进脚本可见面。
  *
  * 少掉的几栏是有理由的:对象 id 的分配器(`nextId`)、终局结果(`outcome`)、淘汰时刻
- * (`eliminatedAtTick`)、首触记账(`firstContactTick`)与经济死亡**事件**的闩
- * (`economyDeadAtTick`)是引擎内部的,契约面点名它们「不在快照里,别去找」。脚本可见面里
- * **没有**任何一栏断言玩家的经济状态。
+ * (`eliminatedAtTick`)、首触记账(`firstContactTick`)、经济死亡**事件**的闩
+ * (`economyDeadAtTick`)与预算截断时刻(`truncatedAtTick`)是引擎内部的,契约面点名它们
+ * 「不在快照里,别去找」。脚本可见面里**没有**任何一栏断言玩家的经济状态。
  *
  * `size` / `terrain` 在快照里**是为了 `getTerrainAt`**,不是因为「顺手多带一路板面」:
  * hld §4.5 的脚本查询面需要它,而快照是脚本唯一能看到的世界。

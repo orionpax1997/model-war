@@ -28,8 +28,15 @@
  * (runtime 在载入时把 setup 读进闭包,并把同一名字换成每 tick 的桥函数;`getMyIndex()` 由它自己铺)
  * → 取两个桥的函数 handle → 从全局删掉两个桥 → `evalCode(scriptCode)` 载入脚本(入口名固定
  * `function loop()`)。
- * 每 tick:`__setSnapshot(snapshot)` → `loop()` → `executePendingJobs()` 排空到不动点 →
+ * 每 tick:`__setSnapshot(snapshot, lastTick)` → `loop()` → `executePendingJobs()` 排空到不动点 →
  * `__drainIntents()`。删干净了的断言是「脚本按 `__` 前缀枚举为空」,而宿主仍能经函数 handle 调桥。
+ *
+ * ── 上一 tick 的预算读数为什么搭 `__setSnapshot` 的第二栏 ──
+ *
+ * 脚本要在 `loop()` 里读到「上一 tick 有没有被预算截断、用了多少」(契约面 `api.md` 的两个查询)。
+ * `loop()` 之前宿主与 guest 之间只有那一次调用,所以读数随它一起进去,而不是新开一条桥。
+ * 两栏来源各一处:截断是引擎裁决的事实(`SeatRunner.setSnapshot` 的第二个参数),用量是计数
+ * 闭包里的 `counter.eventCount`(`endTick` 存下)。`guest` 那边不重判任何一条。
  *
  * ── 为什么载入脚本前要灌一段 `Array.prototype.find` 家族 shim ──
  *
@@ -107,6 +114,7 @@ import {
   HOST_BRIDGE_SET_SNAPSHOT,
   UNCAUGHT_EXCEPTION_TRACK,
   type ActionTickFacts,
+  type LastTickBudget,
   type Observation,
   type PeakUsage,
   type RunnerOutput,
@@ -338,8 +346,15 @@ export const MEMORY_TRACK = "memoryTickCeiling";
  * 侧的动作,不经过 guest、不改 guest 可见状态。
  */
 export type SandboxSession = {
-  /** 把这一 tick 的快照交进 guest(经 `__setSnapshot`)。 */
-  readonly setSnapshot: (snapshot: Snapshot) => void;
+  /**
+   * 把这一 tick 的快照交进 guest(经 `__setSnapshot`)。
+   *
+   * `lastTick` 是**引擎裁决**的上一 tick 事实(见 `LastTickBudget`);本方法把它与自己量到的
+   * 事件读数合成一条完整读数交进 guest。两栏各有一个主人:截断归引擎,用量归计数闭包
+   * (`endTick` 把它存下)——「上一 tick 用了多少」外面拿不到,「上一 tick 被没被截断」
+   * 不是执行器该自己再判一次的。
+   */
+  readonly setSnapshot: (snapshot: Snapshot, lastTick?: LastTickBudget) => void;
   /** 只调脚本入口 `loop()`,不排 job。 */
   readonly runLoop: () => void;
   /** 把待处理 job 排空到不动点,返回执行数(0 = 干净)。 */
@@ -442,6 +457,8 @@ export const openSandbox = async (options: QuickJsSessionOptions): Promise<Sandb
     const loopHandle = vm.global.getProp(SCRIPT_ENTRY);
 
     let disposed = false;
+    // 上一 tick 的事件读数:只在本轨启用时在场(没量到的读数不补 0,见 `LastTickBudget`)。
+    let lastEvents: { readonly used: number; readonly limit: number } | undefined;
     const dispose = (): void => {
       if (disposed) {
         return;
@@ -454,12 +471,26 @@ export const openSandbox = async (options: QuickJsSessionOptions): Promise<Sandb
     };
 
     return {
-      setSnapshot: (snapshot) => {
+      setSnapshot: (snapshot, lastTick) => {
         // 参数 handle 是**调用方拥有、必须释放**的(`hostToHandle` 交回一个独立 handle,
         // `callFunction` 不会替我们释放参数);只释放返回值会让每 tick 漏掉一份快照连同它引用
         // 的整棵 guest 对象图。`consume` 在 `fn` 返回/抛出后都释放,故参数与返回值各释放一次。
-        vm.hostToHandle(snapshot).consume((handle) =>
-          vm.callFunction(setSnapshotHandle, vm.undefined, handle).dispose(),
+        //
+        // 第二份参数是上一 tick 的预算读数(见 `LastTickBudget`):它是**同一次桥的第二栏**,
+        // 不是第三次桥调用。缺席的 `lastTick` 就是第 0 tick,交 `{ truncated: false }` 而不是不传
+        // ——guest 那边于是不必区分「没交」与「没截断」。
+        const report: LastTickBudget = {
+          truncated: lastTick?.truncated ?? false,
+          ...(lastEvents === undefined ? {} : { events: lastEvents }),
+        };
+        vm.hostToHandle(snapshot).consume((snapshotHandle) =>
+          vm
+            .hostToHandle(report)
+            .consume((reportHandle) =>
+              vm
+                .callFunction(setSnapshotHandle, vm.undefined, snapshotHandle, reportHandle)
+                .dispose(),
+            ),
         );
       },
       runLoop: () => {
@@ -485,6 +516,11 @@ export const openSandbox = async (options: QuickJsSessionOptions): Promise<Sandb
       },
       endTick: () => {
         counter.armed = false;
+        // 存下本 tick 的事件读数:下次 `setSnapshot` 把它作为「上一 tick 的用量」交回 guest。
+        // 只有本轨启用时才存——“没在数”不等于“用了 0”。
+        if (options.eventTickLimit !== undefined) {
+          lastEvents = { used: counter.eventCount, limit: options.eventTickLimit };
+        }
         return {
           eventTripped: counter.eventTripped,
           eventCount: counter.eventCount,

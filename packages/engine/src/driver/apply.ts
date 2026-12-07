@@ -126,6 +126,20 @@ export type Change =
       readonly track: string;
     }
   /**
+   * 记下某座位「本 tick 意图被预算轨(事件 / API 调用 / 内存判罚线)作废」发生的那一 tick。
+   *
+   * ── 为什么这条要进变更表 ──
+   * 与 `mark-economy-dead` 同理:「上一 tick 被截断了吗」是跨 tick 的记忆(脚本下一 tick 靠它
+   * 降频),而「唯一写入口」是对**整份 `GameState`** 成立,不只对玩家可见字段。不开「步 0 直接
+   * 展开状态对象写一栏」的旁路,否则「有哪些写操作」就不再是一张可枚举的表。
+   *
+   * ── 为什么它只带座位与时刻 ──
+   * 「这次触限该不该算截断」由步 0 按轨名分好(`uncaughtException` 那条是异常轨,走
+   * `count-exception-tick`);`apply()` **只落不判**,不读规则集、不看轨名。记**时刻**而不是布尔:
+   * 脚本读的是「上一 tick」,拿时刻与当前 tick 一比才答得对(理由见 `world/state.ts` 那一栏)。
+   */
+  | { readonly kind: "mark-budget-truncation"; readonly seat: PlayerIndex; readonly tick: number }
+  /**
    * 推进一个点位的占领轨道(gdd §3.2)。
    *
    * `progressOwner` / `progress` 是**更新后的**整条轨道;`newOwner` 只在本 tick 易主时出现
@@ -311,6 +325,14 @@ export const apply = (state: GameState, ruleset: Ruleset, change: Change): GameS
       return {
         ...state,
         economyDeadAtTick: state.economyDeadAtTick.map((tick, seat) =>
+          seat === change.seat ? change.tick : tick,
+        ),
+      };
+    case "mark-budget-truncation":
+      // 只把这个座位那一格记成那个 tick;判据(哪条轨算截断)不在本函数(见该变更注释)。
+      return {
+        ...state,
+        truncatedAtTick: state.truncatedAtTick.map((tick, seat) =>
           seat === change.seat ? change.tick : tick,
         ),
       };

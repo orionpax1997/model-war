@@ -81,6 +81,7 @@ const makeState = (): GameState => ({
   eliminatedAtTick: [null, null, null, null],
   firstContactTick: null,
   economyDeadAtTick: [null, null, null, null],
+  truncatedAtTick: [null, null, null, null],
 });
 
 it("深 freeze 冻到底:嵌套的单位、点位、点位上的产线订单都不可写", () => {

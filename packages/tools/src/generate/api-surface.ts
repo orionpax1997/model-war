@@ -108,7 +108,10 @@ const signatureCell = (entry: InjectedApiSymbolEntry, surface: ScriptApiDeclarat
  */
 const FUNCTION_GROUPS: readonly { readonly kind: InjectedApiSymbolKind; readonly title: string }[] =
   [
-    { kind: "query", title: "**查询函数**——只读本 tick 的快照副本,不改引擎状态。" },
+    {
+      kind: "query",
+      title: "**查询函数**——只读本 tick 的快照副本或上一 tick 的预算读数,不改引擎状态。",
+    },
     { kind: "action", title: "**动作函数**——收集一条意图 + 参数界检查,不直写引擎。" },
     {
       kind: "seat",

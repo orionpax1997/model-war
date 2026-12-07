@@ -254,6 +254,46 @@ function loop() {
 错误码表里每一行都标了它落在哪一类,后果与累计逐条在第 4 节那张对照表里。落在「丢弃」的那一整类不会
 清掉你的跨 tick 记忆,也不会把本 tick 的其余意图一起丢掉。
 
+### 2.4 上一 tick 的预算读数:两个只答自己的查询
+
+超预算只有一个后果:那一 tick 你的意图**全部**作废(第 4 节那张对照表的「截断」那一行)。这件事本身
+可读——它是两个查询,给的**都是上一 tick 的数**:
+
+- `getLastTickTruncated()`:上一 tick 的 `loop()` 有没有被预算截断。被截断的那一 tick 你什么都读不到
+  (那一 tick 的意图已经全丢了);读到这件事的是**下一** tick。
+- `getLastTickEventBudget()`:上一 tick 的控制流事件计数读数与那条轨的上限,形如 `{ used, limit }`;
+  没有读数时是 `null`。
+
+四条使用须知:
+
+- **它是「上一 tick」,不是「此刻」。** 第 0 tick 没有上一 tick:截断那一问答 `false`,用量那一问答
+  `null`。两问都不需要参数,它们答的永远是你自己那一段。
+- **上限是现读的,不要抄成常量。** 规则集里的取值会变,`limit` 跟着变;拿它算余量、拿它当分母,
+  都比在脚本里写死一个数稳。
+- **只报控制流事件那一条。** API 调用数你自己数得出来(每调一次就是一次),不必由引擎告诉你;
+  内存读数不是你能主动优化到的东西。三条轨触限的后果相同(都是作废这一 tick),所以「被截断」那一问
+  对三条轨一视同仁。
+- **它不进 `Player`。** 玩家侧仍是那四栏(`index` / `resources` / `alive` / `exceptionTicks`);
+  预算读数是一条查询,不是快照里的一栏。
+
+```ts
+// 上一 tick 被截断过就降频:本 tick 只让一半单位行动。
+var skipThisTick = false;
+
+function loop(): void {
+  const truncated = getLastTickTruncated();
+  const budget = getLastTickEventBudget();
+  if (truncated && budget !== null) {
+    // 上一 tick 白跑了一次:余量见底时把动作减半,先让这一 tick 算得完。
+    skipThisTick = !skipThisTick;
+    if (skipThisTick) {
+      return;
+    }
+  }
+  // 余下的策略照常写:读快照、给单位提交意图。
+}
+```
+
 ## 3. API 表、错误码表与常量表
 
 这一节三张表与第 5 节那张表是生成物:名字、签名、触发条件逐字来自注入面符号表
@@ -270,7 +310,7 @@ function loop() {
 
 **API 表**
 
-**查询函数**——只读本 tick 的快照副本,不改引擎状态。
+**查询函数**——只读本 tick 的快照副本或上一 tick 的预算读数,不改引擎状态。
 
 函数·签名·一句语义
 `getTick`·`getTick(): number`·当前 tick 号;脚本每 tick 都要读一次时间轴,读出来是个数值。
@@ -279,6 +319,8 @@ function loop() {
 `getRange`·`getRange(ax: number, ay: number, bx: number, by: number): number`·两点间 Chebyshev 距离;射程心算要读它算出来的那个数值。
 `getTerrainAt`·`getTerrainAt(x: number, y: number): "plain" | "wall" | "out"`·某格地形(`plain`/`wall`/`out`);绕墙寻路之前先读它。
 `findPath`·`findPath(sx: number, sy: number, tx: number, ty: number): { readonly x: number; readonly y: number }[] | null`·寻路路径是一串坐标点,读得到的就是值;它计入 API 调用预算,而预算值不归这张表。
+`getLastTickTruncated`·`getLastTickTruncated(): boolean`·上一 tick 的 `loop()` 是不是被预算截断了(本 tick 全部意图作废);读它是一个布尔,不读快照。
+`getLastTickEventBudget`·`getLastTickEventBudget(): { readonly used: number; readonly limit: number } | null`·上一 tick 的控制流事件计数读数与上限(`{ used, limit }`,没有读数时为 `null`);读它就能自己决定降不降频。
 
 **动作函数**——收集一条意图 + 参数界检查,不直写引擎。
 
@@ -352,6 +394,9 @@ if (isError(result)) {
 这一节那张表是生成物。两类后果的机制与完整披露(界检查为什么在沙箱内即时返回一次、越权调用的完整
 清单、超预算三类分别怎么判)归 [`rules.md`](./rules.md) §8;这里只给模型判断「要不要兜」的那一半:
 每一种没生效各丢什么。
+
+「被截断」那一类不只能让你白跑一个 tick,还留得下读数:上一 tick 有没有被截断、用了多少,由 §2.4
+那两个查询答,你据此可以自己降频。
 
 <!-- generated:api-v2-outcome-table:begin -->
 > 本表是**生成物**,勿手改:由 `packages/tools/src/generate/api-surface.ts` 从
