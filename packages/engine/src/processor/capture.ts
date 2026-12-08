@@ -3,10 +3,10 @@
  *
  * - 点位为**单格**,同一时刻最多一个驱动者 D(站在点位格上的单位所属方)。
  * - 单位站在点位格上即驱动占领;累积达 `captureTicks` 后所有权易主、进度清零。
- * - **全兵种占领速度一致**:农民不加速(它的价值只在经济与堵点)。
+ * - **推进速率取驱动者兵种的速度**:骑兵 2,其余 1。
  * - D 与 `owner` 同阵营:占领进度**保留不动**。
- * - D 与 `owner` 不同:若 `progressOwner ≠ D` 则**转轨重计**(`progressOwner = D`、`progress = 1`,
- *   **无侵蚀**);否则 `progress + 1`。
+ * - D 与 `owner` 不同:若 `progressOwner ≠ D` 则**转轨重计**(`progressOwner = D`、
+ *   `progress = 速率`,**无侵蚀**);否则 `progress + 速率`。
  * - **无人站立:占领进度保留不动,不衰减。**
  *
  * ── 与契约面的关系 ──
@@ -28,9 +28,12 @@ import type { Change } from "../driver/apply.js";
 import type { PlayerIndex, Site, Unit } from "../world/state.js";
 
 /**
- * 站在该点位格上的那个单位所属的方;没人站则 `null`。
+ * 站在该点位格上的那个单位;没人站则 `null`。
  *
- * ── 为什么是从单位派生,而不是状态里另存一栏「驻守者」 ──
+ * 它是「驻守者」的**唯一**来源,而且它必须返回**单位**而不是座位号:占领推进要读驱动者的兵种速度
+ * (gdd §3.2),座位号丢了兵种,而兵种是速率唯一的依据。
+ *
+ * ── 为什么是从单位派生,而不是状态里另存一栏「驻守者」──
  *
  * 状态里没有「点位驻守者」这一栏(见 `world/state.ts` 的 `Site`):驻守者**就是**「站在这一格上的
  * 单位」,再存一栏就是同一事实的第二份表示,而两份表示必然漂移(单位移动/死亡时忘同步)。
@@ -45,20 +48,25 @@ import type { PlayerIndex, Site, Unit } from "../world/state.js";
  * 取「按单位数值 id 升序的第一个」是给这个**退化情形**的确定答案(**不是**常规路径);
  * 确定,是因为 `units` 由状态不变量保证升序(见 `world/state.ts` 对 `GameState` 的说明)。
  */
-export const captureDriverAt = (site: Site, units: readonly Unit[]): PlayerIndex | null => {
+export const captureDriverUnitAt = (site: Site, units: readonly Unit[]): Unit | null => {
   for (const unit of units) {
     if (unit.x === site.x && unit.y === site.y) {
-      return unit.owner;
+      return unit;
     }
   }
   return null;
 };
 
+/** 驻守者所属的方;没人站则 `null`。从 `captureDriverUnitAt` 派生,不另存一份。 */
+export const captureDriverAt = (site: Site, units: readonly Unit[]): PlayerIndex | null =>
+  captureDriverUnitAt(site, units)?.owner ?? null;
+
 /**
  * 本 tick 该点位的占领变更;`null` = **保留不动**(无人站立,或驱动者与属主同阵营)。
  *
  * 实现次序照 gdd §3.2:先按 §3.2 更新 `progress`,再判 `progress >= captureTicks` →
- * 易主 + 清零。阈值**只从 `RulesetView.raw.captureTicks` 读**,代码里不出现那个数字。
+ * 易主 + 清零。阈值**只从 `RulesetView.raw.captureTicks` 读**,速率**只从
+ * `statsOf(驱动者兵种).speed` 读**——代码里不出现那两个数字。
  *
  * ── 为什么清零清的是**整条轨道** ──
  *
@@ -74,13 +82,16 @@ export const captureChangeOf = (
   units: readonly Unit[],
   ruleset: RulesetView,
 ): Change | null => {
-  const driver = captureDriverAt(site, units);
-  if (driver === null || driver === site.owner) {
+  const driverUnit = captureDriverUnitAt(site, units);
+  if (driverUnit === null || driverUnit.owner === site.owner) {
     // 无人站立:保留不动,不衰减。同阵营驻守:保留不动(两个分支都什么都不写)。
     return null;
   }
-  // 转轨重计:进度属主不是 D 时从 1 重新起算——**无侵蚀**。属主是 D 时加一。
-  const progress = site.progressOwner === driver ? site.progress + 1 : 1;
+  const driver = driverUnit.owner;
+  // 推进速率**就是**该兵种的速度(gdd §3.2):速率没有第二张表,兵种速度是它唯一的依据。
+  const rate = ruleset.statsOf(driverUnit.type).speed;
+  // 转轨重计:进度属主不是 D 时从**一个速率**重新起算——**无侵蚀**。属主是 D 时加一个速率。
+  const progress = site.progressOwner === driver ? site.progress + rate : rate;
   if (progress >= ruleset.raw.captureTicks) {
     // 达阈值:易主 + 整条轨道清零(理由见上)。
     // `previousOwner` 把**易主前的属主**一并带出去:生产那一格要靠它把该基地的订单退给原主

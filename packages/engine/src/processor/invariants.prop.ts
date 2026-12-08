@@ -58,7 +58,7 @@ import type { Ruleset } from "@model-war/replay";
 import { loadRuleset, type RulesetView } from "../ruleset-loader/index.js";
 import { stubRunner, type StubStrategy } from "../runner/stub.js";
 import type { SeatRunner } from "../runner/index.js";
-import { captureDriverAt } from "./capture.js";
+import { captureDriverAt, captureDriverUnitAt } from "./capture.js";
 import { processTick } from "./index.js";
 import type { Intent } from "./intents.js";
 import type {
@@ -81,9 +81,9 @@ const RULESET: Ruleset = {
   carryLimit: 20,
   resourcePerSite: 200,
   worker: { cost: 4, hp: 2, damage: 0, range: 1, speed: 1, spawnTicks: 2 },
-  melee: { cost: 8, hp: 12, damage: 3, range: 1, speed: 1, spawnTicks: 4 },
-  ranged: { cost: 12, hp: 4, damage: 2, range: 2, speed: 1, spawnTicks: 6 },
-  cavalry: { cost: 16, hp: 6, damage: 2, range: 1, speed: 2, spawnTicks: 8 },
+  melee: { cost: 8, hp: 14, damage: 2, range: 1, speed: 1, spawnTicks: 4 },
+  ranged: { cost: 8, hp: 4, damage: 3, range: 3, speed: 1, spawnTicks: 4 },
+  cavalry: { cost: 12, hp: 10, damage: 4, range: 1, speed: 2, spawnTicks: 6 },
   baseScore: 4,
   resourceScore: 1,
   unitCostDivisor: 6,
@@ -625,10 +625,21 @@ it("翻脸:交付入池但不清携带量,进账必须变红", () => {
  * 1. `progress-out-of-range`:进度必须落在 `0..captureTicks`。
  * 2. `progress-without-track`:进度非零却没有轨道属主。
  * 3. `track-without-progress`:轨道有主却进度为零(半截状态:两种内部表示换着来,回放要靠猜)。
- * 4. `track-switch-not-reset`:换主必须从 1 重计,不许沿用上一位驱动者的进度(无侵蚀)。
+ * 4. `track-switch-not-reset`:换主必须从**一个推进速率**重计,不许沿用上一位驱动者的进度(无侵蚀)。
  * 5. `capture-not-cleared`:易主那一刻进度与轨道属主必须一起清零。
  * 6. `capture-not-by-driver`:易主只能给站在该点位上的那一位(`captureDriverAt` 是驻守者的唯一来源)。
  */
+/**
+ * 站在该点位格上那个驱动者的推进速率(= 它的兵种速度,gdd §3.2)。
+ *
+ * 场上没有驱动者时(翻脸用例故意不给单位)回 `1`:那类用例判的是别的条款,这里不能因此报
+ * `track-switch-not-reset`——“没有驱动者”不是“换主了”。
+ */
+const captureRateOf = (site: Site, units: readonly Unit[]): number => {
+  const driver = captureDriverUnitAt(site, units);
+  return driver === null ? 1 : RULESET_VIEW.statsOf(driver.type).speed;
+};
+
 const captureBreaches = (
   before: Site,
   after: Site,
@@ -658,11 +669,13 @@ const captureBreaches = (
     before.progressOwner !== -1 &&
     after.progressOwner !== -1 &&
     before.progressOwner !== after.progressOwner &&
-    after.progress !== 1
+    after.progress !== captureRateOf(after, unitsAfter)
   ) {
     breaches.push({
       rule: "track-switch-not-reset",
-      detail: `换主 ${String(before.progressOwner)}→${String(after.progressOwner)} 后进度 ${String(after.progress)}`,
+      detail:
+        `换主 ${String(before.progressOwner)}→${String(after.progressOwner)} 后进度 ` +
+        `${String(after.progress)},应为一位速率 ${String(captureRateOf(after, unitsAfter))}`,
     });
   }
   if (after.owner !== before.owner) {

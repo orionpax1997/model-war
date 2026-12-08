@@ -1,9 +1,9 @@
 /**
  * 占领进度机(gdd §3.2《占领机制》):单轨累积 / 转轨重计 / 无人站立不衰减 / 同阵营保留不动 /
- * 达阈值易主并清零 / 全兵种一致。
+ * 达阈值易主并清零 / 推进速率取驱动者兵种的速度。
  *
  * 每条用例在注释里写明「改什么会让它红」。四条关键反例(无人站立改成清零、转轨重计改成沿用进度、
- * 给农民加速、阈值判据 `>=` 改成 `>` / 阈值写死)分别落在下表。
+ * 把速率写死成 1、阈值判据 `>=` 改成 `>` / 阈值写死)分别落在下表。
  */
 
 import { expect, it } from "vitest";
@@ -32,9 +32,9 @@ const RULESET: Ruleset = {
   carryLimit: 20,
   resourcePerSite: 200,
   worker: { cost: 4, hp: 2, damage: 0, range: 1, speed: 1, spawnTicks: 2 },
-  melee: { cost: 8, hp: 12, damage: 3, range: 1, speed: 1, spawnTicks: 4 },
-  ranged: { cost: 12, hp: 4, damage: 2, range: 2, speed: 1, spawnTicks: 6 },
-  cavalry: { cost: 16, hp: 6, damage: 2, range: 1, speed: 2, spawnTicks: 8 },
+  melee: { cost: 8, hp: 14, damage: 2, range: 1, speed: 1, spawnTicks: 4 },
+  ranged: { cost: 8, hp: 4, damage: 3, range: 3, speed: 1, spawnTicks: 4 },
+  cavalry: { cost: 12, hp: 10, damage: 4, range: 1, speed: 2, spawnTicks: 6 },
   baseScore: 4,
   resourceScore: 1,
   unitCostDivisor: 6,
@@ -198,12 +198,21 @@ it("无人站立:一整局进度保留不动、不衰减", () => {
   expect(state.sites[0]!.owner).toBe(1);
 });
 
-it("驱动者与属主不同、进度属主也不是它:转轨重计(从 1 起算,无侵蚀)", () => {
+it("驱动者与属主不同、进度属主也不是它:转轨重计(从一个速率起算,无侵蚀)", () => {
   const site = withProgress(base(8, 1, 1, -1), 1, 4);
   const driver = unit(1, 2, "worker", 1, 1);
   const result = step(makeState([driver], [site]), [[], [], [], []]);
   // 「转轨改成沿用进度」的反例:那样会得到 5。
   expect(result.state.sites[0]!.progress).toBe(1);
+  expect(result.state.sites[0]!.progressOwner).toBe(2);
+});
+
+it("转轨重计的起点是速率本身:骑兵接手一条旧轨道时进度直接落到 2", () => {
+  const site = withProgress(base(16, 1, 1, -1), 1, 4);
+  const driver = unit(1, 2, "cavalry", 1, 1);
+  const result = step(makeState([driver], [site]), [[], [], [], []]);
+  // 「转轨重计固定写死 1」的反例:这条会红(得到 1 而不是 2)。
+  expect(result.state.sites[0]!.progress).toBe(2);
   expect(result.state.sites[0]!.progressOwner).toBe(2);
 });
 
@@ -251,26 +260,62 @@ it("累积到几时算达:驻留第 N tick 进度恰好 N,第 captureTicks tick 
   expect(captured.events).toEqual([{ kind: "site-captured", subjectId: 12 }]);
 });
 
-it("全兵种占领速度一致:四个兵种同样的驻留 tick 数产出同样的进度序列(农民不加速)", () => {
+it("推进速率取驱动者兵种的速度:骑兵是其余兵种的两倍,其余三个兵种同一序列", () => {
   const sequences = UNIT_TYPES.map((type) => {
     let state = makeState([unit(1, 1, type, 2, 2)], [base(13, 2, 2, -1)]);
     const progress: number[] = [];
-    for (let n = 1; n < RULESET.captureTicks; n++) {
+    for (let n = 1; n <= RULESET.tickLimit; n++) {
       state = step(state, [[], [], [], []]).state;
-      progress.push(state.sites[0]!.progress);
+      const point = state.sites[0]!;
+      if (point.owner !== -1) {
+        // 易主那一 tick 已经清零,不进进度序列。
+        return {
+          type,
+          rate: RULESET[type].speed,
+          progress,
+          owner: point.owner,
+          progressAtThreshold: point.progress,
+        };
+      }
+      progress.push(point.progress);
     }
-    const afterThreshold = step(state, [[], [], [], []]).state.sites[0]!;
-    return { progress, owner: afterThreshold.owner, progressAtThreshold: afterThreshold.progress };
+    throw new Error(`${type} 到 tickLimit 也没占下点位`);
   });
-  const expected = Array.from({ length: RULESET.captureTicks - 1 }, (_item, index) => index + 1);
   for (const sequence of sequences) {
-    // 「给农民(或任一兵种)加一个加速系数」的反例:那一个兵种的序列会与 expected 岔开,这里即红。
-    expect(sequence.progress).toEqual(expected);
+    // 「把速率写死成 1」的反例:骑兵那一条的序列会变成 1,2,3…,这里即红。
+    expect(sequence.progress).toEqual(
+      Array.from(
+        { length: Math.ceil(RULESET.captureTicks / sequence.rate) - 1 },
+        (_item, index) => (index + 1) * sequence.rate,
+      ),
+    );
     expect(sequence.owner).toBe(1);
     expect(sequence.progressAtThreshold).toBe(0);
   }
-  // 四个兵种的进度序列逐项相同——判据是「同样驻留 tick 数产出同样进度」,不是各自跑通即可。
-  expect(new Set(sequences.map((sequence) => sequence.progress.join(","))).size).toBe(1);
+  // 判据是「速率 = 兵种速度」,不是「各自能跑通」:三个速率 1 的序列逐项相同,骑兵那条与它们岔开。
+  const slow = sequences.filter((sequence) => sequence.rate === 1);
+  expect(new Set(slow.map((sequence) => sequence.progress.join(","))).size).toBe(1);
+  const fast = sequences.filter((sequence) => sequence.rate !== 1);
+  expect(fast).toHaveLength(1);
+  expect(fast[0]!.progress).not.toEqual(slow[0]!.progress);
+});
+
+it("同一点位:骑兵 5 tick 占完,近战 10 tick 占完(速率翻倍 ⇒ 所需 tick 减半)", () => {
+  // 速率 2 与 captureTicks 10 相乘恰好整除,所以「更快」与「提前几个 tick」是同一件事。
+  const ticksToCapture = (type: Unit["type"]): number => {
+    let state = makeState([unit(1, 1, type, 2, 2)], [base(15, 2, 2, -1)]);
+    for (let n = 1; n <= RULESET.tickLimit; n++) {
+      state = step(state, [[], [], [], []]).state;
+      if (state.sites[0]!.owner === 1) {
+        return n;
+      }
+    }
+    return Infinity;
+  };
+  expect(ticksToCapture("cavalry")).toBe(5);
+  expect(ticksToCapture("melee")).toBe(10);
+  expect(ticksToCapture("ranged")).toBe(10);
+  expect(ticksToCapture("worker")).toBe(10);
 });
 
 it("堵点:己方单位站自家点位上,敌方同 tick 移上去被占位裁决判掉,进度保留不动", () => {
