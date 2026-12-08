@@ -540,8 +540,10 @@ export const digestOf = (manifest: HarnessManifest): string =>
  *
  * ⚠️ 这一版是**超预算不再是死刑那一版**（2026-12-07 赛季三 01 号票）：契约正文里
  * 「超预算 → 记一次异常」改成「超预算 → 只作废那一 tick 的意图」，`exceptionTicks` 收窄为
- * 「未捕获异常的次数」。改的是**模型读到的字节**（`/contract/rules.md` §8 与 `/contract/api.md`
- * 的后果对照表），而它按整树哈希进身份——所以 `HARNESS_DIGEST` 跟着变。断代而不是调参：
+ * 「未捕获异常的次数」。清单跟着变的是 `probe` 声明里的**后果措辞**：「另 N 场仍可能越线」
+ * 改成「另 N 场仍可能崩」（描述按声明派生进 `toolSurface.descriptions`），所以 `HARNESS_DIGEST`
+ * 跟着变。契约正文自己的身份不在这里——harness 清单不收契约字节，`/contract/rules.md` §8 与
+ * `/contract/api.md` 的后果对照表走 `CONTRACT_TREE_HASH`（它已随本票改）。断代而不是调参：
  * 同一串模型在「算得慢会死」与「算得慢只会白跑一 tick」两套规则下会写出不同的脚本（前者会为了
  * 躲判负把循环拆小），两套规则下的轨迹不可直接比较。
  *
