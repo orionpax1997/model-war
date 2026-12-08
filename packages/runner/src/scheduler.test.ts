@@ -15,6 +15,7 @@ import { scheduleSeason, type SeasonSchedulerDeps } from "./scheduler.js";
 import { parsePricingTable } from "./cost-estimate.js";
 import { buildSelectionPlan, buildArchiveSelection, selectionInputSha256 } from "./selection.js";
 import { trialGridPlanFixture } from "./trial-grid.fixture.js";
+import { STRENGTH_METHOD } from "./strength.js";
 
 /**
  * `scheduleSeason` 的可测核心直测:用可控 `deps.spawnMatch` 桩替掉真实子进程。
@@ -161,6 +162,20 @@ type ReportShape = {
     averagePoints: number;
     rank: number;
   }[];
+  /** 强度主榜(`report.json` 的 `strength` 段):主榜的读数 + 它是怎么算出来的。 */
+  strength: {
+    method: string;
+    bootstrapSamples: number;
+    entries: readonly {
+      player: string;
+      matchesPlayed: number;
+      rawStrength: number;
+      strength: number;
+      interval: { lower: number | null; upper: number | null };
+      rank: number;
+      nextIndistinguishable: boolean;
+    }[];
+  };
   /** 这一季报告用的单价表取证（**没给 `--pricing` 时这一格不存在**，不是 `null`）。 */
   pricing?: { source: string; retrievedAt: string };
   generationStats: readonly {
@@ -333,6 +348,23 @@ it("跑通一整季:退 0,每局物化 input.json(键集恰 5 项)并写出 repo
     expect(entry.rank).toBe(1);
   }
   expect(report.standings[0]?.player).toBe("archive/alpha/r1");
+
+  // 强度段进结构化输出:算法标识 + 每人一条(原始强度值 / 区间 / 参与局数)。它与 standings
+  // 并列、互不校准——同一批对局、各算一遍,谁也不拿谁当输入。
+  expect(report.strength.method).toBe(STRENGTH_METHOD);
+  expect(report.strength.bootstrapSamples).toBeGreaterThan(0);
+  expect(report.strength.entries).toHaveLength(4);
+  for (const entry of report.strength.entries) {
+    // 参与局数与参考列的 countedMatches 同源(同一批有效局),但数值是各自算的。
+    expect(entry.matchesPlayed).toBe(4);
+    expect(Number.isFinite(entry.rawStrength)).toBe(true);
+    expect(Number.isFinite(entry.strength)).toBe(true);
+    expect(typeof entry.interval.lower).toBe("number");
+    expect(typeof entry.interval.upper).toBe("number");
+  }
+  // 每人各赢一局 = 死热:强度名次应当并列,且相邻名次标成「分不出来」。
+  expect(new Set(report.strength.entries.map((entry) => entry.rank)).size).toBe(1);
+  expect(report.strength.entries.some((entry) => entry.nextIndistinguishable)).toBe(true);
 
   // 每局 input.json 的键集恰为五项(书写序 = REQUIRED_KEYS 序),座位 = archives 下标。
   for (const match of report.matches) {

@@ -128,8 +128,9 @@ export {
   type ModelFailure,
   type ModelOutcome,
 } from "./pipeline.js";
-// 及格线的存活下限进生产面:它不是一个内部常量,而是「候选得活多久」这个规则取值。夹具要能盖住它
-// (冒烟把比赛长度定在它之上,否则再能打的脚本也会以「全部秒崩」被拒),文档侧也要能引用同一个数。
+// 及格线的存活下限进生产面:它不是一个内部常量,而是「候选得活多久」这个规则取值。冒烟夹具要能
+// 盖住它(把比赛长度定在它之上,否则再能打的脚本也会以「全部秒崩」被拒),而那个夹具住在
+// `apps/cli`——跨包取这一个数只能走生产面,在包内直接 import `pass-mark.ts` 不算。
 export { CANDIDATE_SURVIVAL_FLOOR_TICKS } from "./pass-mark.js";
 // `TransportError` 是 `ModelClient.send` 的失败契约（重试层按 `instanceof` / `status` 分派适应哪种退避），
 // 所以它进生产面：写一个适配器或者一个「会吹 429」的桩都需要它。拿普通 `Error` 冒充不是同一个事

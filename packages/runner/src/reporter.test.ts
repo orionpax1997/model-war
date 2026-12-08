@@ -4,8 +4,9 @@ import { basename, dirname, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import type { FailureRecord, ReplayEvent, ReplayLine } from "@model-war/schema";
 import { ReplayReadError } from "@model-war/replay";
-import type { RankPoints } from "./ranker.js";
+import type { RankedMatch, RankPoints } from "./ranker.js";
 import { rankSeason } from "./ranker.js";
+import { strengthBoardOf } from "./strength.js";
 import { parsePricingTable } from "./cost-estimate.js";
 import {
   readFailureRecords,
@@ -224,6 +225,8 @@ it("renderReportJson 是纯函数:同输入恒同输出、末尾换行且可解�
       },
     ],
     standings: [],
+    // 强度段是本票新增的一栏:这里只要一个形状合法的空榜,序列化与反序列化对它一视同仁。
+    strength: strengthBoardOf([], { players: [] }),
     generationStats: [],
     validationFailures: [],
     matchIssues: [],
@@ -267,6 +270,7 @@ const emptyReport = (): SeasonReport => ({
   rankPoints: [3, 2, 1, 0],
   matches: [],
   standings: [],
+  strength: strengthBoardOf([], { players: [] }),
   generationStats: [],
   validationFailures: [],
   matchIssues: [],
@@ -379,23 +383,66 @@ const matchReport = (
   perMatchScores: [3, 2, 1, 0],
 });
 
-/** 四局、四模型各赢一局的名次表:好让代表性选择逐局取一。 */
-const reportWithFourWinners = (): SeasonReport => ({
+/** 名次表 → 两个口径共用的输入形状(`rankSeason` / `rankByStrength` 同形)。 */
+const rankedOf = (matches: readonly SeasonMatchReport[]): RankedMatch[] =>
+  matches.map((match) => ({
+    matchId: match.matchId,
+    standings: match.seats.map((player, seat) => ({
+      player,
+      rank: match.rankings[seat] ?? 1,
+    })),
+  }));
+
+/** 手工名次表:给出 standings 与强度段（强度段一律由真函数算,不手搓读数）。 */
+const reportOf = (
+  matches: readonly SeasonMatchReport[],
+  standings: SeasonReport["standings"],
+): SeasonReport => ({
   ...emptyReport(),
-  matches: [
-    matchReport("c0-arena-s0", [1, 2, 3, 4]),
-    matchReport("c0-arena-s1", [2, 1, 3, 4]),
-    matchReport("c0-arena-s2", [3, 2, 1, 4]),
-    matchReport("c0-arena-s3", [4, 2, 3, 1]),
-  ],
-  standings: ROSTER.map((model, index) => ({
-    player: `archive/${model}/r1`,
-    totalPoints: 4 - index,
-    countedMatches: 4,
-    averagePoints: (4 - index) / 4,
-    rank: index + 1,
-  })),
+  matches,
+  standings,
+  strength: strengthBoardOf(rankedOf(matches), {
+    players: ROSTER.map((model) => `archive/${model}/r1`),
+    bootstrapSamples: 50,
+  }),
 });
+
+/** 四局、四模型各赢一局的名次表:好让代表性选择逐局取一。 */
+const reportWithFourWinners = (): SeasonReport =>
+  reportOf(
+    [
+      matchReport("c0-arena-s0", [1, 2, 3, 4]),
+      matchReport("c0-arena-s1", [2, 1, 3, 4]),
+      matchReport("c0-arena-s2", [3, 2, 1, 4]),
+      matchReport("c0-arena-s3", [4, 2, 3, 1]),
+    ],
+    ROSTER.map((model, index) => ({
+      player: `archive/${model}/r1`,
+      totalPoints: 4 - index,
+      countedMatches: 4,
+      averagePoints: (4 - index) / 4,
+      rank: index + 1,
+    })),
+  );
+
+/**
+ * 强弱分明的一季:alpha 每局第一、delta 每局垫底(24 局)。
+ *
+ * 用来验主榜的另一侧：分得出来时不该有「分不出来」的标记,且强度分的序与名次一致的序相同。
+ */
+const reportWithClearOrder = (): SeasonReport =>
+  reportOf(
+    Array.from({ length: 24 }, (_unused, index) =>
+      matchReport(`c0-arena-s${String(index).padStart(2, "0")}`, [1, 2, 3, 4]),
+    ),
+    ROSTER.map((model, index) => ({
+      player: `archive/${model}/r1`,
+      totalPoints: (3 - index) * 24,
+      countedMatches: 24,
+      averagePoints: 3 - index,
+      rank: index + 1,
+    })),
+  );
 
 it("selectRepresentativeMatches 挑法确定:逐模型取其最好名次的一局,去重取前 limit 篇", () => {
   const report = reportWithFourWinners();
@@ -436,7 +483,7 @@ const matchIssueFixture = (): MatchIssue => ({
   excludedFromRanking: true,
 });
 
-it("report.md 不含任何统计性 / 名次可信宣称,且两份失败分两节、各带来源指针", () => {
+it("report.md 必须写明「强度分是模型输出,不是实测名次」,且两份失败分两节、各带来源指针", () => {
   const report: SeasonReport = {
     ...reportWithFourWinners(),
     validationFailures: [failureRecordFixture()],
@@ -447,14 +494,17 @@ it("report.md 不含任何统计性 / 名次可信宣称,且两份失败分两�
     representatives: [{ matchId: "c0-arena-s0", summary: "t1 · alpha 获胜" }],
   });
 
-  for (const forbidden of ["统计显著", "显著", "置信区间", "可信", "p 值", "Elo"]) {
-    expect(md, `报告不该出现统计性宣称:${forbidden}`).not.toContain(forbidden);
-  }
+  // 口径翻新:旧版是「反例词一律不许出现」,现在是「这句声明必须出现」。
+  // 允许出现「区间」「模型输出」这类措辞;不许的是把模型输出说成实测名次。
+  expect(md).toContain("强度分是模型输出,不是实测名次");
+  // 主榜表头:强度分与区间在前,对局均分退成参考列(两栏并列、不调和)。
+  expect(md).toContain(RANKING_HEADER);
+  // 四局各有一名胜者 = 死热的一季:相邻名次分不出来,标记必须落在表的行上。
+  // (断言「行」而不是整篇:`分不出来` 在表头的说明句里也有,那不算标记。)
+  expect(dataRowsOf(md, RANKING_HEADER).some((row) => row.includes("分不出来"))).toBe(true);
 
-  // 规则版本标注 + 排名表头 + 代表性叙事引用。
+  // 规则版本标注 + 代表性叙事引用。
   expect(md).toContain("规则版本 `v1`");
-  expect(md).toContain("| 名次 | 模型 | 赛季总分 | 有效局数 | 对局均分 |");
-  expect(md).toContain("| 1 | alpha |");
   expect(md).toContain("[c0-arena-s0](narrative/c0-arena-s0.md)");
 
   // 两节分开、不合并:失败记录的指针落在校验失败节内,且在对局问题节之前。
@@ -469,6 +519,90 @@ it("report.md 不含任何统计性 / 名次可信宣称,且两份失败分两�
   // 对局问题条目带回输入路径指针。
   expect(md).toContain("> 来源:§8.4 执行期披露");
   expect(md).toContain("`runs/fixture/matches/c0-arena-s0/input.json`");
+});
+
+/** 主榜表头(强度分与区间在前,对局均分是参考列)。 */
+const RANKING_HEADER =
+  "| 强度名次 | 模型 | 强度分 | 95% 区间 | 与下一名 | 均分名次 | 赛季总分 | 有效局数 | 对局均分 |";
+
+it("report.md 主榜:强弱分明时不写「分不出来」,参考列仍按名次积分记账", () => {
+  const report = reportWithClearOrder();
+  const md = renderReportMarkdown({ report, representatives: [] });
+
+  expect(md).toContain("强度分是模型输出,不是实测名次");
+  const rows = dataRowsOf(md, RANKING_HEADER);
+  expect(rows).toHaveLength(ROSTER.length);
+  // 强弱分明 → 相邻名次都分得出来,一行都不挂标记。
+  expect(rows.every((row) => !row.includes("分不出来"))).toBe(true);
+  // 行序 = 强度降序(名次与会话里的强弱一致):alpha 第一、delta 末位。
+  expect(rows[0]).toMatch(/^\| 1 \| alpha \|/);
+  expect(rows[3]).toMatch(/^\| 4 \| delta \|/);
+  // 均分列与旧版同一份数学:总分 / 有效局数 = 3 / 2 / 1 / 0。
+  for (const [index, row] of rows.entries()) {
+    const cells = row.split("|").map((cell) => cell.trim());
+    // cells[0] 与末位是首尾空串;`赛季总分` / `有效局数` / `对局均分` 是 7 / 8 / 9 三格。
+    expect(cells[7]).toBe(String((3 - index) * 24));
+    expect(cells[8]).toBe("24");
+    expect(cells[9]).toBe(String(3 - index));
+  }
+});
+
+it("report.md 主榜:一局都没打的档留「—」而不按 0 分计,并列在表尾点名", () => {
+  const report: SeasonReport = {
+    ...emptyReport(),
+    standings: ROSTER.map((model) => ({
+      player: `archive/${model}/r1`,
+      totalPoints: 0,
+      countedMatches: 0,
+      averagePoints: 0,
+      rank: 1,
+    })),
+    strength: strengthBoardOf([], { players: ROSTER.map((model) => `archive/${model}/r1`) }),
+  };
+  const md = renderReportMarkdown({ report, representatives: [] });
+  const rows = dataRowsOf(md, RANKING_HEADER);
+  expect(rows).toHaveLength(ROSTER.length);
+  for (const row of rows) {
+    const cells = row.split("|").map((cell) => cell.trim());
+    expect(cells[1]).toBe("—"); // 名次:没有证据就没有名次
+    expect(cells[3]).toBe("—"); // 强度分
+    expect(cells[4]).toBe("—"); // 区间
+    expect(cells[8]).toBe("0"); // 有效局数
+  }
+  expect(md).toContain("本季一局都没打的档");
+});
+
+it("report.md 主榜:有效局数取参考列的 countedMatches,不借强度段的参与局数", () => {
+  // 两栏同名不同义:强度段的 `matchesPlayed` 是「按局重抽样」的分母,参考列的
+  // `countedMatches` 是名次积分记账的有效局数。这一列的说明句自称「逐格取自 standings」,
+  // 所以即使两者分叉,表里那一格也必须跟 standings 走——否则这一列就不是它自称的那一列。
+  const matches = [matchReport("c0-arena-s0", [1, 2, 3, 4])];
+  const counted: Record<string, number> = { alpha: 7, beta: 5, gamma: 3, delta: 2 };
+  const report: SeasonReport = {
+    ...emptyReport(),
+    matches,
+    standings: ROSTER.map((model, index) => ({
+      player: `archive/${model}/r1`,
+      totalPoints: counted[model]! * 2,
+      countedMatches: counted[model]!,
+      averagePoints: 2,
+      rank: index + 1,
+    })),
+    strength: strengthBoardOf(rankedOf(matches), {
+      players: ROSTER.map((model) => `archive/${model}/r1`),
+      bootstrapSamples: 20,
+    }),
+  };
+  const rows = dataRowsOf(renderReportMarkdown({ report, representatives: [] }), RANKING_HEADER);
+  expect(rows).toHaveLength(ROSTER.length);
+  for (const row of rows) {
+    const cells = row.split("|").map((cell) => cell.trim());
+    const model = cells[2]!;
+    expect(cells[8]).toBe(String(counted[model]));
+    // 强度段里每人的参与局数都是 1(只跑了一局),与参考列的值一一不同:
+    // 这一格若回退成 `entry.matchesPlayed`,上面那条断言就会红。
+    expect(cells[8]).not.toBe("1");
+  }
 });
 
 it("renderReportMarkdown 是纯函数:同输入恒同输出", () => {

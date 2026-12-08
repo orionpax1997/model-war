@@ -118,7 +118,7 @@ it("结果与对局入参顺序无关(整数记账)", () => {
   );
 });
 
-it("输出里不含 elo 字段(v0 不做 Elo)", () => {
+it("输出里不夹带强度 / elo 字段(强度是 `strength.ts` 的输出,两条口径不混在一行)", () => {
   const entries = rankSeason([match("m1", [1, 2, 3, 4])], { players });
   for (const entry of entries) {
     expect(Object.keys(entry)).not.toContain("elo");

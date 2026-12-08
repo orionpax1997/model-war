@@ -9,8 +9,13 @@
  *     `map` / `seed` / `seats`(4 条存档引用,下标 = `playerIndex`)/ `rankings`(下标 = 座位)/
  *     `reason` / `perMatchScores`(每座位得分);
  *   - 赛季:`runId` / `ruleset`(规则版本标注)/ `masterSeed` / `rankPoints`(取自赛季配置)/
- *     `standings`(`rankSeason` 的输出**原样**,含 `countedMatches`)/ `validationFailures[]` /
+ *     `strength`(`rankByStrength` 的强度主榜 + 算法标识 + 重抽样次数)/ `standings`
+ *     (`rankSeason` 的输出**原样**,含 `countedMatches`,是参考列)/ `validationFailures[]` /
  *     `matchIssues[]`。
+ *
+ * **两个口径吃同一批对局、互不校准**:`strength` 是主榜(模型输出,带区间),`standings` 是
+ * 参考列(名次积分记账)。两者从同一份 `matches` 各自算一遍,谁也不拿谁当输入——报告里并列
+ * 展示、不做调和,冲突本身就是读数。
  *
  * **被剔除的失败局不进 `matches`、也不进对局均分的分母**:`countedMatches` 只由 `rankSeason`
  * 计,报告侧不另算一遍。剔除的局改记在 `matchIssues`(带 `excludedFromRanking: true` +
@@ -58,6 +63,7 @@ import {
   type RulesetVersion,
 } from "@model-war/schema";
 import type { RankedEntry, RankPoints } from "./ranker.js";
+import type { StrengthBoard, StrengthEntry, StrengthInterval } from "./strength.js";
 import type { PricingTable } from "./cost-estimate.js";
 import {
   percent,
@@ -204,8 +210,15 @@ export type SeasonReport = {
   readonly rankPoints: RankPoints;
   /** 成功局(码 0),按 `(combo, mapIndex, seedIndex)` 确定序。 */
   readonly matches: readonly SeasonMatchReport[];
-  /** `rankSeason` 的输出原样:每模型赛季总分 / 有效局数 / 对局均分 / 排名。 */
+  /** `rankSeason` 的输出原样:每模型赛季总分 / 有效局数 / 对局均分 / 排名(报告的**参考列**)。 */
   readonly standings: readonly RankedEntry[];
+  /**
+   * 强度主榜(`rankByStrength` 的输出 + 算法标识 + 重抽样次数):报告的主榜。
+   *
+   * 与 `standings` **并列、互不校准**:强度分是模型输出(附按局重抽样得到的区间,区间重叠的
+   * 相邻名次标成「分不出来」),对局均分是名次积分记账。两个口径冲突时都留在报告里,不调和。
+   */
+  readonly strength: StrengthBoard;
   /**
    * 参赛模型的生成侧统计，行序沿 `standings`（便于与排名对照）。
    *
@@ -466,6 +479,21 @@ const formatScore = (value: number): string => {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
 };
 
+/** 区间单元格:`[下界, 上界]`;两端为 `null`(零局者)写「—」,不写「[0, 0]」。 */
+const renderIntervalCell = (interval: StrengthInterval): string =>
+  interval.lower === null || interval.upper === null
+    ? "—"
+    : `[${formatScore(interval.lower)}, ${formatScore(interval.upper)}]`;
+
+/**
+ * 「与下一名」单元格:区间重叠就写「分不出来」,其余(含末行)写「—」。
+ *
+ * 「—」同时盖住「分得出来」与「没有下一名」两种情形——这一列的作用是让「先后说不出口」
+ * 跳出来,不是给每一行都下结论。
+ */
+const indistinguishableCellOf = (entry: StrengthEntry): string =>
+  entry.nextIndistinguishable ? "分不出来" : "—";
+
 /** 存档引用 `archive/<slug>/<runId>` → 可读的 `<slug>`;不是该形态则原样返回。 */
 const modelLabelOf = (player: string): string => {
   const parts = player.split("/");
@@ -589,15 +617,18 @@ export const readGenerationStats = (
 /**
  * 渲染 `report.md`(纯函数:同输入恒同输出)。
  *
- * 结构:抬头(规则版本 / 主种子 / 名次积分表 / 计数)+ v0 免责 + 排名表 + **生成侧统计表** +
- * 代表性对局叙事 + **校验失败名单** + **对局问题清单**。两份失败**分两节、绝不合并**;每条都
- * 带回到来源记录的指针。
+ * 结构:抬头(规则版本 / 主种子 / 名次积分表 / 计数)+ 口径声明 + **强度主榜**(参考列是
+ * 对局均分)+ **生成侧统计表** + 代表性对局叙事 + **校验失败名单** + **对局问题清单**。
+ * 两份失败**分两节、绝不合并**;每条都带回到来源记录的指针。
  *
  * 生成侧统计表与 `report.json` 的 `generationStats` 是同一份数据:读数从归档报告的逐档解析
  * 里搬来(不在这里重算 token),缺一块就写占位——旧档没会话起点、渠道没报金额时这张表照样能
  * 渲染完整,新字段进档后自动有值。
  *
- * v0 口径:不宣称名次可信、不做统计推断(报告里不出现任何此类字样,见测试的反例清单)。
+ * 口径:主榜是**强度分与区间**(模型的输出),参考列是**对局均分**(名次积分记账),两者
+ * 并列展示、互不校准。报告**必须**写明「强度分是模型输出,不是实测名次」——这与旧版相反:
+ * 旧版的口径是「反例词一律不许出现」,现在是「这句声明必须出现」(见 `reporter.test.ts`)。
+ * 允许出现「区间」「模型输出」这类措辞;不允许的是把模型输出说成实测名次。
  */
 export const renderReportMarkdown = (input: ReportMarkdownInput): string => {
   const { report, representatives } = input;
@@ -614,24 +645,63 @@ export const renderReportMarkdown = (input: ReportMarkdownInput): string => {
   out.push(`- 对局问题:${report.matchIssues.length} 条(其中排除出排名 ${excluded} 条)`);
   out.push(`- 校验失败:${report.validationFailures.length} 条`);
   out.push("");
-  out.push("> v0 口径:名次仅供展示与观看,不做统计推断,也不代表模型之间的真实优劣。");
+  out.push("> 口径:强度分是模型输出,不是实测名次;参考列的对局均分是另一套口径(名次积分记账),");
+  out.push("> 两者并列展示、互不校准。参与局数为 0 的档没有证据,强度分与区间留「—」,不按 0 计。");
   out.push("");
 
-  // ── 排名 ──
+  // ── 强度主榜(主榜)+ 对局均分(参考列) ──
   out.push("## 排名", "");
-  if (report.standings.length === 0) {
+  const intervalLabel = "95% 区间";
+  out.push(
+    `> 强度分由整季的四人局拟合而来:每局按名次分层,每层在剩余者上做一次 softmax` +
+      `(方法标识 \`${report.strength.method}\`),再用**按局重抽样**(${report.strength.bootstrapSamples} 次)` +
+      `给出 ${intervalLabel}。`,
+  );
+  out.push(
+    "> 相邻两行的区间重叠时,「与下一名」一列写「分不出来」——那正是「这两名的先后说不出口」。",
+  );
+  // 参考列的四个格名逐个点名，读者才对得上表头；「每一格都取自 `standings`」是这一列的
+  // 承诺（下面填格子时按这句办）。
+  out.push(
+    "> 参考列(均分名次 / 赛季总分 / 有效局数 / 对局均分)逐格取自名次积分记账(`standings`)," +
+      "与强度分**不调和**:",
+  );
+  out.push("> 两个口径不一致时并列写在这里,哪个更说明问题由读者判断。", "");
+  if (report.strength.entries.length === 0) {
     out.push("本节为空:没有可展示的名次。", "");
   } else {
-    out.push("| 名次 | 模型 | 赛季总分 | 有效局数 | 对局均分 |");
-    out.push("| --- | --- | --- | --- | --- |");
-    for (const entry of report.standings) {
+    out.push(
+      `| 强度名次 | 模型 | 强度分 | ${intervalLabel} | 与下一名 | 均分名次 | 赛季总分 | 有效局数 | 对局均分 |`,
+    );
+    out.push("| ---: | --- | ---: | --- | --- | ---: | ---: | ---: | ---: |");
+    const reference = new Map(report.standings.map((entry) => [entry.player, entry]));
+    for (const entry of report.strength.entries) {
+      // 参与局数 0 = 没有证据:名次、强度分、区间三格留白（不按 0 分、也不假装场平均是算出来的）。
+      const evidenced = entry.matchesPlayed > 0;
+      const during = reference.get(entry.player);
+      // 参考列的**每一格**都取自 `standings`（该口径自己的记账）：「有效局数」是
+      // `countedMatches`，不是强度段的 `matchesPlayed`——后者是同局相关性的重抽样分母，
+      // 名字像、含义不同，拿它填这一格就等于让一列自称同源却混了两个口径。
       out.push(
-        `| ${entry.rank} | ${tableCell(modelLabelOf(entry.player))} | ` +
-          `${formatScore(entry.totalPoints)} | ${entry.countedMatches} | ` +
-          `${formatScore(entry.averagePoints)} |`,
+        `| ${evidenced ? entry.rank : "—"} | ${tableCell(modelLabelOf(entry.player))} | ` +
+          `${evidenced ? formatScore(entry.strength) : "—"} | ` +
+          `${renderIntervalCell(entry.interval)} | ${indistinguishableCellOf(entry)} | ` +
+          `${during === undefined ? "—" : during.rank} | ` +
+          `${during === undefined ? "—" : formatScore(during.totalPoints)} | ` +
+          `${during === undefined ? "—" : during.countedMatches} | ` +
+          `${during === undefined ? "—" : formatScore(during.averagePoints)} |`,
       );
     }
     out.push("");
+    const noEvidence = report.strength.entries.filter((entry) => entry.matchesPlayed === 0);
+    if (noEvidence.length > 0) {
+      out.push(
+        `- 本季一局都没打的档(强度分与区间留「—」):${noEvidence
+          .map((entry) => `\`${entry.player}\``)
+          .join("、")}`,
+        "",
+      );
+    }
   }
 
   // ── 生成侧统计(逐档:步数 / 耗时 / token / 命中率 / 生成起点 / 金额) ──

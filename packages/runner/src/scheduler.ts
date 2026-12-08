@@ -80,6 +80,7 @@ import { readPricingTable } from "./cost-estimate.js";
 import { selectionSeedsOf } from "./selection.js";
 import { enumerateMatchUps, slugOf, type MatchUp } from "./enumerate.js";
 import { DEFAULT_RANK_POINTS, perMatchScores, rankSeason, type MatchStanding } from "./ranker.js";
+import { strengthBoardOf } from "./strength.js";
 import type { MatchIssue, MatchIssueReason, SeasonMatchReport, SeasonReport } from "./reporter.js";
 import {
   readFailureRecords,
@@ -677,14 +678,15 @@ export const scheduleSeason = async (
     }
   }
 
-  // ── 排名由纯函数 `rankSeason` 一次算出(有效局数由它计,报告侧不另算一遍) ──
-  const standings = rankSeason(
-    matches.map((match) => ({
-      matchId: match.matchId,
-      standings: standingsInMatch(match.seats, match.rankings),
-    })),
-    { players: season.participants, rankPoints },
-  );
+  // ── 两个口径吃同一份对局事实,各自算一遍 ──
+  // 名次积分记账(`rankSeason`)是参考列;强度拟合(`rankByStrength`)是主榜。谁也不拿谁当
+  // 输入:两个口径冲突时报告里并列展示,不做调和。失败局同样不在两边(已在上面剔除)。
+  const rankedMatches = matches.map((match) => ({
+    matchId: match.matchId,
+    standings: standingsInMatch(match.seats, match.rankings),
+  }));
+  const standings = rankSeason(rankedMatches, { players: season.participants, rankPoints });
+  const strength = strengthBoardOf(rankedMatches, { players: season.participants, rankPoints });
 
   const report: SeasonReport = {
     runId,
@@ -693,6 +695,7 @@ export const scheduleSeason = async (
     rankPoints,
     matches,
     standings,
+    strength,
     // 生成侧统计:行序沿排名表(便于与排名对照)。排名表万一漏了某位参赛者就按配置序补在末尾,
     // 行数恒等于参赛档数——一个模型一行,不因读不出或名次缺失而静默掉行。
     // 给了 `--pricing` 就多一列估算(与渠道自报那一列并列、不相加)。
