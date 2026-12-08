@@ -311,6 +311,11 @@ it("烧爆预算之后的下一个 tick:读到「上一 tick 被截断了」,且
 it("guest 源码不是一个能在宿主里 import 的模块:它的桥名由构建期注入", async () => {
   // 这一条同时钉两件事:①「宿主侧只能读字节」这条约束是真的(不是注释里的说法);
   // ②依赖图因此看得见本文件——它是**唯一**一个动态 import 了 guest 源码的用例。
+  //
+  // 它真正的读者是**选测**,不是行为:guest 源码在宿主里被 import 会当场 `ReferenceError`,
+  // 而那条 `import` 边让 `packages/tools/src/scope/` 的改动半径能把本文件选进来
+  // (改了 `sandbox-runtime` 就该跑这一支)。行为判据在下面几条里——退役这条 import 边,
+  // 红的是「改 guest 源码时选不中这些用例」,不是「读数算错了」。
   await expect(import("./sandbox-runtime/index.js")).rejects.toThrow(/HOST_BRIDGE_SET_SNAPSHOT/);
 });
 
