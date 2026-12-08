@@ -572,6 +572,39 @@ it("report.md 主榜:一局都没打的档留「—」而不按 0 分计,并列�
   expect(md).toContain("本季一局都没打的档");
 });
 
+it("report.md 主榜:有效局数取参考列的 countedMatches,不借强度段的参与局数", () => {
+  // 两栏同名不同义:强度段的 `matchesPlayed` 是「按局重抽样」的分母,参考列的
+  // `countedMatches` 是名次积分记账的有效局数。这一列的说明句自称「逐格取自 standings」,
+  // 所以即使两者分叉,表里那一格也必须跟 standings 走——否则这一列就不是它自称的那一列。
+  const matches = [matchReport("c0-arena-s0", [1, 2, 3, 4])];
+  const counted: Record<string, number> = { alpha: 7, beta: 5, gamma: 3, delta: 2 };
+  const report: SeasonReport = {
+    ...emptyReport(),
+    matches,
+    standings: ROSTER.map((model, index) => ({
+      player: `archive/${model}/r1`,
+      totalPoints: counted[model]! * 2,
+      countedMatches: counted[model]!,
+      averagePoints: 2,
+      rank: index + 1,
+    })),
+    strength: strengthBoardOf(rankedOf(matches), {
+      players: ROSTER.map((model) => `archive/${model}/r1`),
+      bootstrapSamples: 20,
+    }),
+  };
+  const rows = dataRowsOf(renderReportMarkdown({ report, representatives: [] }), RANKING_HEADER);
+  expect(rows).toHaveLength(ROSTER.length);
+  for (const row of rows) {
+    const cells = row.split("|").map((cell) => cell.trim());
+    const model = cells[2]!;
+    expect(cells[8]).toBe(String(counted[model]));
+    // 强度段里每人的参与局数都是 1(只跑了一局),与参考列的值一一不同:
+    // 这一格若回退成 `entry.matchesPlayed`,上面那条断言就会红。
+    expect(cells[8]).not.toBe("1");
+  }
+});
+
 it("renderReportMarkdown 是纯函数:同输入恒同输出", () => {
   const input = { report: reportWithFourWinners(), representatives: [] };
   expect(renderReportMarkdown(input)).toBe(renderReportMarkdown(input));

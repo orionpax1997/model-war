@@ -290,6 +290,24 @@ const gridPlanReportOf = (plan: TrialPlan, source: string): ReportGridPlan => {
   };
 };
 
+/**
+ * 一张网格的**维度口径**：几份陪练、每场在座几份、几组合、几图、共几场。
+ *
+ * 全部从计划投影派生，不写死数字：陪练份数 = `scripts.length`；图数 = `maps.length`；组合数 =
+ * 每候选场数 ÷ 图数（网格里一个组合跑一张图，所以这个商就是组合数）；座位数 = 各图「候选坐过的
+ * 座位数」的最大值（满网格 = 4），候选占其中一席，剩下的就是每场在座的陪练份数。
+ *
+ * 为什么派生：这段文字原先手抄成「三陪练 × 四座位 × 两图」，陪练池扩到四份之后它就旧了，而当时
+ * 没有任何用例看得见这句话。数字从计划来，写错就只能是计划错了。
+ */
+const gridShapeLabelOf = (plan: ReportGridPlan): string => {
+  const sparring = plan.scripts.length;
+  const maps = plan.maps.length;
+  const combos = maps === 0 ? 0 : Math.round(plan.matchesPerCandidate / maps);
+  const seats = Math.max(1, ...plan.coverage.map((entry) => entry.candidateSeats.length));
+  return `${String(sparring)} 份陪练每场坐 ${String(Math.max(1, seats - 1))} 份 × ${String(combos)} 组合 × ${String(maps)} 图 = ${String(plan.matchesPerCandidate)} 场`;
+};
+
 /** v1 选拔计划 → 报告投影（12 场单图 / 三份基准 / 种子 401–403）。 */
 const legacySelectionPlanReportOf = (
   plan: SelectionPlan,
@@ -556,7 +574,7 @@ export type ArchiveReport = {
   readonly frozenCandidate: ReportCandidate | null;
   readonly selection: {
     /**
-     * 选拔记录版本：1 = 历史档（12 场 / 三基准 / 单图），2 = 评测网格（计划场数 / 三陪练 / 两图），
+     * 选拔记录版本：1 = 历史档（12 场 / 三基准 / 单图），2 = 评测网格（计划场数 / 四份陪练、每场三份在座 / 两图），
      * 3 = 分步形态（同一张网格，但胜者指向**候选序里的某一位**而不是某个阶段）。
      * 计划口径按 `plan.kind` 分流，且**不互相冒充**（见 `ReportGridPlan` / `ReportLegacySelectionPlan`）。
      *
@@ -2622,7 +2640,7 @@ const renderArchiveMarkdown = (reports: readonly ArchiveReport[]): string => {
         `- 选拔计划：v${plan.version}；planSha256=${selection.planSha256}；每候选场数=${plan.matchesPerCandidate}；正文 ${escape(plan.source)}`,
         ...(plan.kind === "grid"
           ? [
-              "- 选拔计划口径：评测网格（三陪练 × 四座位 × 两图），与生成阶段计划逐字相同；陪练身份与地图见上节，这里不重列",
+              `- 选拔计划口径：评测网格（${gridShapeLabelOf(plan)}），与生成阶段计划逐字相同；陪练身份与地图见上节，这里不重列`,
             ]
           : [
               `- 地图（1 张）：${escape(plan.map.name)}=${plan.map.sha256}`,

@@ -26,10 +26,13 @@ import {
   ACTION_EFFECT_NAMES,
   ACTION_ERROR_CODES,
   TRIAL_CANDIDATE_SEAT,
+  TRIAL_GRID_COMBO_COUNT,
   TRIAL_GRID_MAP_NAMES,
+  TRIAL_GRID_SEAT_COUNT,
   TRIAL_MATCHES_PER_CANDIDATE,
   TRIAL_PLAYER_IDS,
   TRIAL_SEEDS,
+  TRIAL_SPARRING_ROLE_ORDER,
   type ArchiveMeta,
   type JsonValue,
   type ReplayResultLine,
@@ -535,6 +538,15 @@ it("v2 网格档：三类分数分列、陪练身份与计划指针、复用来�
       `${script.id}（role=${script.role}；source=${script.source}；scriptSha256=${script.scriptSha256}）`,
     );
   expect(markdown).toContain(`planSha256=${plan.planSha256}`);
+  // 网格的维度口径从计划派生，不手抄：这句曾写成「三陪练 × 四座位 × 两图」，陪练池扩到四份之后
+  // 就旧了，而当时没有任何用例看得见它。期望值用计划本身的那几个常量拼，不另写一份数字。
+  expect(markdown).toContain(
+    `- 选拔计划口径：评测网格（${String(TRIAL_SPARRING_ROLE_ORDER.length)} 份陪练每场坐 ${String(
+      TRIAL_GRID_SEAT_COUNT - 1,
+    )} 份 × ${String(TRIAL_GRID_COMBO_COUNT)} 组合 × ${String(
+      TRIAL_GRID_MAP_NAMES.length,
+    )} 图 = ${String(TRIAL_MATCHES_PER_CANDIDATE)} 场），与生成阶段计划逐字相同`,
+  );
   expect(markdown).toContain(
     `均分 3（总分 ${String(3 * TRIAL_MATCHES_PER_CANDIDATE)} / 分母 ${String(TRIAL_MATCHES_PER_CANDIDATE)}）（与生成阶段逐位相同）`,
   );
