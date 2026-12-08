@@ -26,6 +26,20 @@ const GATES_TEST = "packages/tools/src/gates.test.ts";
 const SLOW_TEST = "packages/tools/src/gates-slow.test.ts";
 
 /**
+ * 真 ffmpeg 出片的那一族:`modelwar render` 的处理器、它的帧序列与音效轨。
+ *
+ * 它被 `all` / `unit` 排除,单独一个 `render` project。理由与 `e2e` / `vm` 同形,只是贵在
+ * **编码**而不是进程:12 条用例里 8 条真跑 `renderWatchVideo`,每条出一支 ~250 帧 / 8 秒的 mp4,
+ * 单条 22–46s,整族约 190s(8 核实测)。收在 `unit` 上的后果是编辑循环里每一次业务改动都要为
+ * 它付这 190s——而它与业务改动的交集是零。
+ *
+ * 代价要写在明处:收口链 `test:all` 不再含它,于是 `verify` 不再覆盖真渲染。覆盖它的入口是
+ * 命名脚本 `test:render`,并挂在 `nightly` 上;改动落在 `packages/watch/src`、素材字节或本文件
+ * 自己时,`change-radius.ts` 会指名这一族。
+ */
+const RENDER_TEST = "packages/watch/src/render.test.ts";
+
+/**
  * 变异棘轮的**真跑**那一半:跑一次 `mutate:replay` 验 `stryker/baseline/replay.json` 的字节不变。
  *
  * 它从前在 `gates.test.ts` 里,是本族最贵的一条(约 50s)——于是改 `packages/tools` 任何文件都
@@ -156,6 +170,7 @@ export default defineConfig({
             GATES_TEST,
             SLOW_TEST,
             MUTATION_TEST,
+            RENDER_TEST,
             SANDBOX_TEST,
             GEN_CLI_TEST,
           ],
@@ -185,6 +200,7 @@ export default defineConfig({
             GATES_TEST,
             SLOW_TEST,
             MUTATION_TEST,
+            RENDER_TEST,
             SANDBOX_TEST,
             GEN_CLI_TEST,
             ...E2E_TESTS,
@@ -266,6 +282,18 @@ export default defineConfig({
           hookTimeout: 300_000,
           setupFiles: ["./vitest.kernel-guard.setup.ts", RECORD_SETUP],
           execArgv: RECORD_EXEC_ARGV,
+        },
+      },
+      {
+        // 真 ffmpeg 出片:每次渲染出一支 ~250 帧 / 8 秒的 mp4,整族约 190s(见 RENDER_TEST 的头注)。
+        // 入口是 `test:render`,夜间链带它;`unit` / `all` 都不收它。
+        test: {
+          name: "render",
+          include: [RENDER_TEST],
+          exclude: NEVER_TEST,
+          // 最慢的一条(`--speed` 对照,跑两支片子)实测 46s:给足,别让"跑不完"被报成"失败"。
+          testTimeout: 300_000,
+          hookTimeout: 300_000,
         },
       },
       {

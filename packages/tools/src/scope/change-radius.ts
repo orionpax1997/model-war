@@ -42,6 +42,10 @@ export const SUITES: readonly string[] = [
   "test:e2e",
   "test:gates",
   "test:slow",
+  // 真 ffmpeg 出片那一族(`render` project)。与 `test:slow` 同形:它**不在** `all` 的池子里,
+  // 也不在收口链上,但它是真实存在的验证族——改渲染处理器、素材字节或用例本身时,只有它能
+  // 证明「真能出一支可播放的 mp4」。
+  "test:render",
   // 变异棘轮的真跑那一半(`mutation` project)。与 `test:slow` 同形:它**不在** `all` 的
   // 池子里、也不在收口链上,但它是真实存在的验证族——改变异入口或 `stryker/**` 时只有它能
   // 证明「跑完入口基线没被改写」。
@@ -142,9 +146,19 @@ export const RADIUS: readonly Radius[] = [
     why: "基准脚本同时被 VM 组当执行体、被 e2e 组当 CLI 夹具,还被 `gen-cli` 冒烟(`sandbox` project)当成候选脚本的字节——三处都是读盘而不是 import,图对它们没有边",
   },
   {
+    area: "packages/watch/src/render.test.ts",
+    suites: ["test:render"],
+    why: "它属于 `render` project(8 条用例真跑 ffmpeg 各编一支 ~250 帧的片子,整族约 190s),`all` / `unit` 都不收它——依赖图对「自己就是测试文件」的改动答不出候选,只能由表指名它自己那一族",
+  },
+  {
+    area: "packages/watch/src",
+    suites: ["test", "test:render"],
+    why: "这一包的绘制 / 音频 / 时间轴环环相扣,而 `render.test.ts` 是唯一一档真出片的判据(帧元数据与成片同源、音轨时长对齐)。它被 `all` 排除,图对它没有边——不按目录指名,改渲染路径就只剩池内的单元测试在看,而它们证不了「能出一支片子」。这一档是**多跑**方向:改这一包的任何源码都付约 190s",
+  },
+  {
     area: "packages/watch/assets",
-    suites: ["test"],
-    why: "观战绘图和渲染测试直接读取战场纹理字节,模块依赖图没有这条边",
+    suites: ["test", "test:render"],
+    why: "观战绘图和渲染测试直接读取战场纹理字节,模块依赖图没有这条边;真出片那一档同样读它(缺素材会退化或拒跑),所以要连带 `test:render`",
   },
   {
     area: "packages/runner/src/fixtures",
@@ -394,6 +408,7 @@ export const GRAPH_BLIND_TESTS: readonly string[] = [
   "packages/tools/src/gates-mutation.test.ts",
   "apps/cli/src/agent-real-session.test.ts",
   "apps/cli/src/gen-cli.test.ts",
+  "packages/watch/src/render.test.ts",
 ];
 
 /**
