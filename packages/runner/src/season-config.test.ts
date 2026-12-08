@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, expect, it } from "vitest";
+import { enumerateMatchUps } from "./enumerate.js";
 import { DEFAULT_RANK_POINTS } from "./ranker.js";
 import { loadSeasonConfig } from "./season-config.js";
 
@@ -33,10 +34,10 @@ it("仓库根的 season.example.yaml 读得通,且与本赛季 5 条参赛集一
   expect(config).toMatchObject({
     masterSeed: "2026-m4",
     ruleset: "v2",
-    seeds: 4,
+    seeds: 1,
     concurrency: 8,
     rankPoints: [3, 2, 1, 0],
-    maps: ["corridor-split", "fortress-core", "open-clash"],
+    maps: ["corridor-split", "open-clash", "cross-cut", "ring-road"],
   });
   expect(config.participants).toEqual([
     "archive/deepseek-v4-flash/2026-10-08T05-12-42-057Z",
@@ -46,6 +47,44 @@ it("仓库根的 season.example.yaml 读得通,且与本赛季 5 条参赛集一
     "archive/muse-spark-1.3-contributor/<runId>",
   ]);
   expect(config.outputDir).toBeUndefined();
+});
+
+/** 组合数 `C(n,k)`:按帕斯卡递推,不引除法,免得读者要自己核一遍整除性。 */
+const choose = (n: number, k: number): number => {
+  const row: number[] = Array.from({ length: k + 1 }, () => 0);
+  row[0] = 1;
+  for (let upper = 1; upper <= n; upper += 1) {
+    for (let lower = Math.min(upper, k); lower >= 1; lower -= 1) {
+      row[lower] = (row[lower] ?? 0) + (row[lower - 1] ?? 0);
+    }
+  }
+  return row[k] ?? 0;
+};
+
+it("季赛规模 = 组合数 × 地图数 × 种子数,每模型出场数相等(装载 → 枚举)", () => {
+  const config = loadSeasonConfig(join(repoRoot, "season.example.yaml"));
+  const maps = config.maps ?? [];
+  const matchUps = enumerateMatchUps({
+    participants: config.participants,
+    maps,
+    seeds: config.seeds,
+    masterSeed: config.masterSeed,
+  });
+  const roster = new Set(config.participants).size;
+
+  // 只减地图与种子、不减模型组合:局数是「组合数 × M × K」而不是「名册数 × M × K」。
+  expect(matchUps).toHaveLength(choose(roster, 4) * maps.length * config.seeds);
+
+  const appearances = new Map<string, number>(config.participants.map((ref) => [ref, 0]));
+  for (const matchUp of matchUps) {
+    for (const seat of matchUp.seats) {
+      appearances.set(seat, (appearances.get(seat) ?? 0) + 1);
+    }
+  }
+  // 含某一名参赛者的组合有 C(N-1,3) 个,每个组合 M × K 局。
+  expect([...new Set(appearances.values())]).toEqual([
+    choose(roster - 1, 3) * maps.length * config.seeds,
+  ]);
 });
 
 it("只写必填四项也合法,可选字段缺席(不是 undefined 键)", () => {
