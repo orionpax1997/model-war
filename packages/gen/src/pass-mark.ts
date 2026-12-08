@@ -43,6 +43,29 @@
  * (以及缺席的 `actionFacts`)读不出来,这一条就不触发——缺证据不构成本条拒收理由,新的生成
  * 恒写 v2,所以生产路径上它是有效的。
  *
+ * ── 经济判据为什么是「八局平均」而不是「每局都」 ──
+ *
+ * 前四条都是「每一局都满足」;这一条不是,它看的是**网格平均**。逐局这一格分不开:
+ * 健康档也有单局采 0～40 的崩局(deepseek 一轮的下限只有 20、qwen4-max 一轮的下限 307,
+ * 而另一轮的下限是 280),低档的逐局上界同样是 40——两条分布在逐局上完全重叠,
+ * 任何「每局都低于 X」的线都会误伤健康档的个别崩局。按轮聚合成平均,间隙才出来。
+ *
+ * 量的是 `actionFacts.effects.harvestedAmount`(真正采到手的资源),**不是** `economyDeadAtTick`:
+ * 后者的判据是「一个农民都不剩 且 资源 < worker.cost」(`engine/src/processor/economy.ts`),
+ * 它答的是「钱花光了吗」,不是「赚到钱了吗」。产线 91.7% 是农民的候选永远不会经济死亡——
+ * 它只是不去采矿,而这一条正是为那种形状设的。
+ *
+ * 统计口径与结论(86 份 `observed-*.jsonl`、按轮聚合、每轮 8 局):
+ *
+ * - **低档**:八局平均 0 ～ 20.0 共 11 轮(gpt-6-luna 两轮 0 / 6.7、step-5 三轮 1.1 / 2.1 / 20.0、
+ *   minimax 0.9、hy4-flash 5.0、deepseek 7.5 / 11.1、mimo 15.4),这些轮的攻击次数落在 0 ～ 8.4。
+ * - **30.0 那一批**(step-5 两轮、claude-haiku、mimo 两轮)攻击**全为 0**,已被 `no-attack` 拦下,
+ *   所以这一条不重复承担它们。
+ * - **有攻击的弱档从 35.0 起**(mimo-v2.6-pro 6.9 次、step-5 15.8 次、ernie 13.7 次),它们是「弱」
+ *   不是「经济没转」,不该被这一条拒掉。
+ * - **健康下界 85.1**(ernie 一轮,攻击 20.5、交付 38.1)。
+ * - **分界取 25**:离低档上界(20.0)与下一档(30.0)各 5,两端样本都还在原位。
+ *
  * ── 未知不等于零 ──
  *
  * 任何一格事实缺席(观测行没有 `actionFacts`、v1 行没有产线分解、终局摘要缺失)都让**依赖它的
@@ -66,6 +89,14 @@ import type { TrialObservationLine, TrialPlan, TrialUnitTable } from "@model-war
  */
 export const CANDIDATE_SURVIVAL_FLOOR_TICKS = 176;
 
+/**
+ * 候选的**八局平均**采集量下限(资源/局):低于它就是「经济从未真正运转」。
+ *
+ * 取值与依据见文件头注(低档上界 20.0、下一档 30.0 攻击全零、健康下界 85.1,分界取 25)。
+ * 它与 `CANDIDATE_SURVIVAL_FLOOR_TICKS` 一样是数据定的,改之前先重跑那份统计。
+ */
+export const CANDIDATE_HARVEST_FLOOR_PER_MATCH = 25;
+
 /** 战斗单位三兵种;worker 不算(`spawnUnit` 造农民是经济,不是军队)。 */
 const combatUnitsOf = (units: TrialUnitTable): number => units.melee + units.ranged + units.cavalry;
 
@@ -87,13 +118,16 @@ export type CandidateMatchFacts = {
   readonly survivingCombatUnits: number | undefined;
   /** 整局开始的战斗单位产线订单(melee+ranged+cavalry);v1 观测行没有这一栏 = 未知。 */
   readonly producedCombatUnits: number | undefined;
+  /** 整局真正采到手的资源量;行动事实缺席 = 未知。 */
+  readonly harvestedAmount: number | undefined;
 };
 
-/** 四条拒收理由;顺序即声明顺序,也就是一条候选同时踩几条时列出来的顺序。 */
+/** 五条拒收理由;顺序即声明顺序,也就是一条候选同时踩几条时列出来的顺序。 */
 export const CANDIDATE_REJECTIONS = [
   "no-combat-units",
   "all-short-matches",
   "no-attack",
+  "no-economy",
   "all-last-place",
 ] as const;
 
@@ -126,6 +160,7 @@ export const candidateMatchFactsOf = (
       survivingCombatUnits: player === undefined ? undefined : combatUnitsOf(player.survivingUnits),
       // v1 行只有 `productionOrdersStarted` 总数,分不出兵种,所以按「未知」记。
       producedCombatUnits: facts?.version === 2 ? combatUnitsOf(facts.productionOrders) : undefined,
+      harvestedAmount: facts?.effects?.harvestedAmount,
     };
   });
 
@@ -134,6 +169,19 @@ const everyMatch = (
   facts: readonly CandidateMatchFacts[],
   test: (fact: CandidateMatchFacts) => boolean,
 ): boolean => facts.length > 0 && facts.every(test);
+
+/**
+ * 八局平均采集量;任何一局缺席就是未知(不拿「已知的那几局」冒充平均)。
+ *
+ * 这是唯一一条不按 `everyMatch` 走的判据,理由见文件头注:逐局分布重叠,只有按轮聚合才有间隙。
+ */
+const averageHarvestOf = (facts: readonly CandidateMatchFacts[]): number | undefined => {
+  const known = facts
+    .map((fact) => fact.harvestedAmount)
+    .filter((value): value is number => value !== undefined);
+  if (known.length === 0 || known.length !== facts.length) return undefined;
+  return known.reduce((sum, value) => sum + value, 0) / known.length;
+};
 
 /** 存活窗口已知且低于下限。 */
 const shortOf = (fact: CandidateMatchFacts): boolean =>
@@ -154,6 +202,11 @@ const rules: Readonly<
   // 不打仗:一次攻击都没有,而每一局都撑过了下限(它不是在秒崩局里没来得及打)。
   "no-attack": (facts) =>
     everyMatch(facts, (fact) => fact.attackCalls === 0) && everyMatch(facts, longEnough),
+  // 经济没转:八局平均采集量低于下限(口径与理由见文件头注,这是唯一一条按轮聚合的)。
+  "no-economy": (facts) => {
+    const average = averageHarvestOf(facts);
+    return average !== undefined && average < CANDIDATE_HARVEST_FLOOR_PER_MATCH;
+  },
   // 垫底:每一局都排第 4。
   "all-last-place": (facts) => everyMatch(facts, (fact) => fact.rank === 4),
 };
@@ -195,6 +248,10 @@ export const describeCandidateRejection = (
       return `每局都撑不到 ${String(CANDIDATE_SURVIVAL_FLOOR_TICKS)} tick(${matches} 局存活窗口 ${survivalSpan(facts)})`;
     case "no-attack":
       return `一次攻击都没有(${matches} 局 attack 调用合计为 0),而每局都撑过了 ${String(CANDIDATE_SURVIVAL_FLOOR_TICKS)} tick`;
+    case "no-economy": {
+      const average = averageHarvestOf(facts) ?? 0;
+      return `${matches} 局平均只采到 ${average.toFixed(1)} 资源(不到 ${String(CANDIDATE_HARVEST_FLOOR_PER_MATCH)}),经济从未真正运转`;
+    }
     case "all-last-place":
       return `${matches} 局全部垫底(名次 4/4)`;
   }

@@ -64,6 +64,8 @@ export type FixtureCandidateProfile = {
   readonly producedCombat?: number;
   /** 四方终局仍存活的战斗单位数（计在 melee 上）。 */
   readonly survivingCombat?: number;
+  /** 整局真正采到手的资源量（同时是 `harvest` 的调用次数）。低于及格线那一条的下限就是「经济没转」。 */
+  readonly harvested?: number;
 };
 
 const survivalTicksOf = (profile: FixtureCandidateProfile): number =>
@@ -117,14 +119,14 @@ const fixtureActionFacts = (
       ...zeroCalls(),
       moveTo: 40,
       attack: profile.attackCalls ?? 12,
-      harvest: 60,
+      harvest: profile.harvested ?? 60,
       transfer: 2,
       spawnUnit: produced,
     },
     errors: zeroErrors(),
     effects: {
       movedSteps: 40,
-      harvestedAmount: 60,
+      harvestedAmount: profile.harvested ?? 60,
       deliveredAmount: 60,
       productionOrdersStarted: produced,
       captureEvents: 0,
