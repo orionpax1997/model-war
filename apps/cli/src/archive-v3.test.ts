@@ -18,7 +18,8 @@
  *
  * 1. v3 的 1 个候选与 3 个候选都能被装载、被报告读出，且**同一份候选只列一次**；
  * 2. v3 的零步失败档与成功档同形（过程记录为空、起始 prompt 为空、协议轮数为零）；
- * 3. v1 / v2 旧档照旧装载、照旧出报告（不迁移、不回填）；
+ * 3. v1 / v2 旧档的报告照旧读得出；但版本标签不在它们的那个版本上,过装载门要先迁移标签
+ *    （不迁移、不回填读数——拒的是「能否在本构建上跑」,不是「这份档还在不在」）；
  * 4. 每个版本的落盘键集按**自己那一版**的契约断言（不能用一个数字代表所有档案）。
  */
 
@@ -30,6 +31,7 @@ import { fileURLToPath } from "node:url";
 import {
   AGENT_ARCHIVE_REQUIRED_KEYS,
   ARCHIVE_SCHEMA_VERSION,
+  RULESET_VERSION,
   OPTIMIZATION_AGENT_VERSION,
   OPTIMIZATION_CANDIDATE_LIMIT,
   TRIAL_MATCHES_PER_CANDIDATE,
@@ -53,7 +55,11 @@ import {
   type ArchiveReport,
 } from "@model-war/runner";
 
-import { validateArchiveMeta, type ArchiveMetaProvenance } from "./validator.js";
+import {
+  validateArchiveMeta,
+  RULESET_VERSION_MISMATCH_KEYWORD,
+  type ArchiveMetaProvenance,
+} from "./validator.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "modelwar-archive-v3-"));
 afterAll(() => rmSync(scratch, { force: true, recursive: true }));
@@ -616,15 +622,27 @@ it("未知的档案形状版本拒读，不猜", () => {
 
 // ── 旧档：从真实 `archive/` 抽出来的 v1 / v2 fixture ─────────────────────────────
 
-it("v1 成功档（优化 v1 + 选拔 v1）：照旧装载，照旧出报告", () => {
+it("v1 成功档（优化 v1 + 选拔 v1）：装不上的只有版本标签，报告照旧读得出", () => {
   const root = copyFixture("legacy-v1-selection");
   const slug = "fixture-v1-selection";
   const runId = "2026-01-01T00-00-00-001Z";
   const stored = storedMetaOf(root, slug, runId);
   const meta = stored as unknown as ArchiveMeta;
   expect(meta.archiveSchemaVersion).toBeUndefined();
+  // 版本标签是这份档与**本构建**之间的门,不是这份档的完整性:`validateArchiveMeta` 判的是
+  // 「这份档能不能在本仓这个规则版本上跑」。规则集升到 v3 之后,v1 的档按设计被拒——
+  // 过门的办法只有迁移版本标签(历史上 v1→v2 就是「只改版本标签」的一次性动作),不是回填读数。
+  // 这份档是 v1 时代生成的,但它的规则标签在 v1→v2 那次一次性迁移里已经改写成 v2(只改标签、
+  // 不回填读数)。所以被拒的理由是「标签不是当前版本」,而不是「档太老」。
+  expect(meta.ruleset).not.toBe(RULESET_VERSION);
   const loaded = validateArchiveMeta(stored, provenanceOf(root, slug, runId, meta));
-  expect(loaded.ok).toBe(true);
+  expect(loaded.ok).toBe(false);
+  expect(loaded.ok ? [] : loaded.machineDiagnostics.map((entry) => entry.keyword)).toEqual([
+    RULESET_VERSION_MISMATCH_KEYWORD,
+  ]);
+  // 只改标签不够:选拔计划的哈希覆盖 plan 里的规则版本(见 `selectionInputSha256`),改标签就要
+  // 重算 plan hash——那是「重冻」,不是「换个名字」。所以过门的处方只有重新生成一轮,本轮不做;
+  // 这一条只断言「报告这条路不经过那道门」。
   const read = optimizationMetaOf(stored) as ArchiveMeta;
   expect(read.optimization?.version).toBe(1);
   expect(read.selection?.version).toBe(1);
@@ -654,7 +672,7 @@ it("v2 旧网格档（四陪练 × 32 场）：装载期明着拒，不静默当
   expect(() => optimizationMetaOf(stored)).toThrow(/形状不合法/);
 });
 
-it("最早的 11 键纯 one-shot 档（无优化段、无选拔段）：照旧装载，照旧出报告", () => {
+it("最早的 11 键纯 one-shot 档（无优化段、无选拔段）：版本标签之外照旧装载、照旧出报告", () => {
   const root = copyFixture("legacy-plain");
   const slug = "fixture-plain";
   const runId = "2026-01-01T00-00-00-003Z";
@@ -662,7 +680,8 @@ it("最早的 11 键纯 one-shot 档（无优化段、无选拔段）：照旧�
   const meta = stored as unknown as ArchiveMeta;
   expect(Object.keys(meta)).toHaveLength(11);
   expect(meta.optimization).toBeUndefined();
-  expect(validateArchiveMeta(stored, provenanceOf(root, slug, runId, meta)).ok).toBe(true);
+  // 与上一条同一条门:版本标签不在本构建的版本上,装载期按设计拒掉(键集与轮数本身是合法的)。
+  expect(validateArchiveMeta(stored, provenanceOf(root, slug, runId, meta)).ok).toBe(false);
   // 没有优化段也没有选拔段 → 读入端给 `undefined`，不是抛。
   expect(optimizationMetaOf(stored)).toBeUndefined();
 

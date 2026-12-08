@@ -165,11 +165,11 @@ it("判据二:目录说明里出现可写面时报出来", () => {
 it("判据三:清单里的文件缺失、以及目录里多出清单外的文件,两个方向都报", () => {
   const missing = directoryFindings(["README.md", "rules.md", "api.md"]);
   expect(missing).toHaveLength(1);
-  expect(missing[0]?.where).toBe("docs/rules-v2/examples/minimal.ts");
+  expect(missing[0]?.where).toBe("docs/rules-v3/examples/minimal.ts");
 
   const extra = directoryFindings([...CONTRACT_FILES, "notes.md"]);
   expect(extra).toHaveLength(1);
-  expect(extra[0]?.where).toBe("docs/rules-v2/notes.md");
+  expect(extra[0]?.where).toBe("docs/rules-v3/notes.md");
 
   expect(directoryFindings(CONTRACT_FILES)).toHaveLength(0);
 });

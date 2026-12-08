@@ -1,0 +1,51 @@
+{
+  "tickLimit": 1200,
+  "captureTicks": 10,
+  "initialResources": 16,
+  "harvestRate": 1,
+  "carryLimit": 20,
+  "resourcePerSite": 200,
+  "worker": {
+    "cost": 4,
+    "hp": 2,
+    "damage": 0,
+    "range": 1,
+    "speed": 1,
+    "spawnTicks": 2
+  },
+  "melee": {
+    "cost": 8,
+    "hp": 14,
+    "damage": 2,
+    "range": 1,
+    "speed": 1,
+    "spawnTicks": 4
+  },
+  "ranged": {
+    "cost": 8,
+    "hp": 4,
+    "damage": 3,
+    "range": 3,
+    "speed": 1,
+    "spawnTicks": 4
+  },
+  "cavalry": {
+    "cost": 12,
+    "hp": 10,
+    "damage": 4,
+    "range": 1,
+    "speed": 2,
+    "spawnTicks": 6
+  },
+  "baseScore": 4,
+  "resourceScore": 1,
+  "unitCostDivisor": 6,
+  "exceptionTickLimit": 3,
+  "eventTickLimit": 100000,
+  "apiCallTickLimit": 800,
+  "memoryLimit": 4194304,
+  "memoryTickCeiling": 524288,
+  "wallClockSoftLimit": 50,
+  "wallClockHardTimeout": 1024,
+  "scriptSizeLimit": 32768
+}

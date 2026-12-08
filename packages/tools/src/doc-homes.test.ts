@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 /** 家:面向模型那份 API 契约(当前 active 版本)。 */
-const SIGNATURE_HOME = "docs/rules-v2/api.md";
+const SIGNATURE_HOME = "docs/rules-v3/api.md";
 
 /** 不许再抄一份的那些文档。 */
 const NOT_THE_HOME = ["docs/hld.md", "docs/gdd.md", "docs/vision.md", "GLOSSARY.md"] as const;

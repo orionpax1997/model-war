@@ -2,14 +2,14 @@
  * 规则文档散文的一道收窄门禁:**生成区块之外,不许出现「参数键名 + 数字」的绑定形态。**
  *
  * ── 它补的是哪一个洞 ──
- * `docs/rules-v2/`(与历史快照 `docs/rules-v1/`)两份契约文档各自的数值表都是生成物(§10 / §5),
+ * `docs/rules-v3/`(与历史快照 `docs/rules-v2/`、`docs/rules-v1/`)几份契约文档各自的数值表都是生成物(§10 / §5),
  * 漂移检查逐字节比它们;
  * **区块外的散文按设计不比**(逐字节锁死整份文档等于让人不敢改文档)。于是手抄一份取值进散文
  * 是一个**当前无人看守**的动作:`carryLimit(=20)`、`resourcePerSite=125` 抄进去,真源改了文档
  * 不跟着改,模型照着一张过期的表写脚本,而且没有任何东西会变红。本模块是那个洞上的一道窄缝。
  *
- * **它扫哪些**:**四份面向模型的契约文档**(当前 active 的 `docs/rules-v2/` 与历史快照
- * `docs/rules-v1/`,四份都挂了生成区块)、设计文档与 `GLOSSARY.md`(显式清单,见
+ * **它扫哪些**:**六份面向模型的契约文档**(当前 active 的 `docs/rules-v3/` 三份,与历史快照
+ * `docs/rules-v2/` 的 `rules.md` / `api.md`、`docs/rules-v1/` 的两份,六份都挂了生成区块)、设计文档与 `GLOSSARY.md`(显式清单,见
  * `PROSE_SCANNED_DOCS`),外加 `benchmarks/README.md` 与**整个 `docs/adr/` 目录**(见
  * `PROSE_SCANNED_DIRS`)。**它不扫 gdd**——gdd 是规则侧的家,那里出现的参数取值绝大多数是
  * **标定环那一轮的证据口径**(「这一批 1336 场跑在 `resourcePerSite=200` 上」),删掉它们会毁掉
@@ -284,7 +284,7 @@ export type ProseScanTarget = {
 };
 
 /**
- * 显式清单:四份面向模型的契约文档 + 它们共用的目录说明 + 设计文档 + 词汇表 + 基准说明。
+ * 显式清单:六份面向模型的契约文档 + 它们共用的目录说明 + 设计文档 + 词汇表 + 基准说明。
  *
  * 为什么是清单而不是「扫到谁算谁」:这几份是**模型真读的**散文面,少列一份就是少一个家;
  * 新增一份同类的散文面时,改这一处即可。
@@ -293,11 +293,14 @@ export type ProseScanTarget = {
  * `api.md` 一起)。它不生成、也不在漂移检查的覆盖里,所以本清单是它唯一能挂上的判据。
  */
 export const PROSE_SCANNED_DOCS: readonly ProseScanTarget[] = [
-  { label: "docs/rules-v1/rules.md", path: "docs/rules-v1/rules.md" },
-  { label: "docs/rules-v1/api.md", path: "docs/rules-v1/api.md" },
+  { label: "docs/rules-v3/rules.md", path: "docs/rules-v3/rules.md" },
+  { label: "docs/rules-v3/api.md", path: "docs/rules-v3/api.md" },
+  { label: "docs/rules-v3/README.md", path: "docs/rules-v3/README.md" },
   { label: "docs/rules-v2/rules.md", path: "docs/rules-v2/rules.md" },
   { label: "docs/rules-v2/api.md", path: "docs/rules-v2/api.md" },
   { label: "docs/rules-v2/README.md", path: "docs/rules-v2/README.md" },
+  { label: "docs/rules-v1/rules.md", path: "docs/rules-v1/rules.md" },
+  { label: "docs/rules-v1/api.md", path: "docs/rules-v1/api.md" },
   { label: "docs/hld.md", path: "docs/hld.md" },
   { label: "docs/vision.md", path: "docs/vision.md" },
   { label: "GLOSSARY.md", path: "GLOSSARY.md" },

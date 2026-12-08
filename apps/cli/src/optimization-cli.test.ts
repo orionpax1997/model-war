@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { CLI_TEST_CACHE_ROOT } from "./build-externals.js";
 import { bundleCli } from "./bundle-cli.js";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { RULESET_VERSION } from "@model-war/schema";
 
 // 落在 `apps/cli/node_modules/.cache`(理由见 `cli-harness.ts` 的 `prepareCli`)。
 mkdirSync(CLI_TEST_CACHE_ROOT, { recursive: true });
@@ -38,7 +39,7 @@ const fixture = (evaluationSeeds: readonly number[], resume = false) => {
       model,
       modelVersion: "fixture",
       generatedAt: "2026-10-12T00:00:00Z",
-      ruleset: "v2",
+      ruleset: RULESET_VERSION,
       protocolRounds: 3,
       prompts: ["initial", "first feedback", "second feedback"],
       generationLog: [],
@@ -90,7 +91,7 @@ const fixture = (evaluationSeeds: readonly number[], resume = false) => {
     join(root, "season.yaml"),
     [
       "masterSeed: fixture-independent",
-      "ruleset: v2",
+      `ruleset: ${RULESET_VERSION}`,
       "seeds: 4",
       "outputDir: runs/fixture",
       "maps:",
@@ -119,13 +120,13 @@ const fixture = (evaluationSeeds: readonly number[], resume = false) => {
         map: "arena",
         mapSha256: hash(map),
         seed,
-        ruleset: "v2",
+        ruleset: RULESET_VERSION,
       };
       writeFileSync(join(directory, "input.json"), JSON.stringify(input, null, 2) + "\n");
       writeFileSync(
         join(directory, "replay.jsonl"),
         [
-          { type: "meta", schemaVersion: 1, ruleset: "v2" },
+          { type: "meta", schemaVersion: 1, ruleset: RULESET_VERSION },
           {
             type: "result",
             rankings: [1, 2, 3, 4],

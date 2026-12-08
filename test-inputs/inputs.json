@@ -17,7 +17,7 @@
       "packages/tools/src/validate/pipeline.ts",
       "packages/tools/src/validate/render-violations.ts",
       "packages/tools/src/validate/run-validate-script.ts",
-      "rulesets/v2.json",
+      "rulesets/v3.json",
       "tsconfig.scripts.json"
     ],
     "apps/cli/src/build-cli.test.ts": [
@@ -34,33 +34,33 @@
       "benchmarks/cell-c-claim-no-harvest/script.ts",
       "maps/open-clash.json",
       "packages/engine/sandbox-runtime/runtime.iife.js",
-      "rulesets/v2.json"
+      "rulesets/v3.json"
     ],
     "apps/cli/src/cli-match.test.ts": [
       "maps/open-clash.json",
       "packages/engine/sandbox-runtime/runtime.iife.js",
-      "rulesets/v2.json"
+      "rulesets/v3.json"
     ],
     "apps/cli/src/cli-observation.test.ts": [
       "maps/open-clash.json",
       "packages/engine/sandbox-runtime/runtime.iife.js",
-      "rulesets/v2.json"
+      "rulesets/v3.json"
     ],
     "apps/cli/src/cli-season.test.ts": [
       "maps/open-clash.json",
       "packages/engine/sandbox-runtime/runtime.iife.js",
-      "rulesets/v2.json"
+      "rulesets/v3.json"
     ],
     "apps/cli/src/cli-verify.test.ts": [
       "maps/open-clash.json",
       "packages/engine/sandbox-runtime/runtime.iife.js",
-      "rulesets/v2.json"
+      "rulesets/v3.json"
     ],
     "apps/cli/src/cli.test.ts": [
       "apps/cli/package.json",
       "maps/open-clash.json",
       "packages/engine/sandbox-runtime/runtime.iife.js",
-      "rulesets/v2.json"
+      "rulesets/v3.json"
     ],
     "apps/cli/src/gen-archive.test.ts": [
       "packages/tools/src/ast.ts",
@@ -77,7 +77,7 @@
       "packages/tools/src/validate/pipeline.ts",
       "packages/tools/src/validate/render-violations.ts",
       "packages/tools/src/validate/run-validate-script.ts",
-      "rulesets/v2.json"
+      "rulesets/v3.json"
     ],
     "apps/cli/src/generation-usage-report.test.ts": [
       "packages/tools/src/ast.ts",
@@ -94,7 +94,7 @@
       "packages/tools/src/validate/pipeline.ts",
       "packages/tools/src/validate/render-violations.ts",
       "packages/tools/src/validate/run-validate-script.ts",
-      "rulesets/v2.json"
+      "rulesets/v3.json"
     ],
     "apps/cli/src/map-lint/landed-pool.test.ts": [
       "maps/corridor-split.json",
@@ -114,7 +114,7 @@
       "maps/open-clash.json"
     ],
     "apps/cli/src/ruleset-file.test.ts": [
-      "rulesets/v2.json"
+      "rulesets/v3.json"
     ],
     "apps/cli/src/selection/grid-selection.test.ts": [
       "apps/cli/dist/exit-codes.js",
@@ -321,7 +321,7 @@
       "packages/schema/dist/trial-observation.js",
       "packages/schema/dist/trial-plan.js",
       "packages/schema/dist/usage-evidence.js",
-      "rulesets/v2.json"
+      "rulesets/v3.json"
     ],
     "apps/cli/src/trial/action-facts-schema.test.ts": [
       "packages/engine/sandbox-runtime/runtime.iife.js"
@@ -332,7 +332,7 @@
       "benchmarks/cell-c-claim-no-harvest/script.js",
       "maps/corridor-split.json",
       "packages/engine/sandbox-runtime/runtime.iife.js",
-      "rulesets/v2.json"
+      "rulesets/v3.json"
     ],
     "apps/cli/src/trial/match-run.test.ts": [
       "maps/corridor-split.json",
@@ -449,7 +449,7 @@
       "maps/corridor-split.json",
       "maps/open-clash.json",
       "packages/engine/sandbox-runtime/runtime.iife.js",
-      "rulesets/v2.json"
+      "rulesets/v3.json"
     ],
     "packages/engine/src/action-effects.test.ts": [
       "packages/engine/sandbox-runtime/runtime.iife.js",
@@ -1305,7 +1305,7 @@
       "packages/watch/package.json"
     ],
     "packages/gen/src/failure.test.ts": [
-      "rulesets/v2.json"
+      "rulesets/v3.json"
     ],
     "packages/gen/src/no-match-result-symbols.test.ts": [
       "packages/gen/src/agent-prompt.ts",
@@ -1381,7 +1381,7 @@
       "packages/tools/src/validate/pipeline.ts",
       "packages/tools/src/validate/render-violations.ts",
       "packages/tools/src/validate/run-validate-script.ts",
-      "rulesets/v2.json",
+      "rulesets/v3.json",
       "tsconfig.scripts.json"
     ],
     "packages/gen/src/run.test.ts": [
@@ -1399,7 +1399,7 @@
       "packages/tools/src/validate/pipeline.ts",
       "packages/tools/src/validate/render-violations.ts",
       "packages/tools/src/validate/run-validate-script.ts",
-      "rulesets/v2.json",
+      "rulesets/v3.json",
       "tsconfig.scripts.json"
     ],
     "packages/runner/src/archive-optimization.test.ts": [

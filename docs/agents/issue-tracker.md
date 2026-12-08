@@ -6,7 +6,7 @@
 |---|---|
 | 长期事实(约束、口径、裁决) | 代码、配置、[docs/adr/](../adr/)、[docs/gdd.md](../gdd.md)、[docs/hld.md](../hld.md) |
 | 参数取值 | [`rulesets/*.json`](../../rulesets/) |
-| 面向模型的契约 | [docs/rules-v2/](../rules-v2/) |
+| 面向模型的契约 | [docs/rules-v3/](../rules-v3/) |
 | 任务过程: spec、ticket、待办 | `.scratch/`(不被 git 跟踪,实现后清理) |
 | 变更过程本身 | git 分支与提交 |
 

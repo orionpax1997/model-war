@@ -32,6 +32,7 @@ import { afterAll, expect, it } from "vitest";
 import {
   AGENT_ARCHIVE_REQUIRED_KEYS,
   ARCHIVE_SCHEMA_VERSION,
+  RULESET_VERSION,
   TRIAL_MATCHES_PER_CANDIDATE,
   type ArchiveMeta,
 } from "@model-war/schema";
@@ -97,8 +98,8 @@ const mkRoot = (): string => {
   );
   mkdirSync(join(root, "rulesets"), { recursive: true });
   writeFileSync(
-    join(root, "rulesets", "v2.json"),
-    readFileSync(join(repoRoot, "rulesets", "v2.json")),
+    join(root, "rulesets", `${RULESET_VERSION}.json`),
+    readFileSync(join(repoRoot, "rulesets", `${RULESET_VERSION}.json`)),
   );
   return root;
 };
@@ -932,12 +933,11 @@ it("freeze 失败也清干净:`archive/<slug>/` 里只剩那一份 failed-<runId
   const root = mkRoot();
   // 把冻结期的体积上限压到 8 字节:评测能过(编译与网格都不看这个上限),静态校验必拦。
   // 这就是一条真会发生的 freeze 失败:候选快照已经落盘,三件套却拼不出来。
-  const ruleset = JSON.parse(readFileSync(join(root, "rulesets", "v2.json"), "utf8")) as Record<
-    string,
-    unknown
-  >;
+  const ruleset = JSON.parse(
+    readFileSync(join(root, "rulesets", `${RULESET_VERSION}.json`), "utf8"),
+  ) as Record<string, unknown>;
   writeFileSync(
-    join(root, "rulesets", "v2.json"),
+    join(root, "rulesets", `${RULESET_VERSION}.json`),
     `${JSON.stringify({ ...ruleset, scriptSizeLimit: 8 })}\n`,
   );
   writeFileSync(

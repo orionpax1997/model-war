@@ -11,7 +11,7 @@
  *
  * ```
  * bin/{bash,cat,cp,grep,head,ls,sed,tail,wc}   九个静态 ELF,不从宿主借、不带动态库闭包
- * contract/{README.md,rules.md,api.md,examples/minimal.ts}   `docs/rules-v2/` 的逐字节副本
+ * contract/{README.md,rules.md,api.md,examples/minimal.ts}   `docs/rules-v3/` 的逐字节副本
  * PROVENANCE.md                   来路说明书(生成物,不在挂载面上)
  * ```
  *
@@ -247,7 +247,7 @@ ${archiveRows}
 
 - \`PROVENANCE.md\`(本文件)不在挂载面上,也不算进整棵树哈希:树哈希的口径是**模型可见世界的
   哈希**,改一句说明不该改变模型看见的字节。
-- 契约的真源是 \`docs/rules-v2/\`;这里的 \`contract/\` 是它的逐字节副本(运行期不 bind 宿主 checkout)。
+- 契约的真源是 \`docs/rules-v3/\`;这里的 \`contract/\` 是它的逐字节副本(运行期不 bind 宿主 checkout)。
 `;
 };
 
@@ -300,7 +300,7 @@ const main = (): number => {
     writeFileSync(join(rootfsDir, "bin", binary.path), binary.bytes, { mode: 0o755 });
   }
 
-  // ② 契约:真源是 `docs/rules-v2/`,逐字节拷进来(运行期不 bind 宿主 checkout)。
+  // ② 契约:真源是 `docs/rules-v3/`,逐字节拷进来(运行期不 bind 宿主 checkout)。
   for (const file of CONTRACT_FILES) {
     const source = join(repoRoot, CONTRACT_DIR, file);
     const target = join(rootfsDir, "contract", file);

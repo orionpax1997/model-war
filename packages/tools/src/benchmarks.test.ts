@@ -175,7 +175,7 @@ it("C 舱的标签沿用旧一轮的修正:占点(不采集),不是「农民海�
   }
 });
 
-it("说明表里的体积逐个等于磁盘上的字节数,契约版本等于真源包的版本", () => {
+it("说明表里的体积逐个等于磁盘上的字节数,契约版本是真发布过的版本", () => {
   for (const row of tableRows()) {
     const dir = cell(row, "目录").replaceAll("`", "").replace(/\/$/, "");
     expect(BENCHMARK_NAMES).toContain(dir as (typeof BENCHMARK_NAMES)[number]);
@@ -185,10 +185,33 @@ it("说明表里的体积逐个等于磁盘上的字节数,契约版本等于真
     expect(bytesIn(cell(row, "产物体积")), `${dir} 的产物体积与磁盘上的字节数不符`).toBe(
       statSync(benchmarkFile(dir as (typeof BENCHMARK_NAMES)[number], PRODUCT_FILE)).size,
     );
-    expect(cell(row, "契约版本").replaceAll("`", ""), `${dir} 的契约版本与真源包不一致`).toBe(
-      RULESET_VERSION,
-    );
+    // 那一栏记的是**这批读数在哪个规则集下取的**,不是「现在是哪个版本」:字节不会因为版本常量
+    // 改了而变。下限是「它必须是一个真发布过的版本」——写错或写不存在,这条立刻红。
+    const recorded = cell(row, "契约版本").replaceAll("`", "");
+    expect(
+      existsSync(join(BENCHMARK_ROOT, "..", "rulesets", `${recorded}.json`)),
+      `${dir} 的契约版本 \`${recorded}\` 没有对应的 rulesets/${recorded}.json`,
+    ).toBe(true);
   }
+});
+
+it("读数落后于当前版本时,说明里必须留下旧口径的登记(版本一升,这条就红)", () => {
+  // 「换契约版本时基准一律重跑」是 §3 的规则,而重跑要模型在隔离舱里盲写一轮——它不可能
+  // 与版本常量在同一次提交里完成。所以判据不是「版本必须相等」(那会让门禁逼着人改一行数字
+  // 冒充新读数),而是**旧口径必须被写下来**:这一行写着「哪一批读数、哪个版本、当前是哪个版本」。
+  const readme = readFileSync(README, "utf8");
+  const recorded = [
+    ...new Set(tableRows().map((row) => cell(row, "契约版本").replaceAll("`", ""))),
+  ];
+  expect(recorded, "说明表里出现了两个契约版本:一次重跑不该只重写一部分").toHaveLength(1);
+  const [era] = recorded;
+  if (era === RULESET_VERSION) {
+    expect(readme, "读数已是当前版本,说明里却还留着旧口径登记").not.toContain("旧口径登记");
+    return;
+  }
+  expect(readme, `读数取自 ${era},说明里没有那句旧口径登记`).toContain(
+    `**旧口径登记**:这批读数的契约版本是 \`${era}\`,当前版本是 \`${RULESET_VERSION}\``,
+  );
 });
 
 it("说明表带着「不可与旧四舱互比」的口径,以及换契约版本时重跑不保留的规则", () => {

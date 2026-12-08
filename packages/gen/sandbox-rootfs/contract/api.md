@@ -1,10 +1,10 @@
-# rules-v2 API
+# rules-v3 API
 
 > 脚本 API 的签名与语义。机制、结算顺序与确定性约束在 [`rules.md`](./rules.md),两份合起来是
 > 自包含契约(hld §6.1)。
 >
 > 本文件的四组表(API 表与错误码表、常量表、「丢弃 vs 异常」对照表、数值常量表)是**生成物**:
-> 由真源包与 `rulesets/v2.json` 渲染。改表不改这份文档——手改表会被漂移门禁判红。
+> 由真源包与 `rulesets/v3.json` 渲染。改表不改这份文档——手改表会被漂移门禁判红。
 > 其余各节(§1、§2、§4 正文、§6 骨架)是**手写散文**,里面有类型声明块与可运行示例;示例同样受
 > 编译门禁看管。
 
@@ -300,7 +300,7 @@ function loop(): void {
 (`packages/schema/src/script-surface.ts`),每个错误码落在「丢弃」还是「异常」来自后果行
 (`packages/schema/src/script-outcome.ts`)。文档里没有第二份抄本。
 
-<!-- generated:api-v2-api-surface:begin -->
+<!-- generated:api-v3-api-surface:begin -->
 > 本节三张表是**生成物**,勿手改:由 `packages/tools/src/generate/api-surface.ts` 从
 > `packages/schema/src/script-surface.ts`(注入面符号表)与 `packages/schema/src/script-outcome.ts`(后果行)产出。
 > **API 表的「签名」那一栏投影自类型面**
@@ -387,7 +387,7 @@ if (isError(result)) {
 沙箱内即时返回的码只是**反馈**:合法性终裁在结算时按同一套界检查再做一遍,所以拿到一个码
 也不等于这一步一定生效(同一 tick 里单位已经没了、目标已经死了,都可能让一条已提交的意图作废)。
 
-<!-- generated:api-v2-api-surface:end -->
+<!-- generated:api-v3-api-surface:end -->
 
 ## 4. 丢弃 vs 异常
 
@@ -398,7 +398,7 @@ if (isError(result)) {
 「被截断」那一类不只能让你白跑一个 tick,还留得下读数:上一 tick 有没有被截断、用了多少,由 §2.4
 那两个查询答,你据此可以自己降频。
 
-<!-- generated:api-v2-outcome-table:begin -->
+<!-- generated:api-v3-outcome-table:begin -->
 > 本表是**生成物**,勿手改:由 `packages/tools/src/generate/api-surface.ts` 从
 > `packages/schema/src/script-outcome.ts`(后果行)与 `packages/schema/src/script-surface.ts`(错误码名)产出。
 > 改真源后跑 `pnpm run generate`;手改会在下一次生成时被原样覆盖,并被生成物漂移检查
@@ -427,16 +427,16 @@ tick 末存活堆占用 ≥ `memoryTickCeiling`。·截断·与超预算同后�
 但会累计,累计的判罚走 `exceptionTickLimit`(取值见「数值常量表」)。完整的异常披露在
 [`rules.md`](./rules.md) §8。
 
-<!-- generated:api-v2-outcome-table:end -->
+<!-- generated:api-v3-outcome-table:end -->
 
 ## 5. 数值常量表
 
 下面这张表与 [`rules.md`](./rules.md) §10 **逐字节相同**:两份由同一个生成函数产出,改取值时两处一起
 变,没有「一份新一份旧」的中间态。
 
-<!-- generated:api-v2-value-table:begin -->
+<!-- generated:api-v3-value-table:begin -->
 > 本表是**生成物**,勿手改:由 `packages/tools/src/generate/rules-value-table.ts` 从
-> `rulesets/v2.json` 与 `packages/schema/src/ruleset-keys.ts`(键清单)产出。
+> `rulesets/v3.json` 与 `packages/schema/src/ruleset-keys.ts`(键清单)产出。
 > 改真源后跑 `pnpm run generate`;手改会在下一次生成时被原样覆盖,并被生成物漂移检查
 > (`gate:drift`)判红。
 
@@ -465,9 +465,9 @@ tick 末存活堆占用 ≥ `memoryTickCeiling`。·截断·与超预算同后�
 
 兵种·造价·生命·伤害·射程·速度·生产耗时·说明
 `worker`·4·2·0·1·1·2·农民:无攻击能力,全图最脆弱的高价值目标。
-`melee`·8·12·3·1·1·4·近战:性价比标杆。
-`ranged`·12·4·2·2·1·6·远程:阵地输出,贴身即溃。
-`cavalry`·16·6·2·1·2·8·骑兵:价值全部来自速度。
+`melee`·8·14·2·1·1·4·近战:血量/造价全兵种最高,正面抗线的基准。
+`ranged`·8·4·3·3·1·4·远程:伤害/造价全兵种最高,射程超出相邻一格;贴身即溃,必须靠前排掩护。
+`cavalry`·12·10·4·1·2·6·骑兵:速度是其余兵种的两倍且占领推进同样加倍;单体最强但同造价打不过近战。
 
 生产耗时一列按 `⌈造价 × SPAWN_TICKS_COEFFICIENT⌉` **现算**,不是抄进表的第二份取值。
 
@@ -476,7 +476,7 @@ tick 末存活堆占用 ≥ `memoryTickCeiling`。·截断·与超预算同后�
 派生量·公式·值
 内存软阈·`MEMORY_SOFT_THRESHOLD_RATIO × memoryTickCeiling`·419430
 单基地满产烧钱率·`FULL_PRODUCTION_COST_RATE`·2
-<!-- generated:api-v2-value-table:end -->
+<!-- generated:api-v3-value-table:end -->
 
 「未定」的含义、「内存软阈为什么进表不进键清单」与「生产耗时为什么是算出来的」三处分工写在
 [`rules.md`](./rules.md) §10 的表后说明里,不在此复述。

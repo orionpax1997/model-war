@@ -73,7 +73,7 @@ const DEFAULT_CELL: BenchmarkCell = "cell-a-melee-pressure";
 /** 与 `cli-harness.ts` 的 `writeMatchInput` 同一颗种子,样本因此逐次可复现。 */
 const DEFAULT_SEED = 20260101;
 const MAP_NAME = "open-clash";
-const RULESET_VERSION = "v2";
+const RULESET_VERSION = "v3";
 const MODEL_SLOTS = ["alpha", "beta", "gamma", "delta"] as const;
 
 // ── 命令行 ──────────────────────────────────────────────────────────────────

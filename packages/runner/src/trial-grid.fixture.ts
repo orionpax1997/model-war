@@ -6,6 +6,7 @@
  */
 
 import {
+  RULESET_VERSION,
   TRIAL_GRID_MAP_NAMES,
   TRIAL_SPARRING_LADDER,
   type TrialPlan,
@@ -30,7 +31,7 @@ const sparringScripts: readonly TrialPlanScript[] = TRIAL_SPARRING_LADDER.map((i
 /** 生产形状的满网格计划（4 组合 × 2 图 = 8 场，候选四座位各坐两次）。 */
 export const trialGridPlanFixture = (): TrialPlan =>
   buildTrialPlan({
-    ruleset: "v2",
+    ruleset: RULESET_VERSION,
     rulesetSha256: "9".repeat(64),
     sandboxRuntimeHash: "8".repeat(64),
     scripts: sparringScripts,

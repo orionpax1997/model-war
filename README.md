@@ -36,11 +36,11 @@ cp -a <有存档的仓库>/archive/. ./archive/
 | [docs/gdd.md](docs/gdd.md)       | 玩法设计意图、不可从代码推导的约束、规则侧决策记录               |
 | [docs/hld.md](docs/hld.md)       | 架构边界、进程模型、确定性手段、沙箱威胁模型、不可破坏的工程约束 |
 | [docs/adr/](docs/adr/)           | 决策记录(含 [索引](docs/adr/README.md))                          |
-| [docs/rules-v2/](docs/rules-v2/) | **面向模型的契约**(生成物,不手改;取值真源在 `rulesets/`)         |
+| [docs/rules-v3/](docs/rules-v3/) | **面向模型的契约**(生成物,不手改;取值真源在 `rulesets/`)         |
 
-**代码是真源,但契约不是可删的**:`docs/rules-v2/` 是模型唯一能读到的规则输入,相当于公开 API 文档——它由代码、schema 与 `rulesets/` 生成,并由漂移门禁(`pnpm run gate:drift`)保证不漂移。
+**代码是真源,但契约不是可删的**:`docs/rules-v3/` 是模型唯一能读到的规则输入,相当于公开 API 文档——它由代码、schema 与 `rulesets/` 生成,并由漂移门禁(`pnpm run gate:drift`)保证不漂移。
 
-规则与设计的详细层不再由文档各自复述一遍:机制与结算顺序看 `docs/rules-v2/rules.md`,参数取值看 `rulesets/*.json`,数据形状看 `packages/schema`,其余按上面的分工。
+规则与设计的详细层不再由文档各自复述一遍:机制与结算顺序看 `docs/rules-v3/rules.md`,参数取值看 `rulesets/*.json`,数据形状看 `packages/schema`,其余按上面的分工。
 
 ## 仓库地图
 

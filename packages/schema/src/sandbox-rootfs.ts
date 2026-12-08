@@ -12,14 +12,14 @@
  * ── 这个哈希与契约包身份不是同一个数 ──
  * 两边口径同源(`按路径排序 → path\0bytes 串接 → sha256`),但**范围不同**:这里是
  * **整棵 rootfs**(静态 bash + 八个静态 coreutils + `contract/` 四条),契约包身份只算
- * `docs/rules-v2/` 那四条。别把两个数当同一个用:只换 bash 版本时,模型世界的哈希应该变,
+ * `docs/rules-v3/` 那四条。别把两个数当同一个用:只换 bash 版本时,模型世界的哈希应该变,
  * 契约身份不应该变——合成一个数就把两种断代混成一种。
  *
  * ── 为什么是手写常量,而不是「运行时现算」 ──
  * 与 runtime bundle 同一条纪律:判据锚定确切字节,不锚运行目录。改产物后跑
  * `pnpm run build:rootfs` 重算并手写回这里,门禁(`gate:rootfs`)负责证明
  * 两者一致,并顺带证明清单不多不少、`bin/` 里**每一个**都是静态 ELF、`contract/` 与
- * `docs/rules-v2/` 逐字节相同。
+ * `docs/rules-v3/` 逐字节相同。
  *
  * ── 清单与「谁是什么」只在这里写一遍 ──
  * 门禁侧(`packages/tools/src/sandbox-rootfs/`)不另抄「哪些是二进制」:它从本文件的
@@ -72,7 +72,7 @@ export const SANDBOX_ROOTFS_FILES = [
  * 门禁证明「现算 == 这里写的」。它是「模型看见的世界还是不是那份字节」的唯一判据。
  */
 export const SANDBOX_ROOTFS_TREE_HASH =
-  "dd0e53e9601b92a65469e91eb132d200053efc5f00cfe38b9d4a367fd847ca84";
+  "53bd3bcae637582862f2ecdd7770c6328a48123bb08bba130d0cfd917ef0b82b";
 
 /** 被挂载的两个顶层目录:沙箱里的 `/bin` 与 `/contract`。 */
 export const SANDBOX_ROOTFS_BIN_DIR = "bin";

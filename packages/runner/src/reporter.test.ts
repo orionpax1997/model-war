@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
+import { RULESET_VERSION } from "@model-war/schema";
 import type { FailureRecord, ReplayEvent, ReplayLine } from "@model-war/schema";
 import { ReplayReadError } from "@model-war/replay";
 import type { RankedMatch, RankPoints } from "./ranker.js";
@@ -48,7 +49,7 @@ const legacyMetaOf = (model: string): Record<string, unknown> => ({
   protocolRounds: 1,
   prompts: [`prompt ${model}`],
   generationLog: [`generated ${model}`],
-  ruleset: "v2",
+  ruleset: RULESET_VERSION,
   validation: { passed: true, errors: [] },
   tscVersion: "7.0.2",
   scriptSha256: "a".repeat(64),
@@ -106,7 +107,7 @@ const agentMetaOf = (
       attempts: 1,
     }),
   ),
-  ruleset: "v2",
+  ruleset: RULESET_VERSION,
   validation: { passed: true, errors: [] },
   tscVersion: "7.0.2",
   scriptSha256: "a".repeat(64),
@@ -131,7 +132,7 @@ const buildSeasonRoot = (
     join(root, "season.yaml"),
     [
       'masterSeed: "seed-1"',
-      "ruleset: v2",
+      `ruleset: ${RULESET_VERSION}`,
       "seeds: 4",
       "outputDir: runs/fixture",
       "maps:",

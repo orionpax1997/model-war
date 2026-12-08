@@ -68,7 +68,7 @@ hotfix 落到 `main` 后，立刻把各活跃变更流分支 rebase 一遍。
 
 ## Design docs
 
-阅读顺序：docs/vision.md(why)→ docs/gdd.md(玩法意图与约束)→ docs/hld.md(how)。精确规则与参数不在设计文档里，读 `docs/rules-v2/`(面向模型的契约)与 `rulesets/*.json`。
+阅读顺序：docs/vision.md(why)→ docs/gdd.md(玩法意图与约束)→ docs/hld.md(how)。精确规则与参数不在设计文档里，读 `docs/rules-v3/`(面向模型的契约)与 `rulesets/*.json`。
 
 每个事实只有一个家。写或改文档时，先看它归谁：
 
@@ -79,7 +79,7 @@ hotfix 落到 `main` 后，立刻把各活跃变更流分支 rebase 一遍。
 | docs/gdd.md    | 玩法设计意图、不可从代码推导的约束、规则侧决策记录                   | 精确规则与结算顺序、参数取值、工程实现 |
 | docs/hld.md    | 架构与包拓扑、进程模型、确定性手段、沙箱威胁模型、不可破坏的工程约束 | 玩法规则、参数取值、需求条目           |
 | docs/adr/      | 决策记录：问题 / 方案 / 被否方案 / 长期约束 / 重评条件               | 当前实现、当前取值（会过期）           |
-| docs/rules-v2/ | 面向模型的契约（生成物）                                             | 私有实现细节                           |
+| docs/rules-v3/ | 面向模型的契约（生成物）                                             | 私有实现细节                           |
 
 - 参数取值真源是 `rulesets/*.json`;`docs/rules-vN` 的数值表由它生成，文档里不复制取值。
 - **代码是真源，但契约不可删**：`docs/rules-vN/` 是模型唯一能读到的规则输入（相当于公开 API 文档），由代码、schema 与 `rulesets/` 生成，由漂移门禁保证不漂移。

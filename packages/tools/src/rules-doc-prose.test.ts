@@ -147,8 +147,8 @@ it("扫描集含 ADR 整目录与基准说明:例外只能靠形态,不能靠位
   // 四份契约文档一份都不能少(模型真读的就是它们)。
   expect(labels).toContain("docs/rules-v1/rules.md");
   expect(labels).toContain("docs/rules-v1/api.md");
-  expect(labels).toContain("docs/rules-v2/rules.md");
-  expect(labels).toContain("docs/rules-v2/api.md");
+  expect(labels).toContain("docs/rules-v3/rules.md");
+  expect(labels).toContain("docs/rules-v3/api.md");
   expect(labels).toContain("benchmarks/README.md");
   // ADR 是整目录,不是豁免:至少有一份 ADR 进了扫描集。
   expect(labels.some((label) => label.startsWith("docs/adr/"))).toBe(true);

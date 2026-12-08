@@ -97,7 +97,7 @@ export const checkRootfsTree = (repoRoot: string): RootfsCheck => {
     push(staticBinaryFinding(path, staticElfVerdict(bytes)));
   }
 
-  // ④ 契约副本 == 真源(`docs/rules-v2/`)。盘上缺的那份由 ② 报(它是清单的双向比对),
+  // ④ 契约副本 == 真源(`docs/rules-v3/`)。盘上缺的那份由 ② 报(它是清单的双向比对),
   // 这里跳过只是不拿两次同样的红去吵——不是说缺了没关系。
   for (const file of CONTRACT_FILES) {
     const copyPath = `contract/${file}`;

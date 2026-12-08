@@ -367,7 +367,7 @@ export const validateMap = (value: JsonValue): MapValidation => {
 export type RulesetProvenance = {
   /** 取值文件名,例如 `v1.json`。 */
   readonly rulesetFileName: string;
-  /** 规则文档目录名,例如 `rules-v2`。 */
+  /** 规则文档目录名,例如 `rules-v3`。 */
   readonly rulesDocDirName: string;
 };
 
@@ -655,7 +655,7 @@ export type MeasuredArchive = {
 export type MatchInputProvenance = {
   /** 取值文件名,例如 `v1.json`。与 `input.json` 里声明的 `ruleset` 一起构成三处一致的另两处。 */
   readonly rulesetFileName: string;
-  /** 规则文档目录名,例如 `rules-v2`。 */
+  /** 规则文档目录名,例如 `rules-v3`。 */
   readonly rulesDocDirName: string;
   /** 四个座位各自的实测文件哈希,下标即座位号。 */
   readonly measuredArchives: readonly (MeasuredArchive | null)[];

@@ -8,7 +8,7 @@
  * 改骨架得先改散文、再跑 `pnpm run generate`,而模型读到的又是生成的那份。于是「骨架是什么」
  * 这个问题,人得先问工具——一份本该由人维护的示例,成了两份人都不完整拥有的字节。
  *
- * 现在骨架**就是** `docs/rules-v2/examples/minimal.ts`,它自己就是真源;`api.md` §6 只负责
+ * 现在骨架**就是** `docs/rules-v3/examples/minimal.ts`,它自己就是真源;`api.md` §6 只负责
  * 说明它在哪、里面有什么可看。判据随之从「字节相等」变成「指针指对、且不再复述」。
  *
  * ── 三条判据,守三种不同的漂 ──
@@ -34,10 +34,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 /** 真源:面向模型那份 API 文档(当前 active 契约)。 */
-export const SKELETON_API_DOC = "docs/rules-v2/api.md";
+export const SKELETON_API_DOC = "docs/rules-v3/api.md";
 
 /** 骨架的挂载落点。它同时是 `/contract` 四条里的第四条,与 `contract-package.ts` 那份清单一致。 */
-export const SKELETON_ARTIFACT_PATH = "docs/rules-v2/examples/minimal.ts";
+export const SKELETON_ARTIFACT_PATH = "docs/rules-v3/examples/minimal.ts";
 
 /** 它在沙箱里被读到的路径——指针判据要找的就是这个字符串。 */
 export const SKELETON_MOUNT_PATH = "/contract/examples/minimal.ts";

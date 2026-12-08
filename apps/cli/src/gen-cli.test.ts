@@ -286,9 +286,9 @@ const mkRoot = (baseUrl: string, tickLimit: number): string => {
       join(dir, "script.js"),
     );
   }
-  mkdirSync(join(root, "docs", "rules-v2"), { recursive: true });
+  mkdirSync(join(root, "docs", `rules-${RULESET_VERSION}`), { recursive: true });
   // 首条消息只内联目录说明:契约正文(`rules.md` / `api.md`)留在 `/contract`,由模型花步自己读。
-  writeFileSync(join(root, "docs", "rules-v2", "README.md"), CONTRACT_INDEX);
+  writeFileSync(join(root, "docs", `rules-${RULESET_VERSION}`, "README.md"), CONTRACT_INDEX);
   // 首条 user 与 system 的模板:agent 形态下这两份是**必读盘**的输入,缺了不静默降级。
   mkdirSync(join(root, "prompts"), { recursive: true });
   writeFileSync(join(root, "prompts", "agent.md"), AGENT_TEMPLATE);

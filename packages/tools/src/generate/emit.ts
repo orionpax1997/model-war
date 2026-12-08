@@ -84,7 +84,7 @@ export const tableCell = (text: string): string => text.replaceAll("|", "\\|");
  *
  * ── 为什么版式是个参数,而不是直接切成逐行 ──
  *
- * 契约目录里有两份文档:**active** 的那一份(`docs/rules-v2/`)与一份冻结的历史快照
+ * 契约目录里有两份文档:**active** 的那一份(`docs/rules-v3/`)与一份冻结的历史快照
  * (`docs/rules-v1/`,它记的是那一版契约入库时的字节)。生成器同时产出两份的区块,而
  * 「收拢 active 契约」不是「改写历史快照」——后者的价值恰在于它没被改过。所以版式跟着落点走:
  * 只有 active 那份用逐行形态。

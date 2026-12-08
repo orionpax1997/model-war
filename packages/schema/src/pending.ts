@@ -49,7 +49,7 @@ export type PendingShapeId = never;
  *
  * - `match-result`:**已销账**:末行 `result` 的终局原因取值域由
  *   `replay-line.ts` 的 `ReplayOutcomeReason` 与它旁边的 `enum` 定死,名次语义由
- *   `packages/engine/src/processor/outcome.ts` 按 docs/rules-v2/rules.md §7 四条实现,读入端校验由
+ *   `packages/engine/src/processor/outcome.ts` 按 docs/rules-v3/rules.md §7 四条实现,读入端校验由
  *   `apps/cli/src/validator.ts` 的 `validateReplayResultLine` 提供。那四条取值不再有第二个家:
  *   engine 侧是从本包派生的**别名**。
  * - `replay-line`:**已销账**:三行的形状由 `replay-line.ts` 定死

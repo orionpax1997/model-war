@@ -60,7 +60,7 @@ const BENCHMARK_CELLS = [
 ] as const;
 
 const MAP_NAME = "open-clash";
-const RULESET_VERSION = "v2";
+const RULESET_VERSION = "v3";
 const DEFAULT_SEED = 20260101;
 /** 算例赛季规模(N=5/M=3/K=5 → 75 局)。 */
 const DEFAULT_SEASON_MATCHES = 75;

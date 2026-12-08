@@ -396,7 +396,9 @@ it("规则版本错配在装载期被拒,不静默降级", () => {
   // 与真源包导出的常量一致的那一个必须被接受——判据挂在常量上,不是写死字符串。
   expect(validateMap(bad(MINIMAL, { rulesetMin: RULESET_VERSION })).ok).toBe(true);
 
-  const tooNew = reject(bad(MINIMAL, { rulesetMin: "v3" }));
+  // 「比当前高一个版本」由常量推出来,不写死:版本一升,写死的那一个立刻会变成「当前版本被拒」。
+  const tooNewVersion = `v${String(Number(RULESET_VERSION.slice(1)) + 1)}`;
+  const tooNew = reject(bad(MINIMAL, { rulesetMin: tooNewVersion }));
   expect(keywordsOf(tooNew)).toEqual([RULESET_TOO_NEW_KEYWORD]);
   expect(tooNew.machineDiagnostics[0]?.pointer).toBe("/rulesetMin");
 

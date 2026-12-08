@@ -3,12 +3,12 @@
  *
  * ── 契约包是**一个**目录,不是四份互不相干的文件 ──
  *
- * `/contract` 挂进去的四条全部来自 `docs/rules-v2/`:`README.md`(目录说明)、`rules.md`、
+ * `/contract` 挂进去的四条全部来自 `docs/rules-v3/`:`README.md`(目录说明)、`rules.md`、
  * `api.md`、`examples/minimal.ts`(从 `api.md` §6 抽出的骨架)。塌缩成「契约目录就是挂载源」
  * 之后,「模型读到的契约」与「仓库里那份契约」是同一批字节,所以**一份清单就够了**:本文件这份
  * `CONTRACT_FILES`。挂载器、生成链、门禁都读它,不再各存一份。
  *
- * 版本号不在这份清单里:版本住在目录名(`docs/rules-v2/`),它的三处一致判据归
+ * 版本号不在这份清单里:版本住在目录名(`docs/rules-v3/`),它的三处一致判据归
  * `apps/cli/src/validator.ts`。契约包**身份**是整棵树的内容哈希,口径与算法在
  * `contract-tree.ts`(边上的模块),取值是 `@model-war/schema` 的 `CONTRACT_TREE_HASH`(消费方是
  * 生成侧渲染的首条消息末行)。分工的理由写在那里的头注:这里只管「四条叫什么、各在哪」。
@@ -31,7 +31,7 @@
  */
 
 /** 契约目录。它是挂载源,也是版本号的家(三处一致判据归 `apps/cli/src/validator.ts`)。 */
-export const CONTRACT_DIR = "docs/rules-v2";
+export const CONTRACT_DIR = "docs/rules-v3";
 
 /**
  * 挂载的四条,路径相对 `CONTRACT_DIR`。**顺序就是模型该读的顺序**:先看目录说明,再读机制,

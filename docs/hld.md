@@ -4,7 +4,7 @@
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 状态     | 有效                                                                                                                                                             |
 | 本文拥有 | 架构与包拓扑、进程模型、确定性手段、沙箱威胁模型、不可破坏的工程约束                                                                                             |
-| 本文不写 | 玩法规则与设计意图(→ [gdd.md](./gdd.md))、参数取值(→ `rulesets/*.json`)、面向模型的契约(→ [docs/rules-v2/](./rules-v2/))、定位与取舍(→ [vision.md](./vision.md)) |
+| 本文不写 | 玩法规则与设计意图(→ [gdd.md](./gdd.md))、参数取值(→ `rulesets/*.json`)、面向模型的契约(→ [docs/rules-v3/](./rules-v3/))、定位与取舍(→ [vision.md](./vision.md)) |
 
 **本文只保留「读源码读不出来、且不能被改坏」的东西**:包之间的边界、进程隔离、确定性手段、沙箱威胁模型、以及那几条一票否决式的工程约束。逐模块实现说明、数据字段清单、命令清单、耗时读数以代码与 `package.json` 为准。
 
@@ -24,7 +24,7 @@
 
 ```
 ┌─ 离线:脚本生成管线(gen)─────────────────────────────────────────┐
-│  docs/rules-v2/{rules.md,api.md} + models.yaml + prompts/        │
+│  docs/rules-v3/{rules.md,api.md} + models.yaml + prompts/        │
 │        ↓ prompt 组装 → 模型 API(各厂商)→ 脚本 + 模型名           │
 │  编译 + 静态校验(编译器的名字解析 + 静态校验器)                    │
 │        ↓ 通过                                                     │
@@ -63,7 +63,7 @@
 - pnpm workspace(锁 lockfile);拓扑 = `apps/cli` + `packages/{schema,replay,engine,runner,gen,watch,tools}`。
 - **包间类型引用一律走 workspace `exports` 的 `types` 条件 + TypeScript project references(`tsc -b`);全仓库一处不写 `paths` 与 `baseUrl`。** `paths` 会把对方源码并进引用方的 program,`baseUrl` 已被 TypeScript 7 移除。**`tsc -b`(从仓库根)是唯一的类型闸门命令**——`tsc -b --noEmit` 不行(被引用项目不得禁用 emit)。
 - 库包纯 `tsc -b` 产物;两个例外:`tools` 只产 `.d.ts`(运行面是源码,§3.1);VM 内 runtime bundle(入库产物,§4.5)。CLI 用 esbuild 打成单文件。
-- **参赛脚本是单文件 script-mode TS,顶层声明一个 `loop()` 入口,不写 `export` / `import`**(validator 对二者直接报错)。入口签名的形态归契约面 `docs/rules-v2/api.md`;工程侧只留三条约束:单文件、无模块语法、入口名固定为 `loop`。理由:VM 以 `evalCode` 载入脚本模式 JS,带模块语法的产物在**载入期**就取 `SyntaxError`,连执行都进不去。
+- **参赛脚本是单文件 script-mode TS,顶层声明一个 `loop()` 入口,不写 `export` / `import`**(validator 对二者直接报错)。入口签名的形态归契约面 `docs/rules-v3/api.md`;工程侧只留三条约束:单文件、无模块语法、入口名固定为 `loop`。理由:VM 以 `evalCode` 载入脚本模式 JS,带模块语法的产物在**载入期**就取 `SyntaxError`,连执行都进不去。
 
 #### 2.2.3 代码质量:oxc 统一工具链
 
@@ -94,7 +94,7 @@
 
 #### 2.2.6 gen 管线专属依赖(唯一允许联网的包)
 
-- 首条消息与 system 是数据文件(`prompts/agent.md` / `prompts/agent-system.md`),判据文本**不复制**,真源仍是 `docs/rules-v2`。首条消息只内联**目录说明**(`README.md`),契约正文(`rules.md` / `api.md`)与骨架留在 `/contract` 只读挂载点:读契约要花几步,那是模型的策略决策——把五万字正文白送进第一轮,它会跟着只追加的历史一路重发。
+- 首条消息与 system 是数据文件(`prompts/agent.md` / `prompts/agent-system.md`),判据文本**不复制**,真源仍是 `docs/rules-v3`。首条消息只内联**目录说明**(`README.md`),契约正文(`rules.md` / `api.md`)与骨架留在 `/contract` 只读挂载点:读契约要花几步,那是模型的策略决策——把五万字正文白送进第一轮,它会跟着只追加的历史一路重发。
 - 契约读入:每次运行从 `<root>/docs/rules-<RULESET_VERSION>/{rules.md,api.md}` 读盘,不嵌入副本;目录名 / 文件缺失即报错退出。
 - 模型 API 客户端:gen 内定义 `ModelClient` 接口,真实实现 = HTTP 客户端 + **四个端点族分支**(`chat-completions` / `messages` / `responses` / `generate-content`),按**线协议**分族而不是按厂商分,**不引厂商 SDK**。
 - 模型配置(`models.yaml`)只登记本季参赛集;凭证一律走环境变量。**新模型接入只改配置,不改代码**。该文件不入库(`.gitignore`),随赛季变,所以 hld 与 ADR 都不枚举名单、也不写它有几条——查不到名单不是漏了,它的家在本机。
@@ -238,7 +238,7 @@ intent 由 processor 的统一校验裁决:属主正确、参数在界、目标�
 7. loop guard tick 达 tickLimit → 超时,按领土分定名次
 ```
 
-**顺序即规范**:以上顺序与 §4.4 的裁决细则写入 `docs/rules-v2/rules.md`。**任何顺序调整都是规则变更。**
+**顺序即规范**:以上顺序与 §4.4 的裁决细则写入 `docs/rules-v3/rules.md`。**任何顺序调整都是规则变更。**
 
 ### 4.4 移动与碰撞裁决
 
@@ -359,7 +359,7 @@ v0 采用 `quickjs-wasi`(MIT、零第三方依赖),版本**精确锁版**到根 
 
 ### 6.1 契约载体
 
-`docs/rules-v2/` 两份文档:`rules.md`(机制、结算顺序、确定性约束)与 `api.md`(API 签名与语义),**自包含**——模型仅凭它们即可写出能过校验的脚本。二者同时是 gen 管线的 prompt 输入;其表格部分由 `schema` 包与 `rulesets/*.json` 生成(§2.2.5)。契约散文可以修订而**不升版本号**。
+`docs/rules-v3/` 两份文档:`rules.md`(机制、结算顺序、确定性约束)与 `api.md`(API 签名与语义),**自包含**——模型仅凭它们即可写出能过校验的脚本。二者同时是 gen 管线的 prompt 输入;其表格部分由 `schema` 包与 `rulesets/*.json` 生成(§2.2.5)。契约散文可以修订而**不升版本号**。
 
 这个目录同时是生成期沙箱里 `/contract` 的**挂载源**:挂载的四条与目录里的字节一一对应,含一份目录说明与一份从 `api.md` §6 逐字节抽出的最小骨架。**模型读不到代码,所以契约是代码与规则集事实的投影,不是第二套事实**——这是它不可删的理由,也是它必须由生成流程产出、由漂移门禁守着的原因。
 

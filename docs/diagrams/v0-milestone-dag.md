@@ -19,7 +19,7 @@ flowchart LR
 
 | 边界 | 长期入口 |
 |---|---|
-| M1 规则与契约 | [GDD](../gdd.md) 定义设计意图与约束；[规则集](../../rulesets/) 持有参数取值；[面向模型的契约](../rules-v2/) 与 [基准脚本](../../benchmarks/) 承接模型可读性验收 |
+| M1 规则与契约 | [GDD](../gdd.md) 定义设计意图与约束；[规则集](../../rulesets/) 持有参数取值；[面向模型的契约](../rules-v3/) 与 [基准脚本](../../benchmarks/) 承接模型可读性验收 |
 | M2 对局执行与回放 | [engine](../../packages/engine/) 负责确定性结算与沙箱，[replay](../../packages/replay/) 定义回放格式与解析；确定性、预算和复算方案见 [HLD](../hld.md) |
 | M3 脚本生成与冻结 | [gen](../../packages/gen/) 产出参赛脚本存档；生成协议与存档格式见 [HLD](../hld.md) |
 | M4 赛季调度与报告 | [runner](../../packages/runner/) 编排对局、排名与报告；[CLI](../../apps/cli/) 提供命令入口，验收落点见 [HLD §11](../hld.md) |

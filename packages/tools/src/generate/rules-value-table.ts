@@ -46,9 +46,10 @@ import { sectionMarker } from "./section.ts";
 import { tableRow, tableRule, type TableStyle } from "./emit.ts";
 import type { GeneratedArtifact, Section, SectionArtifact } from "./artifact.ts";
 
-/** 取值文件(相对仓库根)。v1 与 v2 各一份,注册表里各挂两件生成物。 */
+/** 取值文件(相对仓库根)。v1 / v2 / v3 各一份,注册表里各挂两件生成物。 */
 const TRUTH_V1_RELATIVE_PATH = "rulesets/v1.json";
 const TRUTH_V2_RELATIVE_PATH = "rulesets/v2.json";
+const TRUTH_V3_RELATIVE_PATH = "rulesets/v3.json";
 
 /** 取值文件的绝对路径。从本文件的位置上溯到仓库根(同生成器与漂移门禁两个入口的算法)。 */
 const truthPathOf = (relative: string): string =>
@@ -289,4 +290,20 @@ export const apiV2ValueTable: GeneratedArtifact = sectionOf(
   "api-v2-value-table",
   "docs/rules-v2/api.md",
   TRUTH_V2_RELATIVE_PATH,
+);
+
+/** v3 机制文档的数值表。落点是 `docs/rules-v3/rules.md` §10,取值自 `rulesets/v3.json`。 */
+export const rulesV3ValueTable: GeneratedArtifact = sectionOf(
+  "rows",
+  "rules-v3-value-table",
+  "docs/rules-v3/rules.md",
+  TRUTH_V3_RELATIVE_PATH,
+);
+
+/** v3 API 文档的数值常量表。**与上面那份逐字节相同**,出自同一个生产函数。 */
+export const apiV3ValueTable: GeneratedArtifact = sectionOf(
+  "rows",
+  "api-v3-value-table",
+  "docs/rules-v3/api.md",
+  TRUTH_V3_RELATIVE_PATH,
 );

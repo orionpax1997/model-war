@@ -99,7 +99,8 @@ const UNDETERMINED_KEYS = RULESET_KEYS.filter(
 );
 
 /**
- * 定稿键的终值,**逐字抄自标定结论**:v1 的值抄自标定环交接单 §1(`resourcePerSite` 是改值后那
+ * 定稿键的终值,**逐字抄自标定结论**:v3 的四条兵种线取自「三兵种各立生态位」那一版;
+ * v1 的值抄自标定环交接单 §1(`resourcePerSite` 是改值后那
  * 一份,不是草案里的旧值);v2 的两条计数键(`eventTickLimit` / `apiCallTickLimit`)取自测试赛季
  * 1320 局的真峰测量(非退化模型的真峰各加余量,退化峰值仍在线上、照拦),其余键沿用 v1。
  * `eventTickLimit` 之后被**赛季三 01 号票**抬高一次:那次改的不是标定结论,而是惩罚机制本身
@@ -107,7 +108,7 @@ const UNDETERMINED_KEYS = RULESET_KEYS.filter(
  * 所以按新规则重给了一个上限。四条兵种线的 `spawnTicks` 与 `⌈cost × α⌉` 一致,下面另有断言逐条对。
  *
  * **这份抄本存在的唯一理由是把「文件里的数 = 交接单的数」变成机器可判的**,取值真源仍是
- * `rulesets/v2.json`;抄本与文件不一致时红的是下面那条断言,而不是一次看不出所以然的失败。
+ * `rulesets/v3.json`;抄本与文件不一致时红的是下面那条断言,而不是一次看不出所以然的失败。
  * 抄本的键集必须**与 `FINAL_KEYS` 完全重合**:八个预算键分批落定稿时,每落一个就得在这里
  * 补上它的终值,否则下面那条断言会以「要一个终值」失败。
  * 类型标注是 `Partial<Ruleset>`:键名拼错、兵种线六个子字段写错或写漏,由 `tsc -b` 先拦一道。
@@ -120,9 +121,10 @@ const FINAL_VALUES: Partial<Ruleset> = {
   carryLimit: 20,
   resourcePerSite: 200,
   worker: { cost: 4, hp: 2, damage: 0, range: 1, speed: 1, spawnTicks: 2 },
-  melee: { cost: 8, hp: 12, damage: 3, range: 1, speed: 1, spawnTicks: 4 },
-  ranged: { cost: 12, hp: 4, damage: 2, range: 2, speed: 1, spawnTicks: 6 },
-  cavalry: { cost: 16, hp: 6, damage: 2, range: 1, speed: 2, spawnTicks: 8 },
+  // v3:三兵种各立生态位(近战买血量、远程买伤害、骑兵买机动与占点)。
+  melee: { cost: 8, hp: 14, damage: 2, range: 1, speed: 1, spawnTicks: 4 },
+  ranged: { cost: 8, hp: 4, damage: 3, range: 3, speed: 1, spawnTicks: 4 },
+  cavalry: { cost: 12, hp: 10, damage: 4, range: 1, speed: 2, spawnTicks: 6 },
   baseScore: 4,
   resourceScore: 1,
   unitCostDivisor: 6,

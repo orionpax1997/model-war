@@ -3,7 +3,7 @@
  *
  * ── 这份文件钉住三件事 ──
  *
- * 1. **名次四条**(`docs/rules-v2/rules.md` §7.3):胜者第 1;存活层排在已淘汰层之前;层内存活者按领土分降序、
+ * 1. **名次四条**(`docs/rules-v3/rules.md` §7.3):胜者第 1;存活层排在已淘汰层之前;层内存活者按领土分降序、
  *    已淘汰者按淘汰时间倒序;仍相同则并列同名次(名次数字按并列人数跳过)。
  * 2. **四段判据与顺序**:淘汰(缺一不算)→ 回归中立 → 全点位 → 捷径兜底(含第四态 all-eliminated)。
  * 3. **两处接线**:淘汰方不再被调用(状态保留)、步 7 写 timeout。
@@ -124,7 +124,7 @@ const capturingSink = (): { readonly lines: string[]; readonly sink: TickSink } 
 const run = (state: GameState) =>
   processTick(state, [idleRunner(), idleRunner(), idleRunner(), idleRunner()], RULESET_VIEW, SINK);
 
-// ── 领土分(docs/rules-v2/rules.md §7 的那条公式)────────────────────────────────────────
+// ── 领土分(docs/rules-v3/rules.md §7 的那条公式)────────────────────────────────────────
 
 it("领土分 = baseScore×基地数 + resourceScore×资源点数 + ⌊Σ存活单位造价 / unitCostDivisor⌋", () => {
   const state = makeState({

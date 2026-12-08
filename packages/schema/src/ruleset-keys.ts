@@ -239,9 +239,9 @@ export const RULESET_KEY_CATALOG = {
     schema: { type: "integer", minimum: 1, description: "单个资源点的总储量(资源)。" },
   },
   worker: unitLine("农民:无攻击能力,全图最脆弱的高价值目标。"),
-  melee: unitLine("近战:性价比标杆。"),
-  ranged: unitLine("远程:阵地输出,贴身即溃。"),
-  cavalry: unitLine("骑兵:价值全部来自速度。"),
+  melee: unitLine("近战:血量/造价全兵种最高,正面抗线的基准。"),
+  ranged: unitLine("远程:伤害/造价全兵种最高,射程超出相邻一格;贴身即溃,必须靠前排掩护。"),
+  cavalry: unitLine("骑兵:速度是其余兵种的两倍且占领推进同样加倍;单体最强但同造价打不过近战。"),
   baseScore: {
     valueType: "integer",
     unit: "score",

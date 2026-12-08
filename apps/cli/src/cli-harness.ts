@@ -31,6 +31,7 @@ import { bundleCli } from "./bundle-cli.js";
 import { main } from "./index.js";
 import {
   QUICKJS_WASI_WASM_PATH,
+  RULESET_VERSION,
   SANDBOX_RUNTIME_ARTIFACT_PATH,
   SANDBOX_RUNTIME_HASH,
 } from "@model-war/schema";
@@ -252,7 +253,7 @@ export const prepareCli = async (): Promise<CliHarness> => {
         protocolRounds: 1,
         prompts: [`prompt ${model}`],
         generationLog: [`generated ${model}`],
-        ruleset: "v2",
+        ruleset: RULESET_VERSION,
         validation: { passed: true, errors: [] },
         tscVersion: "7.0.2",
         scriptSha256: scriptSha,
@@ -277,7 +278,7 @@ export const prepareCli = async (): Promise<CliHarness> => {
       map: "open-clash",
       mapSha256: mapSha,
       seed: 20260101,
-      ruleset: options.tamper === "ruleset" ? "v1" : "v2",
+      ruleset: options.tamper === "ruleset" ? "v1" : RULESET_VERSION,
     };
     const runDir = join(root, "runs", "r1", "matches", "c0");
     mkdirSync(runDir, { recursive: true });
@@ -288,8 +289,10 @@ export const prepareCli = async (): Promise<CliHarness> => {
     writeFileSync(join(root, "maps", "open-clash.json"), mapBytes);
     mkdirSync(join(root, "rulesets"), { recursive: true });
     writeFileSync(
-      join(root, "rulesets", "v2.json"),
-      readFileSync(fileURLToPath(new URL("../../../rulesets/v2.json", import.meta.url))),
+      join(root, "rulesets", `${RULESET_VERSION}.json`),
+      readFileSync(
+        fileURLToPath(new URL(`../../../rulesets/${RULESET_VERSION}.json`, import.meta.url)),
+      ),
     );
 
     // 真沙箱把 runtime bundle 与 wasm 当**安装根下的资源**读(路径真源在 `@model-war/schema`);
@@ -307,7 +310,7 @@ export const prepareCli = async (): Promise<CliHarness> => {
   /**
    * 显式给 `outputDir`,让产物目录名**确定**(默认 `runs/<时间戳>` 不可预测,断言无从下手)。
    * `M=1 × K=4 = 4 ≡ 0 (mod 4)`,四方一名册 → 1 组合 × 1 图 × 4 种子 = 4 局(真沙箱串行)。
-   * `ruleset` 传非 v2 时改掉 alpha 的 `meta.ruleset`,用来钉住「前置拒绝」那条路径。
+   * `ruleset` 传非当前版本时改掉 alpha 的 `meta.ruleset`,用来钉住「前置拒绝」那条路径。
    */
   const writeSeasonRoot: CliHarness["writeSeasonRoot"] = (options = {}) => {
     const inputPath = writeMatchInput(
@@ -324,7 +327,7 @@ export const prepareCli = async (): Promise<CliHarness> => {
       join(root, "season.yaml"),
       [
         'masterSeed: "season-1"',
-        "ruleset: v2",
+        `ruleset: ${RULESET_VERSION}`,
         "seeds: 4",
         "outputDir: runs/season",
         "maps:",

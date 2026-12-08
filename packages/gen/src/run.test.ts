@@ -30,6 +30,8 @@ import { fileURLToPath } from "node:url";
 
 import { afterAll, expect, it } from "vitest";
 
+import { RULESET_VERSION } from "@model-war/schema";
+
 import type { ModelConfig } from "./config.js";
 import { generateAndFreeze, runGeneration } from "./run.js";
 import { preflightFailureMessage } from "./agent/sandbox/index.js";
@@ -56,8 +58,8 @@ const writeRoot = (configText: string): string => {
   );
   mkdirSync(join(root, "rulesets"), { recursive: true });
   writeFileSync(
-    join(root, "rulesets", "v2.json"),
-    readFileSync(join(repoRoot, "rulesets", "v2.json")),
+    join(root, "rulesets", `${RULESET_VERSION}.json`),
+    readFileSync(join(repoRoot, "rulesets", `${RULESET_VERSION}.json`)),
   );
   writeFileSync(join(root, "models.yaml"), configText);
   return root;

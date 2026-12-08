@@ -57,11 +57,11 @@ import {
 /**
  * 契约文档 API 面那一份的相对路径。落点与两行定界标记都按它拼。
  *
- * **两个版本各生成一次**:API 面(注入符号表 + 后果对照表)与规则集取值无关,所以两版的内容同源;
- * 版式不同(v2 逐行、v1 标板表格,见 `emit.ts` 的 `TableStyle`),但两份都得挂在生成物漂移检查上
+ * **三个版本各生成一次**:API 面(注入符号表 + 后果对照表)与规则集取值无关,所以各版的内容同源;
+ * 版式不同(v2 起逐行、v1 标板表格,见 `emit.ts` 的 `TableStyle`),但每一份都得挂在生成物漂移检查上
  * ——模型读到的是当前 active 的那一份,而「只有旧版本被守护」等于让 active 契约的正文回到手抄状态。
  */
-const API_DOCS = ["docs/rules-v2/api.md", "docs/rules-v1/api.md"] as const;
+const API_DOCS = ["docs/rules-v3/api.md", "docs/rules-v2/api.md", "docs/rules-v1/api.md"] as const;
 
 /** 真源路径串。进生成头注释,改了它等于改了入库文档的正文,漂移检查会照出来。 */
 const SYMBOL_TRUTH = "packages/schema/src/script-surface.ts";
@@ -365,24 +365,25 @@ const sectionOf = (
 /**
  * 版本标签 → 那两份文档,连同它们的表版式。
  *
- * v2 是当前 active 契约,用逐行形态;v1 是**冻结的历史快照**,它记的是那一版契约入库时的字节,
- * 所以按原版式(Markdown 标板表格)渲染——收拢 active 契约不是改写历史快照。
+ * v3 是当前 active 契约,用逐行形态;v2 / v1 是**冻结的历史快照**,它们记的是那一版契约入库时的字节,
+ * 所以按各自原版式渲染(v2 逐行、v1 Markdown 标板表格)——收拢 active 契约不是改写历史快照。
  */
 const DOC_VERSIONS = [
-  { tag: "v2", path: API_DOCS[0], style: "rows" },
-  { tag: "v1", path: API_DOCS[1], style: "markdown" },
+  { tag: "v3", path: API_DOCS[0], style: "rows" },
+  { tag: "v2", path: API_DOCS[1], style: "rows" },
+  { tag: "v1", path: API_DOCS[2], style: "markdown" },
 ] as const satisfies readonly {
   readonly tag: string;
   readonly path: string;
   readonly style: TableStyle;
 }[];
 
-/** API 表 / 错误码表 / 常量表(错误码)的 API 面一节。两个版本各一件。 */
+/** API 表 / 错误码表 / 常量表(错误码)的 API 面一节。每个版本各一件。 */
 export const apiSurfaceTables: readonly GeneratedArtifact[] = DOC_VERSIONS.map(
   ({ tag, path, style }) => sectionOf(style, `api-${tag}-api-surface`, path, apiSurfaceContent),
 );
 
-/** 「丢弃 vs 异常」对照表。同一个落点,另一个真源;同样两个版本各一件。 */
+/** 「丢弃 vs 异常」对照表。同一个落点,另一个真源;同样每个版本各一件。 */
 export const apiOutcomeTable: readonly GeneratedArtifact[] = DOC_VERSIONS.map(
   ({ tag, path, style }) => sectionOf(style, `api-${tag}-outcome-table`, path, outcomeTableContent),
 );

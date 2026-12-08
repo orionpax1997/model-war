@@ -13,7 +13,7 @@
  * ── 六条判据(实现在 `rootfs-check.ts`,纯判据在 `rootfs-drift.ts`) ──
  * ① 整棵树哈希 == `SANDBOX_ROOTFS_TREE_HASH`;② 磁盘文件集 == `SANDBOX_ROOTFS_FILES`
  * (多一个少一个都红);③ `bin/` 里**每一份**都是静态 ELF(自解析 ELF,不靠 `ldd` / `file`),
- * 且都可执行;④ `contract/*` 与 `docs/rules-v2/*` 逐字节相同;
+ * 且都可执行;④ `contract/*` 与 `docs/rules-v3/*` 逐字节相同;
  * ⑤ 产物目录顶层只许 `bin/`、`contract/` 与来路说明书;
  * ⑥ `PROVENANCE.md` 的来路表与入库的静态二进制一一对应,且它声称的 sha256 就是盘上那串
  * (它不在挂载面上、也不算进树哈希,所以这条是它唯一会红的地方)。

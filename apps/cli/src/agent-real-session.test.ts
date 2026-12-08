@@ -174,7 +174,7 @@ it("真 bwrap 的一场会话:写出可装载的 v3 档案", { timeout: 180_000 
   expect(meta.steps?.[0]?.exitCode).toBe(0);
   // 契约里的那份骸骨真的被拷到了工作区:这是「沙箱里能 `cp`」的现场证据。
   expect(readFileSync(join(workspaceDir, "script.ts"), "utf8")).toBe(
-    readFileSync(join(repoRoot, "docs/rules-v2/examples/minimal.ts"), "utf8"),
+    readFileSync(join(repoRoot, "docs/rules-v3/examples/minimal.ts"), "utf8"),
   );
   // 第 2 步的 `for … do … done` 整块跑完了:退出码 0,两行 `wc -l` 都在,没有语法错误。
   // 这正是旧实现里报废整场会话的那一格(`bash -c` 拿到半截块 → exit 2)。

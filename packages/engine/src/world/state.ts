@@ -112,7 +112,7 @@ export type Site = {
 export type OutcomeReason = ReplayOutcomeReason;
 
 export type Outcome = {
-  /** rankings[i] = 玩家 i 的名次(1 起,可并列),由 docs/rules-v2/rules.md §7 的排序规则产生。 */
+  /** rankings[i] = 玩家 i 的名次(1 起,可并列),由 docs/rules-v3/rules.md §7 的排序规则产生。 */
   readonly rankings: readonly number[];
   readonly reason: OutcomeReason;
   /** 已淘汰玩家的领土分恒为 0(点位已回归中立、存活单位造价为 0)。 */

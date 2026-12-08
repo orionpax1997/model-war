@@ -115,16 +115,16 @@ describe("六条判据各自两个方向", () => {
   it("④ 逐字节副本:相同没有话说,不同则把两边字节数与真源路径都写出来", () => {
     const same = Buffer.from("x");
     expect(
-      byteCopyFinding("contract/README.md", "docs/rules-v2/README.md", same, same),
+      byteCopyFinding("contract/README.md", "docs/rules-v3/README.md", same, same),
     ).toBeUndefined();
     const finding = byteCopyFinding(
       "contract/README.md",
-      "docs/rules-v2/README.md",
+      "docs/rules-v3/README.md",
       same,
       Buffer.from("yy"),
     );
     expect(finding?.where).toBe("contract/README.md");
-    expect(finding?.detail).toContain("docs/rules-v2/README.md");
+    expect(finding?.detail).toContain("docs/rules-v3/README.md");
     expect(finding?.detail).toContain("1 字节");
     expect(finding?.detail).toContain("2 字节");
   });

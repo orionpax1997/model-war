@@ -1113,10 +1113,10 @@ it("散文禁抄取值门禁挂在 gate:static,且没被挪进按需 / 慢链", 
 // 不存在的路径、往说明里写可写面。
 
 /** 那份生成出来的骨架。它没有生成头注释(必须逐字节等于 §6),所以手改它看起来就像改普通文件。 */
-const SKELETON_FILE = "docs/rules-v2/examples/minimal.ts";
+const SKELETON_FILE = "docs/rules-v3/examples/minimal.ts";
 
 /** 那四条共用的目录说明。它与 `rules.md` / `api.md` 一起逐字内联进首条消息。 */
-const CONTRACT_INDEX_FILE = "docs/rules-v2/README.md";
+const CONTRACT_INDEX_FILE = "docs/rules-v3/README.md";
 
 /** 契约包身份的入库常量。它的书写真源是那四条的字节,门禁证明「现算 == 入库」。 */
 const CONTRACT_IDENTITY_FILE = "packages/schema/src/contract-identity.ts";

@@ -9,7 +9,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import type { MatchObservationLine, Ruleset } from "@model-war/schema";
+import { RULESET_VERSION, type MatchObservationLine, type Ruleset } from "@model-war/schema";
 import { validateObservationLine } from "./validator.js";
 import { prepareCli, type CliHarness } from "./cli-harness.js";
 
@@ -100,7 +100,7 @@ it.each([
   ({ script, patch, categories }) => {
     const inputPath = cli.writeMatchInput({ script });
     const root = inputPath.slice(0, inputPath.indexOf("/runs/"));
-    const rulesetPath = join(root, "rulesets", "v2.json");
+    const rulesetPath = join(root, "rulesets", `${RULESET_VERSION}.json`);
     const ruleset = { ...JSON.parse(readFileSync(rulesetPath, "utf8")), ...patch } as Ruleset;
     writeFileSync(rulesetPath, JSON.stringify(ruleset));
     const matched = cli.run(["match", inputPath, "--root", root]);

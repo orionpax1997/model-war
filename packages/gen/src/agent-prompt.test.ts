@@ -151,7 +151,9 @@ it("末行是身份:`contract: <版本号> tree=sha256:<hex>`,两半都取真源
   expect(lastLine(prompt().user)).toBe(
     `contract: ${RULESET_VERSION} tree=sha256:${CONTRACT_TREE_HASH}`,
   );
-  expect(lastLine(prompt().user)).toMatch(/^contract: v2 tree=sha256:[0-9a-f]{64}$/);
+  expect(lastLine(prompt().user)).toMatch(
+    new RegExp(`^contract: ${RULESET_VERSION} tree=sha256:[0-9a-f]{64}$`),
+  );
 });
 
 it("首条消息只带目录说明:契约正文与骨架都不在里头", () => {

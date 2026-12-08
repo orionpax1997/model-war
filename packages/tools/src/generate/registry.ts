@@ -33,8 +33,10 @@ import { builtinGlobalsAllowlist } from "./builtin-globals.ts";
 import type { GeneratedArtifact } from "./artifact.ts";
 import {
   apiV2ValueTable,
+  apiV3ValueTable,
   apiValueTable,
   rulesV2ValueTable,
+  rulesV3ValueTable,
   rulesValueTable,
 } from "./rules-value-table.ts";
 import { scriptSurfaceNames } from "./script-surface.ts";
@@ -48,10 +50,10 @@ import { scriptSurfaceNames } from "./script-surface.ts";
  * 第三、四行是同一份内容的两处落点(机制文档与 API 文档各挂一份),不是一个键名的两个版本:
  * 内容由一个生产函数产出,两处逐字节相同,改真源时两处一起变。
  *
- * 最后四行挂在 API 文档的不同小节、读两个不同的真源(注入面符号表 / 后果行),分成两件而不是
+ * 最后四行挂在 API 文档的不同小节、读两个不同的真源(注入面符号表 / 后果行),分成几件而不是
  * 合成一整块:漂移的报告要能指认是哪一句判据下的那一段漂了,合成一块就分不出来了。它们各自
- * 展开成当前 active 契约与历史快照两份(v2 / v1):API 面与规则集取值无关,内容逐字节相同,
- * 但两份都必须被漂移检查覆盖——模型读的是 active 那一份。
+ * 展开成当前 active 契约与历史快照两份(v3 / v2 / v1):API 面与规则集取值无关,内容逐字节相同,
+ * 但每一份都必须被漂移检查覆盖——模型读的是 active 那一份。
  *
  * ── 骨架**不在**这张表里 ──
  *
@@ -59,7 +61,7 @@ import { scriptSurfaceNames } from "./script-surface.ts";
  * 那条路已经撤掉。骨架存两份(文档 §6 一份、`.ts` 一份)、靠「逐字节相等」把两份钉住,代价是
  * **改骨架得先改散文再跑生成**,而模型读的又是生成的那份——「哪份才算真源」被推给了工具。
  *
- * 现在骨架**就是** `docs/rules-v2/examples/minimal.ts`:它自己就是真源,`api.md` §6 只指向它、
+ * 现在骨架**就是** `docs/rules-v3/examples/minimal.ts`:它自己就是真源,`api.md` §6 只指向它、
  * 不复述它的字节。它因此重新成为一份**人手写、被门禁编译**的文件,而不是生成物。
  */
 export const GENERATED_ARTIFACTS: readonly GeneratedArtifact[] = [
@@ -69,6 +71,8 @@ export const GENERATED_ARTIFACTS: readonly GeneratedArtifact[] = [
   apiValueTable,
   rulesV2ValueTable,
   apiV2ValueTable,
+  rulesV3ValueTable,
+  apiV3ValueTable,
   ...apiSurfaceTables,
   ...apiOutcomeTable,
 ];
