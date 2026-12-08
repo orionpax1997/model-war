@@ -108,7 +108,10 @@ const signatureCell = (entry: InjectedApiSymbolEntry, surface: ScriptApiDeclarat
  */
 const FUNCTION_GROUPS: readonly { readonly kind: InjectedApiSymbolKind; readonly title: string }[] =
   [
-    { kind: "query", title: "**查询函数**——只读本 tick 的快照副本,不改引擎状态。" },
+    {
+      kind: "query",
+      title: "**查询函数**——只读本 tick 的快照副本或上一 tick 的预算读数,不改引擎状态。",
+    },
     { kind: "action", title: "**动作函数**——收集一条意图 + 参数界检查,不直写引擎。" },
     {
       kind: "seat",
@@ -304,8 +307,8 @@ const apiSurfaceContent = (style: TableStyle): string => {
   );
 };
 
-/** 两类后果的措辞。类只有这两档,顺序由这份清单定,不由对象的键序定。 */
-const OUTCOME_CLASS_ORDER: readonly ScriptOutcomeKind[] = ["discard", "exception"];
+/** 三档后果的措辞。类只有这三档,顺序由这份清单定,不由对象的键序定。 */
+const OUTCOME_CLASS_ORDER: readonly ScriptOutcomeKind[] = ["discard", "truncate", "exception"];
 
 /** 对照表那一段:先给两类后果的共性措辞,再给逐行情形。 */
 const outcomeTableContent = (style: TableStyle): string =>
@@ -315,7 +318,7 @@ const outcomeTableContent = (style: TableStyle): string =>
     "> 改真源后跑 `pnpm run generate`;手改会在下一次生成时被原样覆盖,并被生成物漂移检查",
     "> (`gate:drift`)判红。",
     "",
-    "**两类后果**",
+    "**三档后果**——丢的范围与计不计数两个维度组合出的三种,没有第四种:",
     "",
     row(style, ["类", "丢的是什么", "累计"]),
     ...tableRule(style, 3),
@@ -341,8 +344,9 @@ const outcomeTableContent = (style: TableStyle): string =>
       ]);
     }),
     "",
-    "一句话记法:写错参数最多丢一条,写崩 `loop()` 才丢整 tick;累计的判罚走 `exceptionTickLimit`",
-    "(取值见「数值常量表」),完整的异常披露在 [`rules.md`](./rules.md) §8。",
+    "一句话记法:写错参数最多丢一条;算不完只丢这一 tick(不判负);写崩 `loop()` 也丢整 tick,",
+    "但会累计,累计的判罚走 `exceptionTickLimit`(取值见「数值常量表」)。完整的异常披露在",
+    "[`rules.md`](./rules.md) §8。",
     "",
   ].join("\n") + "\n";
 

@@ -42,28 +42,47 @@ export const HOST_BRIDGE_DRAIN_INTENTS = `${HOST_BRIDGE_PREFIX}drainIntents`;
 export type RunnerKind = "stub" | "quickjs";
 
 /**
+ * 「计异常」那条轨的名字:只有「`loop()` 抛出、且脚本没吞掉」这一条。
+ *
+ * ── 为什么它住在这里,而不在 `quickjs.ts` ──
+ *
+ * 「哪条轨会累加 `exceptionTicks`」是**引擎裁决**的事实(步 0 按它分轨),不是某个执行器的
+ * 实现细节:桩执行器也会交回同形的 `tripped` 观测,所以判据不能只对真沙箱成立。它留在缝上
+ * (`runner/index.ts`),真执行器与探针都从这一处取名字,不会各写一份字面量。
+ *
+ * ── 为什么只有这一条 ──
+ *
+ * 三条预算键(事件 / API / 内存判罚线)触限的后果只有一件:**作废该席位本 tick 的意图**
+ * (单位原地待命),不计异常、不推向判负——「脚本算得慢」与「脚本崩了」是两件事。判负只留给
+ * 这一条轨:它没有可标定的上限(不是规则集键),任一未被吞掉的异常本身即已达阈。
+ */
+export const UNCAUGHT_EXCEPTION_TRACK = "uncaughtException";
+
+/**
  * 观测种类:预算裁决的计量全在执行器侧(计数器住宿主闭包、内存读数要强制回收后取),
  * 而状态写入必须走引擎的 `apply()` 唯一写入口。于是观测只能搭**那一次返回载荷**回来,
  * 由种类分成三条去向:
  *
- * - `tripped`:某条轨已触限——由步 0 落成状态变更(累加 `exceptionTicks`)。判据由执行器算好,
- *   引擎**不做裁决**。阈值判定与淘汰不在引擎这一侧。轨名通常是预算键名;`loop()` 抛异常那条轨没有
- *   预算键(轨名常量见 `quickjs.ts` 的 `UNCAUGHT_EXCEPTION_TRACK`)。
+ * - `tripped`:某条轨已触限——判据由执行器算好,引擎**不做裁决**。阈值判定与淘汰不在引擎这一侧。
+ *   步 0 按轨名分两条路:轨名是 `UNCAUGHT_EXCEPTION_TRACK` 的才落成状态变更(累加
+ *   `exceptionTicks`),三条预算键(事件 / API / 内存判罚线)触限只作废该席位本 tick 的意图
+ *   (本 tick 的 intents 已在执行器侧置空),不计异常、不判负。
  * - `wall-clock-soft`:墙钟软限观测,只披露不判罚——转发给观测出口。
  * - `memory-pressure`:内存压力观测,只披露不判罚——转发给观测出口。
  *
  * 只披露的那两类取值域由真源包 `ObservationLineKind` 定死(观测行的 `kind` 枚举同源),这样
- * 「引擎上报什么」与「观测文件收什么」不可能各写一份。`tripped` 的计数进状态，安全详情走 sidecar。
+ * 「引擎上报什么」与「观测文件收什么」不可能各写一份。`tripped` 的安全详情走 sidecar;
+ * 其中只有未捕获异常那一档累加 `exceptionTicks`,三条预算键那一档只作废本 tick 的意图。
  */
 export type ObservationKind = "tripped" | ObservationLineKind;
 
 /**
  * 一条观测:种类 + 轨名 + 观测值 + 上限值。
  *
- * `track` 是触发它的那条轨的名字(如 `eventTickLimit`),用来读数与定位——`loop()` 抛异常那条轨
- * 不是预算键,但仍按同一个 `tripped` 契约交给唯一写入口。`value` 是观测读数,
- * `limit` 是当时那条轨的上限。引擎在这条载荷上不做裁决:它只把 `tripped` 交给唯一写入口、
- * 把另外两类原样转发。
+ * `track` 是触发它的那条轨的名字(如 `eventTickLimit`),用来读数与定位——也是步 0 分轨的判据:
+ * `UNCAUGHT_EXCEPTION_TRACK` 计异常,其余只截断。`value` 是观测读数,
+ * `limit` 是当时那条轨的上限。引擎在**执行器交回的这条载荷上**不做裁决:阈值判定在执行器侧;
+ * 步 0 只按轨名把 `tripped` 交给唯一写入口或置空意图,把另外两类原样转发。
  */
 export type Observation = {
   readonly kind: ObservationKind;
@@ -91,7 +110,7 @@ export type ActionTickFacts = {
  * 也会带一条观测,于是「有观测」不再意味着「有事情」。
  *
  * 所以这是**另一条通道**,与观测并列而不相交:它只披露,不参与任何判据
- * (`verdictOfTrips` 的零容忍规则一个字不改)。语义上与 `wall-clock-soft` /
+ * (试跑侧的 `verdictOfTrips` 读的是 `tripped` 观测,不读它)。语义上与 `wall-clock-soft` /
  * `memory-pressure` 同类(只披露),但**载体**不同:那两条是「发生了某个可报告的事实」,
  * 它回答的是「用了多少」。
  *
@@ -187,6 +206,34 @@ export type ObservationSink = {
 };
 
 /**
+ * 上一 tick 的预算读数:**随下一 tick 的快照一起交进 guest** 的那一份。
+ *
+ * ── 为什么搭 `setSnapshot` 而不新开一次桥或一个方法 ──
+ *
+ * 脚本要在 `loop()` 里读到它,而 `loop()` 之前宿主与 guest 之间只有这一次调用(hld §4.5)。
+ * 新开一条「取读数」的桥会多一次跨边界调用、且把「哪一 tick 的读数」变成一件靠调用时机隐式
+ * 成立的事;搭在同一份载荷上,「这一 tick 的 `loop()` 读到的是上一 tick 的读数」由**载体**
+ * 保证,不由纪律保证。桥的**个数**没变(仍是那两个),变的是回来那一份载荷的栏数。
+ *
+ * ── 两栏为什么一栏由引擎给、一栏由执行器填 ──
+ *
+ * `truncated` 是**引擎裁决**的事实(步 0 按轨名分轨、落进状态的 `truncatedAtTick`),执行器
+ * 不该自己再判一次;`events` 是**执行器量到**的读数(事件计数器住宿主闭包,外面拿不到),
+ * 引擎不该替它填。所以两栏在同一条载荷上,来源各一处。
+ *
+ * ── 缺席 ≠ 零 ──
+ *
+ * `lastTick` 缺席 = 这是第 0 tick,还没有上一 tick;`events` 缺席 = 那一 tick 没量到事件计数
+ * (本轨未启用)。补 0 会把「没量」写成「用了 0」——与 `PeakUsage` 同一条纪律。
+ */
+export type LastTickBudget = {
+  /** 上一 tick 该席位的**全部**意图是否被一条预算轨(事件 / API 调用 / 内存判罚线)作废。 */
+  readonly truncated: boolean;
+  /** 上一 tick 的控制流事件计数读数与那条轨的上限。缺席 = 本轨未启用,那一 tick 没有读数。 */
+  readonly events?: { readonly used: number; readonly limit: number };
+};
+
+/**
  * 一个座位的一个执行器。**这就是缝的全部**:两个方法,中间没有任何表示。
  *
  * 两个方法的签名就是 hld §4.5 那两次桥调用的签名,不多一栏(没有 `load` / `dispose` / `turn`)。
@@ -194,8 +241,13 @@ export type ObservationSink = {
  * 「这一步该不该调它」要由调用方记着的地方。建 VM 与释放归组装层,缝上不持生命周期。
  */
 export type SeatRunner = {
-  /** 把这一 tick 的只读快照交给执行器。快照下 tick 全部作废,对象身份不跨 tick 保证。 */
-  readonly setSnapshot: (snapshot: Snapshot) => void;
+  /**
+   * 把这一 tick 的只读快照交给执行器。快照下 tick 全部作废,对象身份不跨 tick 保证。
+   *
+   * `lastTick` 是与快照同一次交进去的上一 tick 预算读数(见 `LastTickBudget`)。**可选**:桩执行器
+   * 与单 tick 探针没有这条事实,缺席即「上一 tick 没被截断、也没有读数」——那是第 0 tick 的形态。
+   */
+  readonly setSnapshot: (snapshot: Snapshot, lastTick?: LastTickBudget) => void;
   /**
    * 交回这一 tick 的 intents 与观测。**空数组也是一种合法交回**(这一 tick 什么都不做)。
    * 观测搭同一次载荷回来,不另开一条查询方法(理由见 `ObservationKind` 的注释)。

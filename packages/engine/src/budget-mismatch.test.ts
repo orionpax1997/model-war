@@ -156,6 +156,7 @@ const makeState = (): GameState => ({
   eliminatedAtTick: [null, null, null, null],
   firstContactTick: null,
   economyDeadAtTick: [null, null, null, null],
+  truncatedAtTick: [null, null, null, null],
 });
 
 /** 三份基准脚本的目录名。 */
@@ -704,3 +705,181 @@ it("墙钟硬超时只作废整场:不产 tripped 观测、不累加异常、不
     dispose();
   }
 }, 180_000);
+
+// ── 超预算不是死刑:停摆 vs 崩溃 ────────────────────────────────────────────────
+//
+// 本节是那对后果的**整场**读数面(前几节逐 tick 看 `exceptionTicks`,这里看终局):
+//
+// - 每 tick 都跑爆事件预算的座位**不会被判负**——它在场上待满整场、计数恒 0,名次由战况决定;
+// - 每 tick 都抛未捕获异常的座位仍然三振出局——判负这条线没有软化,只是换了计数来源;
+// - 「前若干 tick 正常、之后跑爆预算」与「之后什么都不做」的终局**逐字段相同**:超限次数不参与排名。
+
+/** 座位 0 是本节被观察的那一份;其余三席要么什么都不做(桩),要么跑指定的基准脚本。 */
+const runSeat0Scenario = async (options: {
+  readonly scriptCode: string;
+  /** `null` = 三席都挂什么都不做的桩;否则按三个基准 cell 各起一个真执行器。 */
+  readonly opponents: readonly [string, string, string] | null;
+  readonly budget?: BudgetConfig;
+}): Promise<{
+  readonly status: string;
+  readonly finalState?: GameState;
+  readonly result?: { readonly rankings: readonly number[]; readonly reason: string };
+  readonly trips: readonly Observation[];
+  readonly tickCount: number;
+}> => {
+  const map = JSON.parse(readFileSync(`${root}maps/open-clash.json`, "utf8")) as MapDefinition;
+  const players = [0, 1, 2, 3].map((seat) => ({
+    model: seat === 0 ? "probe" : "opponent",
+    archiveRef: `probe/${String(seat)}`,
+    seat: seat as PlayerIndex,
+  }));
+  const budget = options.budget ?? BUDGET;
+  const trips: Observation[] = [];
+  /** 只看座位 0 的 `tripped`:本节的判据全部关于它。 */
+  const recording = (runner: SeatRunner): SeatRunner => ({
+    setSnapshot: runner.setSnapshot,
+    drainIntents: () => {
+      const output = runner.drainIntents();
+      for (const observation of output.observations) {
+        if (observation.kind === "tripped") {
+          trips.push(observation);
+        }
+      }
+      return output;
+    },
+  });
+  const opponents = options.opponents;
+  const idle = stubRunner(() => []);
+  const handles =
+    opponents === null
+      ? []
+      : await Promise.all(
+          opponents.map((cell, index) =>
+            createQuickJsRunner({
+              wasm: wasmModule,
+              runtimeCode,
+              scriptCode: readFileSync(`${root}benchmarks/${cell}/script.js`, "utf8"),
+              seat: (index + 1) as PlayerIndex,
+              ...(budget.eventTickLimit === undefined
+                ? {}
+                : { eventTickLimit: budget.eventTickLimit }),
+              ...(budget.apiCallTickLimit === undefined
+                ? {}
+                : { apiCallTickLimit: budget.apiCallTickLimit }),
+            }),
+          ),
+        );
+  const { runner, dispose } = await createQuickJsRunner({
+    wasm: wasmModule,
+    runtimeCode,
+    scriptCode: options.scriptCode,
+    seat: 0,
+    ...(budget.eventTickLimit === undefined ? {} : { eventTickLimit: budget.eventTickLimit }),
+    ...(budget.apiCallTickLimit === undefined ? {} : { apiCallTickLimit: budget.apiCallTickLimit }),
+  });
+  try {
+    const result = runMatch({
+      ruleset: RULESET,
+      map,
+      seed: SEED,
+      head,
+      players,
+      runners: [
+        recording(runner),
+        ...handles.map((handle) => handle.runner),
+        ...[idle, idle, idle].slice(handles.length),
+      ],
+      budget,
+      sink: { write: () => {} },
+    });
+    return result.status === "completed"
+      ? {
+          status: result.status,
+          finalState: result.finalState,
+          result: { rankings: result.result.rankings, reason: result.result.reason },
+          trips,
+          tickCount: result.tickCount,
+        }
+      : { status: result.status, trips, tickCount: 0 };
+  } finally {
+    dispose();
+    for (const handle of handles) {
+      handle.dispose();
+    }
+  }
+};
+
+it("每 tick 都跑爆事件预算的座位不被判负:整场都活着、计数恒 0、终局不是它被淘汰", async () => {
+  const ran = await runSeat0Scenario({ scriptCode: EVENT_SPIN_PROBE_SCRIPT, opponents: null });
+  expect(ran.status).toBe("completed");
+  // 它一次都没被计异常——同一份脚本在改判据之前,第三个 tick 就被判负出局了。
+  expect(ran.finalState?.players[0]?.exceptionTicks).toBe(0);
+  expect(ran.finalState?.players[0]?.alive).toBe(true);
+  expect(ran.finalState?.eliminatedAtTick[0]).toBeNull();
+  // 触限确实发生了对局全程(否则这条用例是空断言):每 tick 一条。
+  expect(ran.trips.length).toBeGreaterThan(0);
+  expect(ran.trips.every((trip) => trip.track === EVENT_TRACK)).toBe(true);
+  // 终局是超时收官(没人打赢),不是「异常出局」。
+  expect(ran.result?.reason).toBe("timeout");
+}, 180_000);
+
+it("每 tick 都抛未捕获异常的座位仍三振出局:判负这条线没软化,只是换了计数来源", async () => {
+  const ran = await runSeat0Scenario({
+    scriptCode: 'function loop() { throw new Error("every-tick"); }',
+    opponents: null,
+  });
+  expect(ran.status).toBe("completed");
+  expect(ran.finalState?.players[0]?.exceptionTicks).toBe(
+    required(BUDGET.exceptionTickLimit, "exceptionTickLimit"),
+  );
+  expect(ran.finalState?.players[0]?.alive).toBe(false);
+  // 判负发生在**第几次崩溃**那一 tick 上(0 起算):上限取自规则集,不在这里写字面量。
+  expect(ran.finalState?.eliminatedAtTick[0]).toBe(
+    required(BUDGET.exceptionTickLimit, "exceptionTickLimit") - 1,
+  );
+  expect(new Set(ran.trips.map((trip) => trip.track))).toEqual(new Set(["uncaughtException"]));
+}, 180_000);
+
+it("「前若干 tick 正常、之后跑爆预算」与「之后什么都不做」的终局逐字段相同:超限次数不参与排名", async () => {
+  // 两份脚本在前 10 个 tick 交出**同一笔**意图(读一次 tick、把农民往右挪一格),之后一份死循环、
+  // 一份直接 return。抛掉的开局完全相同,差别只在「后面那些 tick 的意图有没有被作废」——而两种
+  // 写法的有效意图都是零。于是终局(名次、原因、淘汰时刻)必须逐字段相同。
+  const NORMAL_TICKS = 10;
+  // 开局:每 tick 在自己的空产线上下一单农民(一条合法的单位意图,不越预算)。10 个 tick 之后
+  // 两份脚本分道扬镳:一份死循环(每 tick 都跑爆事件预算),另一份直接 return(什么都不做)。
+  const opening = [
+    `var acted = 0;`,
+    `function loop() {`,
+    `  var me = getMyIndex();`,
+    `  if (acted < ${String(NORMAL_TICKS)}) {`,
+    `    acted += 1;`,
+    `    var sites = getObjectsByType("site");`,
+    `    for (var i = 0; i < sites.length; i += 1) {`,
+    `      var site = sites[i];`,
+    `      if (site.owner === me && site.kind === "base" && site.producing === null) {`,
+    `        spawnUnit(site.id, "worker");`,
+    `      }`,
+    `    }`,
+    `    return;`,
+    `  }`,
+  ];
+  const spinning = [...opening, "  for (;;) {}", "}"].join("\n");
+  // 对照组:「之后什么都不做」——同一段开局,之后直接 return。
+  const quiet = [...opening, "  return;", "}"].join("\n");
+  const opponents = CELLS;
+  const blown = await runSeat0Scenario({ scriptCode: spinning, opponents });
+  const idle = await runSeat0Scenario({ scriptCode: quiet, opponents });
+  expect(blown.status).toBe("completed");
+  expect(idle.status).toBe("completed");
+  // ① 跑爆预算那一版真的跑爆了(否则这条用例是空断言)。
+  expect(blown.trips.length).toBeGreaterThan(0);
+  expect(idle.trips).toHaveLength(0);
+  // ② 它一次都没被计异常,也没被这一场判负。
+  expect(blown.finalState?.players[0]?.exceptionTicks).toBe(0);
+  expect(blown.finalState?.eliminatedAtTick[0]).toBe(idle.finalState?.eliminatedAtTick[0]);
+  // ③ 名次、终局原因、逐席位存活情况三项逐字段相同 —— 名次由战况决定,不由超限次数决定。
+  expect(blown.result).toEqual(idle.result);
+  expect(blown.finalState?.players.map((player) => player.alive)).toEqual(
+    idle.finalState?.players.map((player) => player.alive),
+  );
+}, 300_000);

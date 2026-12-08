@@ -140,6 +140,7 @@ const makeState = (
   firstContactTick: 0,
   // 四席都没有「economy-dead 事件已发」的记录;若有用例需要，单独传。
   economyDeadAtTick: [null, null, null, null],
+  truncatedAtTick: [null, null, null, null],
 });
 
 /**

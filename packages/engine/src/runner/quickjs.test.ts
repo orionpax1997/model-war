@@ -25,13 +25,16 @@ import { processTick } from "../processor/index.js";
 import { loadRuleset } from "../ruleset-loader/index.js";
 import { stubRunner } from "./stub.js";
 import type { GameState, PlayerIndex, Site, Snapshot, Terrain } from "../world/state.js";
-import { HOST_BRIDGE_DRAIN_INTENTS, HOST_BRIDGE_SET_SNAPSHOT } from "./index.js";
+import {
+  HOST_BRIDGE_DRAIN_INTENTS,
+  HOST_BRIDGE_SET_SNAPSHOT,
+  UNCAUGHT_EXCEPTION_TRACK,
+} from "./index.js";
 import {
   API_CALL_TRACK,
   EVENT_TRACK,
   INTERRUPT_EVENT_GRANULARITY,
   MEMORY_TRACK,
-  UNCAUGHT_EXCEPTION_TRACK,
   WALL_CLOCK_SAMPLE_INTERVAL,
   WALL_CLOCK_TRACK,
   WASI_CLOCK_MS,
@@ -1105,7 +1108,7 @@ it("硬超时未触发时不置故障位,只有真的过了硬限才作废", asy
   expect(output.intents).toHaveLength(1);
 });
 
-it("超限只作废该座位本 tick 的意图:其余三方照常结算、引擎不受影响", async () => {
+it("超限只作废该座位本 tick 的意图(不计异常):其余三方照常结算、引擎不受影响", async () => {
   // 座位 0 是 API 轰炸的真执行器;座位 1 是普通桩,替一个存在的单位下一笔 move。
   const seeker = await createQuickJsRunner({
     wasm: wasmModule,
@@ -1126,21 +1129,62 @@ it("超限只作废该座位本 tick 的意图:其余三方照常结算、引擎
       loadRuleset(RULESET),
       { write: () => {} },
     );
-    // 座位 0 累加一次异常;座位 1 的单位照常移动——超限不污染其他三方与引擎。
-    expect(result.state.players.map((player) => player.exceptionTicks)).toEqual([1, 0, 0, 0]);
+    // 座位 0 的意图被作废但这个 tick **不计异常**(超预算不是死刑);座位 1 的单位照常移动
+    // ——超限不污染其他三方与引擎。
+    expect(result.state.players.map((player) => player.exceptionTicks)).toEqual([0, 0, 0, 0]);
     expect(result.state.units.find((unit) => unit.id === 50)?.x).toBe(4);
   } finally {
     seeker.dispose();
   }
 });
 
-it("反复失控不能靠计数重置逃逸:exceptionTicks 跨 tick 单调不减,达上限即出局、点位回归中立", async () => {
+it("每 tick 跑爆事件预算不会被判负:连超三 tick 仍存活、计数恒 0、点位不回归中立", async () => {
+  // 这一条是「超预算不是死刑」的地基用例:同一份死循环脚本、同一组阈值,改判据之前它在第三个
+  // tick 就被判负出局(旧用例断言的正是那条),现在它只是每 tick 白跑一次。
   const { runner, dispose } = await createQuickJsRunner({
     wasm: wasmModule,
     runtimeCode,
     scriptCode: EVENT_SPIN_SCRIPT,
     seat: 0,
     eventTickLimit: 10 * INTERRUPT_EVENT_GRANULARITY,
+  });
+  try {
+    const idle = stubRunner(() => []);
+    const budget = { exceptionTickLimit: 2 };
+    const readings: number[][] = [];
+    let state = makeState();
+    for (let i = 0; i < 3; i++) {
+      state = processTick(
+        state,
+        [runner, idle, idle, idle],
+        loadRuleset(RULESET),
+        { write: () => {} },
+        undefined,
+        budget,
+      ).state;
+      readings.push(state.players.map((player) => player.exceptionTicks));
+    }
+    // 三条 tick 全都没往计数里添数:超限的后果只是那一 tick 的意图作废。
+    expect(readings).toEqual([
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+    ]);
+    // 仍在场上,名下基地仍是自己的(判负会把点位回归中立)。
+    expect(state.players[0]?.alive).toBe(true);
+    expect(state.sites.find((site) => site.id === 900)?.owner).toBe(0);
+  } finally {
+    dispose();
+  }
+});
+
+it("每 tick 抛未捕获异常仍会判负:exceptionTicks 跨 tick 单调不减,达上限即出局、点位回归中立", async () => {
+  // 「反复失控不能靠计数重置逃逸」这条不变量还在,只是它现在只对**未捕获异常**那条轨成立。
+  const { runner, dispose } = await createQuickJsRunner({
+    wasm: wasmModule,
+    runtimeCode,
+    scriptCode: 'function loop() { throw new Error("every-tick"); }',
+    seat: 0,
   });
   try {
     const idle = stubRunner(() => []);
@@ -1170,10 +1214,11 @@ it("反复失控不能靠计数重置逃逸:exceptionTicks 跨 tick 单调不减
   }
 });
 
-// ── 判定 → 累加异常计数(经步 0 的唯一写入口) ───────────────────────────────
+// ── 判定 → 分轨(经步 0 的唯一写入口) ─────────────────────────────────────────
 //
-// 观测不自己写状态:`tripped` 搭同一次返回载荷回到步 0,由它落成一条 `count-exception-tick`
-// 变更(步 0 的唯一写入口,见 `processor/steps/step0-dispatch.ts`)。这里用真执行器把那条路径端到端跑一遍。
+// 观测不自己写状态:`tripped` 搭同一次返回载荷回到步 0,由它**按轨名**分两条路——未捕获异常
+// 落成一条 `count-exception-tick` 变更(唯一写入口),三条预算键只留观测、不写状态
+// (见 `processor/steps/step0-dispatch.ts`)。这里用真执行器把两条路各端到端跑一遍。
 
 const RULESET: Ruleset = {
   tickLimit: 600,
@@ -1231,9 +1276,10 @@ const makeState = (): GameState => ({
   eliminatedAtTick: [null, null, null, null],
   firstContactTick: null,
   economyDeadAtTick: [null, null, null, null],
+  truncatedAtTick: [null, null, null, null],
 });
 
-it("撑内存的座位经步 0 累加 exceptionTicks(观测 → 唯一写入口)", async () => {
+it("撑内存的座位经步 0 只作废意图、不累加 exceptionTicks(内存判罚线也不是死刑)", async () => {
   const ceiling = (await baselineAliveHeap()) + MIB;
   const { runner, dispose } = await createQuickJsRunner({
     wasm: wasmModule,
@@ -1244,10 +1290,18 @@ it("撑内存的座位经步 0 累加 exceptionTicks(观测 → 唯一写入口)
   });
   try {
     const idle = stubRunner(() => []);
-    const result = processTick(makeState(), [runner, idle, idle, idle], loadRuleset(RULESET), {
-      write: () => {},
-    });
-    expect(result.state.players.map((player) => player.exceptionTicks)).toEqual([1, 0, 0, 0]);
+    const recorded: string[] = [];
+    const result = processTick(
+      makeState(),
+      [runner, idle, idle, idle],
+      loadRuleset(RULESET),
+      { write: () => {} },
+      { record: (record) => void recorded.push(record.kind) },
+    );
+    expect(result.state.players.map((player) => player.exceptionTicks)).toEqual([0, 0, 0, 0]);
+    expect(result.state.players.every((player) => player.alive)).toBe(true);
+    // 留痕照旧:那一 tick 被截断的事实进观测(取证读它),只是不推向判负。
+    expect(recorded).toEqual(["exception"]);
   } finally {
     dispose();
   }

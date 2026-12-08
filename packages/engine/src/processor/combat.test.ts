@@ -98,6 +98,7 @@ const makeState = (
     eliminatedAtTick: [null, null, null, null],
     firstContactTick: options.firstContactTick ?? 0,
     economyDeadAtTick: [null, null, null, null],
+    truncatedAtTick: [null, null, null, null],
   };
 };
 

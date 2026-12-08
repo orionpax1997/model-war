@@ -463,6 +463,11 @@
       "packages/engine/sandbox-runtime/runtime.iife.js",
       "rulesets/v1.json"
     ],
+    "packages/engine/src/budget-reading.test.ts": [
+      "maps/open-clash.json",
+      "packages/engine/sandbox-runtime/runtime.iife.js",
+      "rulesets/v1.json"
+    ],
     "packages/engine/src/dependency-boundary.test.ts": [
       ".dependency-cruiser.js",
       "apps/cli/dist/agent-real-session.test.js",
@@ -536,6 +541,7 @@
       "package.json",
       "packages/engine/dist/action-effects.test.js",
       "packages/engine/dist/budget-mismatch.test.js",
+      "packages/engine/dist/budget-reading.test.js",
       "packages/engine/dist/budget.js",
       "packages/engine/dist/dependency-boundary.test.js",
       "packages/engine/dist/determinism.test.js",
@@ -1003,6 +1009,7 @@
       "package.json",
       "packages/engine/dist/action-effects.test.js",
       "packages/engine/dist/budget-mismatch.test.js",
+      "packages/engine/dist/budget-reading.test.js",
       "packages/engine/dist/budget.js",
       "packages/engine/dist/dependency-boundary.test.js",
       "packages/engine/dist/determinism.test.js",

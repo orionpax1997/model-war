@@ -131,6 +131,7 @@ const makeState = (parts: {
   eliminatedAtTick: [null, null, null, null],
   // 四席都还没发过 `economy-dead`(gdd §3.1 的事件闩,与 `firstContactTick` 同性质、不进 `Snapshot`)。
   economyDeadAtTick: [null, null, null, null],
+  truncatedAtTick: [null, null, null, null],
   // null:让本文件那条多 tick 构造自己触发 first-contact,而不是被夹具预先抹掉。
   firstContactTick: null,
 });
@@ -186,6 +187,7 @@ it("正向钉:对象键书写顺序不同 → 哈希**逐字相同**(键那半�
     firstContactTick: ordered.firstContactTick,
     eliminatedAtTick: ordered.eliminatedAtTick,
     economyDeadAtTick: ordered.economyDeadAtTick,
+    truncatedAtTick: ordered.truncatedAtTick,
     outcome: ordered.outcome,
     nextId: ordered.nextId,
     sites: ordered.sites.map((site) => ({

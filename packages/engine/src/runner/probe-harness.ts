@@ -28,13 +28,17 @@
 import { MEMORY_SOFT_THRESHOLD_RATIO, type Ruleset } from "@model-war/replay";
 
 import type { PlayerIndex, Snapshot } from "../world/state.js";
-import type { Observation, RunnerOutput, SeatRunner } from "./index.js";
+import {
+  UNCAUGHT_EXCEPTION_TRACK,
+  type Observation,
+  type RunnerOutput,
+  type SeatRunner,
+} from "./index.js";
 import {
   API_CALL_TRACK,
   EVENT_TRACK,
   INTERRUPT_EVENT_GRANULARITY,
   MEMORY_TRACK,
-  UNCAUGHT_EXCEPTION_TRACK,
   createQuickJsRunner,
   openSandbox,
   type TickReadings,
@@ -146,9 +150,10 @@ export const createProbeSeat = async (options: ProbeSeatOptions): Promise<ProbeS
   const readings: ProbeTickReading[] = [];
 
   const runner: SeatRunner = {
-    setSnapshot: (snapshot) => {
+    setSnapshot: (snapshot, lastTick) => {
       currentTick = snapshot.tick;
-      session.setSnapshot(snapshot);
+      // 探针与真执行器同构:读数也随快照进去(截断那一栏由调用方给,量到的用量由 session 补)。
+      session.setSnapshot(snapshot, lastTick);
     },
     drainIntents: (): RunnerOutput => {
       session.beginTick();

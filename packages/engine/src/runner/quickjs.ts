@@ -28,8 +28,15 @@
  * (runtime 在载入时把 setup 读进闭包,并把同一名字换成每 tick 的桥函数;`getMyIndex()` 由它自己铺)
  * → 取两个桥的函数 handle → 从全局删掉两个桥 → `evalCode(scriptCode)` 载入脚本(入口名固定
  * `function loop()`)。
- * 每 tick:`__setSnapshot(snapshot)` → `loop()` → `executePendingJobs()` 排空到不动点 →
+ * 每 tick:`__setSnapshot(snapshot, lastTick)` → `loop()` → `executePendingJobs()` 排空到不动点 →
  * `__drainIntents()`。删干净了的断言是「脚本按 `__` 前缀枚举为空」,而宿主仍能经函数 handle 调桥。
+ *
+ * ── 上一 tick 的预算读数为什么搭 `__setSnapshot` 的第二栏 ──
+ *
+ * 脚本要在 `loop()` 里读到「上一 tick 有没有被预算截断、用了多少」(契约面 `api.md` 的两个查询)。
+ * `loop()` 之前宿主与 guest 之间只有那一次调用,所以读数随它一起进去,而不是新开一条桥。
+ * 两栏来源各一处:截断是引擎裁决的事实(`SeatRunner.setSnapshot` 的第二个参数),用量是计数
+ * 闭包里的 `counter.eventCount`(`endTick` 存下)。`guest` 那边不重判任何一条。
  *
  * ── 为什么载入脚本前要灌一段 `Array.prototype.find` 家族 shim ──
  *
@@ -61,10 +68,12 @@
  *
  * **超限的后果**:
  * - 事件 / API 两轨超限 → 只作废该座位本 tick 的意图(单位原地待命),不中断其他三方与
- *   引擎;产出一条 `tripped` 观测(轨名 = 预算键名),经步 0 落成 `count-exception-tick` 变更。
+ *   引擎;产出一条 `tripped` 观测(轨名 = 预算键名),经步 0 只落观测、**不计异常、不判负**。
+ * - 内存判罚线达线(见下节)→ 同一条路:作废本 tick 意图、留一条 `tripped` 观测,不计异常。
  * - guest 未吞掉的异常(脚本 `throw` / 引用已删的宿主桥 / 调未定义的 action…) → **同样只作废
- *   该座位本 tick 的意图并计一次异常**(`tripped` 观测的轨名是 `UNCAUGHT_EXCEPTION_TRACK`),
- *   **不再原样重抛成整场 `engine-crash`**;VM 续用、记忆保留。
+ *   该座位本 tick 的意图,但计一次异常**(`tripped` 观测的轨名是 `UNCAUGHT_EXCEPTION_TRACK`,
+ *   它也是唯一一条会累加 `exceptionTicks` 的轨),**不再原样重抛成整场 `engine-crash`**;
+ *   VM 续用、记忆保留。
  * - 墙钟软限 → **只产一条 `wall-clock-soft` 观测**,不判罚、不进回放。
  * - 墙钟硬超时 → 中断本 tick,交回故障位 `uncertain-timeout`,整场走**作废而非判罚**那条轨。
  *
@@ -80,8 +89,8 @@
  *
  * 三层阈值:
  * - **分配上限**(硬):`memoryLimit`,VM 构造选项,超限转成 guest 可见的 `InternalError`;
- * - **判罚线**(硬):`memoryTickCeiling`,读数**达**它即一条 `tripped` 观测(经步 0 累加
- *   `exceptionTicks`);
+ * - **判罚线**(硬):`memoryTickCeiling`,读数**达**它即一条 `tripped` 观测(经步 0 作废本 tick
+ *   意图,不计异常——超预算不是死刑);
  * - **软阈值**(观测):`MEMORY_SOFT_THRESHOLD_RATIO × memoryTickCeiling`,只发一条
  *   `memory-pressure` 观测、不判罚。它是判罚线的**推导项**,不是独立参数键。
  *
@@ -103,13 +112,21 @@ import { ARRAY_PROTOTYPE_SEARCH_SHIM } from "./array-search-shim.js";
 import {
   HOST_BRIDGE_DRAIN_INTENTS,
   HOST_BRIDGE_SET_SNAPSHOT,
+  UNCAUGHT_EXCEPTION_TRACK,
   type ActionTickFacts,
+  type LastTickBudget,
   type Observation,
   type PeakUsage,
   type RunnerOutput,
   type SeatRunner,
 } from "./index.js";
 
+/**
+ * 计异常轨的轨名**从这里也露一次**：`package.json` 把 `./runner` 这个子路径映射到本文件
+ * （执行器的公开面），而它的家是缝上的 `index.ts`（桩执行器与真执行器共用同一条轨名，
+ * 判据不能只对沙箱成立）。取名字的两条路指向同一个常量，不是两份定义。
+ */
+export { UNCAUGHT_EXCEPTION_TRACK } from "./index.js";
 export type { ActionTickFacts } from "./index.js";
 
 /** 冻钟的固定读数:十进制毫秒。三件套之一,取值是工程常量(见 hld §5.1)。 */
@@ -323,27 +340,21 @@ export const createSandboxVm = async (options: QuickJsVmOptions): Promise<QuickJ
 export const MEMORY_TRACK = "memoryTickCeiling";
 
 /**
- * 「`loop()` 抛异常」这条**计异常轨**的轨名。
- *
- * ── 为什么它不是一个预算键 ──
- *
- * 其余三条计异常轨的轨名都是规则集预算键(有可标定的上限):事件计数 / API 计数 / 内存判罚线。
- * 本轨没有可标定的上限——**任一未被脚本吞掉的 guest 异常本身就已达阈**(脚本自己 `throw`、
- * 引用已删的宿主桥、调未定义的 action、访问未暴露字段),所以它不随预算配置开关,只在
- * `tripped` 观测里露面。它仍走**同一条写入口**:`tripped` → 步 0 的 `count-exception-tick`
- * 变更;观测的 `value` / `limit` 因此都取 `1`(这一次抛异常既是一次读数,也已是阈值本身)。
- */
-export const UNCAUGHT_EXCEPTION_TRACK = "uncaughtException";
-
-/**
  * 一次 VM 会话的操作面:`createQuickJsRunner` 是它在 `SeatRunner` 上的适配。
  *
  * 生命周期(`dispose`)归工厂,VM 的**读数与回收**进这两条方法:`runGC` / `memoryUsage` 是宿主
  * 侧的动作,不经过 guest、不改 guest 可见状态。
  */
 export type SandboxSession = {
-  /** 把这一 tick 的快照交进 guest(经 `__setSnapshot`)。 */
-  readonly setSnapshot: (snapshot: Snapshot) => void;
+  /**
+   * 把这一 tick 的快照交进 guest(经 `__setSnapshot`)。
+   *
+   * `lastTick` 是**引擎裁决**的上一 tick 事实(见 `LastTickBudget`);本方法把它与自己量到的
+   * 事件读数合成一条完整读数交进 guest。两栏各有一个主人:截断归引擎,用量归计数闭包
+   * (`endTick` 把它存下)——「上一 tick 用了多少」外面拿不到,「上一 tick 被没被截断」
+   * 不是执行器该自己再判一次的。
+   */
+  readonly setSnapshot: (snapshot: Snapshot, lastTick?: LastTickBudget) => void;
   /** 只调脚本入口 `loop()`,不排 job。 */
   readonly runLoop: () => void;
   /** 把待处理 job 排空到不动点,返回执行数(0 = 干净)。 */
@@ -446,6 +457,8 @@ export const openSandbox = async (options: QuickJsSessionOptions): Promise<Sandb
     const loopHandle = vm.global.getProp(SCRIPT_ENTRY);
 
     let disposed = false;
+    // 上一 tick 的事件读数:只在本轨启用时在场(没量到的读数不补 0,见 `LastTickBudget`)。
+    let lastEvents: { readonly used: number; readonly limit: number } | undefined;
     const dispose = (): void => {
       if (disposed) {
         return;
@@ -458,12 +471,26 @@ export const openSandbox = async (options: QuickJsSessionOptions): Promise<Sandb
     };
 
     return {
-      setSnapshot: (snapshot) => {
+      setSnapshot: (snapshot, lastTick) => {
         // 参数 handle 是**调用方拥有、必须释放**的(`hostToHandle` 交回一个独立 handle,
         // `callFunction` 不会替我们释放参数);只释放返回值会让每 tick 漏掉一份快照连同它引用
         // 的整棵 guest 对象图。`consume` 在 `fn` 返回/抛出后都释放,故参数与返回值各释放一次。
-        vm.hostToHandle(snapshot).consume((handle) =>
-          vm.callFunction(setSnapshotHandle, vm.undefined, handle).dispose(),
+        //
+        // 第二份参数是上一 tick 的预算读数(见 `LastTickBudget`):它是**同一次桥的第二栏**,
+        // 不是第三次桥调用。缺席的 `lastTick` 就是第 0 tick,交 `{ truncated: false }` 而不是不传
+        // ——guest 那边于是不必区分「没交」与「没截断」。
+        const report: LastTickBudget = {
+          truncated: lastTick?.truncated ?? false,
+          ...(lastEvents === undefined ? {} : { events: lastEvents }),
+        };
+        vm.hostToHandle(snapshot).consume((snapshotHandle) =>
+          vm
+            .hostToHandle(report)
+            .consume((reportHandle) =>
+              vm
+                .callFunction(setSnapshotHandle, vm.undefined, snapshotHandle, reportHandle)
+                .dispose(),
+            ),
         );
       },
       runLoop: () => {
@@ -489,6 +516,11 @@ export const openSandbox = async (options: QuickJsSessionOptions): Promise<Sandb
       },
       endTick: () => {
         counter.armed = false;
+        // 存下本 tick 的事件读数:下次 `setSnapshot` 把它作为「上一 tick 的用量」交回 guest。
+        // 只有本轨启用时才存——“没在数”不等于“用了 0”。
+        if (options.eventTickLimit !== undefined) {
+          lastEvents = { used: counter.eventCount, limit: options.eventTickLimit };
+        }
         return {
           eventTripped: counter.eventTripped,
           eventCount: counter.eventCount,
@@ -542,8 +574,8 @@ export type QuickJsRunnerHandle = {
  *
  * **硬超时是一例外**:墙钟硬超时中断本 tick 并交回故障位 `uncertain-timeout`,整场作废
  * (不判罚、不累加异常)。事件 / API 两轨超限则只作废**该座位本 tick** 的意图,不中断其它三方与
- * 引擎;guest 未吞掉的异常同路——中止本 tick、计一次异常,同样不中断其它三方与引擎、不重建 VM。
- * 阈值判定不在 guest 侧,guest 吞不吞异常都改不了读数。
+ * 引擎(不计异常——超预算不是死刑);guest 未吞掉的异常同路——中止本 tick、计一次异常,同样不中断
+ * 其它三方与引擎、不重建 VM。阈值判定不在 guest 侧,guest 吞不吞异常都改不了读数。
  */
 /**
  * 白名单投影已由 QuickJS 宿主包装器缓存的错误名，不读取 message/stack、不再执行 guest getter。

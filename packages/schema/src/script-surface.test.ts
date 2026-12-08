@@ -46,9 +46,9 @@ export type InjectedSymbolKindsExcludeType = Assert<
 /**
  * 注入面的**字面清单**。
  *
- * 写成字面量而不是从目录里数,是因为「数出来是 22」拦不住「有人往表里加了一个不该有的名字」
+ * 写成字面量而不是从目录里数,是因为「数出来是 24」拦不住「有人往表里加了一个不该有的名字」
  * ——那正是要拦的那件事(与 `ruleset.test.ts` 的 21 键字面清单同一条纪律)。
- * 顺序即书写序:查询 6 → 动作 6 → 座位自认 1 → helper 2 → 错误码 7。
+ * 顺序即书写序:查询 8 → 动作 6 → 座位自认 1 → helper 2 → 错误码 7。
  * 逐字清单同时把 `ERR_*` 的命名钉死在这里:改码名就是改这一行,得走一次有意的变更。
  */
 const EXPECTED_SYMBOLS: readonly string[] = [
@@ -59,6 +59,8 @@ const EXPECTED_SYMBOLS: readonly string[] = [
   "getRange",
   "getTerrainAt",
   "findPath",
+  "getLastTickTruncated",
+  "getLastTickEventBudget",
   // 动作函数
   "move",
   "moveTo",
@@ -100,12 +102,12 @@ const TYPE_FACE_NAMES: readonly string[] = [
 ];
 
 /**
- * 判据的「收」这一侧:22 个名字逐字在表里,不多不少,顺序即书写序。
+ * 判据的「收」这一侧:24 个名字逐字在表里,不多不少,顺序即书写序。
  *
  * 反例:从真源里摘掉 `getMyIndex` 这一行,本条立刻红;往表里加任意一个名字(哪怕叫
  * `getResources`),本条也立刻红。它防的是「判据定了,表没跟上」与「有人顺手多加一个」。
  */
-it("判据的收这一侧:注入面就是那 22 个名字,不多不少", () => {
+it("判据的收这一侧:注入面就是那 24 个名字,不多不少", () => {
   expect([...SANDBOX_INJECTED_API_SYMBOLS]).toEqual(EXPECTED_SYMBOLS);
 });
 

@@ -35,7 +35,7 @@ type EvaluateStage = (context: TickContext) => TickContext;
 
 /** 段名。中文小标题即 docs/rules-v2/rules.md §7 里那四条,与判据的措辞对齐。 */
 export const EVALUATE_STAGE_NAMES = [
-  "a) 淘汰:无单位且无基地者,或累计异常达 exceptionTickLimit 者,出局",
+  "a) 淘汰:无单位且无基地者,或累计未捕获异常达 exceptionTickLimit 者,出局",
   "b) 点位回归中立:被淘汰玩家名下残余点位全部回归中立",
   "c) 全点位归属:全部点位归属单一玩家 → 胜",
   "d) 捷径条款:仅剩一方尚存即胜(兜底)",
@@ -45,12 +45,16 @@ export const EVALUATE_STAGE_NAMES = [
 const SEATS: readonly PlayerIndex[] = [0, 1, 2, 3];
 
 /**
- * a) 淘汰:同时**无任何单位且无任何基地**者出局(gdd);或**累计异常达 `exceptionTickLimit`** 者
- *    判负出局(hld §5.2 第一/二/四类的共同后果,docs/rules-v2/rules.md §8)。
+ * a) 淘汰:同时**无任何单位且无任何基地**者出局(gdd);或**累计未捕获异常达
+ *    `exceptionTickLimit`** 者判负出局(hld §5.2 第一/二/四类的共同后果,docs/rules-v2/rules.md §8)。
  *
  * 条件是「或」的两支:
  * - 「无单位且无基地」是与——部队尚存就仍有翻盘可能——被夺家后靠残兵反夺基地是刻意保留的戏剧空间;
  * - 「累计异常达上限」是**独立一支**:它不看在不在场内,判的是脚本自身的失控。
+ *
+ * **计进 `exceptionTicks` 的只有未捕获异常**(步 0 按轨名分路,见 `step0-dispatch.ts` 头注):
+ * 三条预算键触限只作废本 tick 意图,不往这里添数。于是这一支答的是「你的脚本崩了几次」,
+ * 而不是「你离判负还有多远」——写得慢但稳定的脚本不会因为它算不过来而出局。
  *
  * 异常支只在组装层传了 `exceptionTickLimit` 时生效(字段缺席即该轨不启用,引擎不认识「未定值」)。
  * 异常计数已在同一 tick 的步 0 由 `tripped` 观测累加进 `player.exceptionTicks`,本段读到的是
@@ -76,7 +80,7 @@ const eliminateStage: EvaluateStage = (context) => {
     }
     state = apply(state, ruleset.raw, { kind: "eliminate-player", seat, tick: state.tick });
     if (caughtByExceptions) {
-      // 异常淘汰同时落一条 `exception` 事件:回放只读 events 流,不落这条,超预算死的局就无声无息
+      // 异常淘汰同时落一条 `exception` 事件:回放只读 events 流,不落这条,崩溃死的局就无声无息
       // (STEP_OF 早给 exception 留了 0 号位,reporter 的「异常出局」文案也在等它)。正常淘汰(无单位/无基地)不落。
       collector.exception(seat);
     }

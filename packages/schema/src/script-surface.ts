@@ -81,7 +81,7 @@ export const FORBIDDEN_GLOBAL_NAMES: readonly string[] = [
  * `"bridge"`(归 `HOST_BRIDGE_PREFIX` 那条前缀约定)、`"value"`(数值归 `rulesets/*.json`)。
  */
 export type InjectedApiSymbolKind =
-  /** 查询函数:只读本 tick 的快照副本,不改引擎状态。 */
+  /** 查询函数:只读本 tick 的快照副本或上一 tick 的预算读数,不改引擎状态。 */
   | "query"
   /** 动作函数:收集一条意图 + 参数界检查,合法性终裁归引擎。 */
   | "action"
@@ -195,6 +195,13 @@ export type InjectedErrorCodeEntry = InjectedApiSymbolBase & {
  * - `getTerrainAt` —— 某格地形(`plain`/`wall`/`out`);绕墙寻路前先读它。
  * - `findPath` —— 寻路路径是一串坐标点,读得到的就是值。它计入 API 调用预算,而**预算值不归
  *   这张表**(数值归 `rulesets/*.json`),归的是它这个函数本身。
+ * - `getLastTickTruncated` —— 上一 tick 是否被预算截断,读出来是一个布尔。它与
+ *   `getLastTickEventBudget` 是同一份读数的两半:**都只答调用者自己**,所以它们不进
+ *   `Player` 形状、也不进快照——进快照会改回放形状,进 `Player` 会静默多出第五栏(那份四栏是
+ *   冻结的契约面)。
+ * - `getLastTickEventBudget` —— 上一 tick 的控制流事件计数读数与那条轨的上限。它与上面那条
+ *   同源(同一次桥的第二栏),合起来回答「上一 tick 用了多少、上限多少」。“写得省”因此成为
+ *   一个能自己优化的目标,而不是一道摸黑撞死的墙。
  *
  * 动作函数——调用即得到一个返回值(成功的 `void` 或一个 `ERR_*`),所以收:
  * - `move` —— 走一步(含对角),提交一条单位级意图。
@@ -272,6 +279,18 @@ export const SANDBOX_INJECTED_API_SYMBOL_CATALOG: readonly InjectedApiSymbolEntr
     symbol: "findPath",
     kind: "query",
     reason: "寻路路径是一串坐标点,读得到的就是值;它计入 API 调用预算,而预算值不归这张表。",
+  },
+  {
+    symbol: "getLastTickTruncated",
+    kind: "query",
+    reason:
+      "上一 tick 的 `loop()` 是不是被预算截断了(本 tick 全部意图作废);读它是一个布尔,不读快照。",
+  },
+  {
+    symbol: "getLastTickEventBudget",
+    kind: "query",
+    reason:
+      "上一 tick 的控制流事件计数读数与上限(`{ used, limit }`,没有读数时为 `null`);读它就能自己决定降不降频。",
   },
   {
     symbol: "move",

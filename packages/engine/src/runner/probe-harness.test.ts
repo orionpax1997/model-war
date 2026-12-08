@@ -334,6 +334,7 @@ const makeProbeState = (): GameState => ({
   eliminatedAtTick: [null, null, null, null],
   firstContactTick: null,
   economyDeadAtTick: [null, null, null, null],
+  truncatedAtTick: [null, null, null, null],
 });
 
 // ── 两个量测探针 ──────────────────────────────────────────────────────────
@@ -482,10 +483,13 @@ type ExceptionProbeReport = {
     readonly eventTickLimit: ExceptionTrackReport;
     readonly memoryTickCeiling: ExceptionTrackReport;
     readonly apiCallTickLimit: ExceptionTrackReport;
+    /** 唯一会累加计数的轨(对照项):三条预算轨全是 0,它是 tick 数。 */
+    readonly uncaughtException: ExceptionTrackReport;
   };
   readonly stacking: {
     readonly memoryAndApiPerTick: number;
     readonly eventEarlyReturnPerTick: number;
+    readonly uncaughtPerTick: number;
     readonly maxAdditionsPerTick: number;
     readonly note: string;
   };
@@ -649,7 +653,7 @@ const runExceptionTrack = async (
   }
 };
 
-it("三轨异常探针:三条轨各被反复触发,exceptionTicks 逐 tick 累加(经步 0 的唯一写入口)", async () => {
+it("三轨截断探针:三条预算轨各被反复触发,一次异常都不累计(未捕获异常才是对照项)", async () => {
   const view = loadRuleset(RULESET);
   const heapBaseline = await measureLoadedRuntimeHeap();
   const memoryCeiling = heapBaseline + (1 << 20);
@@ -664,10 +668,21 @@ it("三轨异常探针:三条轨各被反复触发,exceptionTicks 逐 tick 累�
     view,
   );
   const api = await runExceptionTrack(apiBombProbeScript(2000), { apiCallTickLimit: 500 }, view);
-  // 每条轨每 tick 恰触发一次 → 累计异常 = tick 数。
-  expect(event.totalExceptions).toBe(exceptionProbeTicks);
-  expect(memory.totalExceptions).toBe(exceptionProbeTicks);
-  expect(api.totalExceptions).toBe(exceptionProbeTicks);
+  const uncaught = await runExceptionTrack(
+    'function loop() { throw new Error("thrash"); }',
+    {},
+    view,
+  );
+  // 三条预算轨每 tick 都触限,但 `exceptionTicks` **恒 0**:超限的后果只是那一 tick 的意图作废。
+  // 这一条是「超预算不是死刑」在真执行器 + 真结算管线上的读数面。
+  expect(event.totalExceptions).toBe(0);
+  expect(memory.totalExceptions).toBe(0);
+  expect(api.totalExceptions).toBe(0);
+  expect(event.perTick.every((row) => (row[0] ?? 0) === 0)).toBe(true);
+  expect(memory.perTick.every((row) => (row[0] ?? 0) === 0)).toBe(true);
+  expect(api.perTick.every((row) => (row[0] ?? 0) === 0)).toBe(true);
+  // 对照项:未捕获异常那条轨每 tick 恰加一,累计 = tick 数。
+  expect(uncaught.totalExceptions).toBe(exceptionProbeTicks);
   collected.exceptionProbe = {
     ticks: exceptionProbeTicks,
     tracks: {
@@ -689,18 +704,25 @@ it("三轨异常探针:三条轨各被反复触发,exceptionTicks 逐 tick 累�
         totalExceptions: api.totalExceptions,
         perTick: api.perTick,
       },
+      uncaughtException: {
+        script: "每 tick `throw new Error(...)`",
+        probeLimit: 1,
+        totalExceptions: uncaught.totalExceptions,
+        perTick: uncaught.perTick,
+      },
     },
     // 叠加那条在下一个用例里跑,这里先放占位;下一个用例会补上。
     stacking: {
       memoryAndApiPerTick: 0,
       eventEarlyReturnPerTick: 0,
-      maxAdditionsPerTick: 2,
+      uncaughtPerTick: 0,
+      maxAdditionsPerTick: 1,
       note: "",
     },
   };
 }, 120_000);
 
-it("三轨异常探针:同 tick 最多叠加两次(内存 + API 可叠,事件轨早退)", async () => {
+it("同 tick 至多 +1:三条预算轨叠在同一 tick 也不累加,未捕获异常那条每 tick 至多 +1(早退)", async () => {
   const view = loadRuleset(RULESET);
   const idle = stubRunner(() => []);
   const heapBaseline = await measureLoadedRuntimeHeap();
@@ -729,32 +751,45 @@ it("三轨异常探针:同 tick 最多叠加两次(内存 + API 可叠,事件轨
     }
   };
 
-  // 内存判罚线 + API 轨同时在同一个 tick 越限 → 同 tick 两条 tripped → 累计 +2。
+  // 内存判罚线 + API 轨同时在同一个 tick 越限 → 同 tick 两条 tripped,但都只截断 → +0。
   const stacked = await exceptionsAfterOneTick(MEMORY_API_PROBE_SCRIPT, {
     memoryTickCeiling: memoryCeiling,
     apiCallTickLimit: 500,
   });
-  // 三条轨都设,但事件轨先截停、**早退**(不排内存 / API)→ 累计只 +1。
+  // 三条预算轨都设,事件轨先截停、**早退** → 也是 +0。
   const early = await exceptionsAfterOneTick(EVENT_SPIN_PROBE_SCRIPT, {
     eventTickLimit: 10 * INTERRUPT_EVENT_GRANULARITY,
     memoryTickCeiling: 0,
     apiCallTickLimit: 0,
   });
-  expect(stacked).toBe(2);
-  expect(early).toBe(1);
+  // 唯一计异常的那条轨与三条预算轨同 tick:异常轨早退(不排 drain / 不判内存 / 不判 API),
+  // 所以一 tick 至多 +1——「叠加」在新规则下已经不可能发生在计数上。
+  const uncaught = await exceptionsAfterOneTick(
+    'function loop() { throw new Error("one-tick"); }',
+    {
+      eventTickLimit: 10 * INTERRUPT_EVENT_GRANULARITY,
+      memoryTickCeiling: 0,
+      apiCallTickLimit: 0,
+    },
+  );
+  expect(stacked).toBe(0);
+  expect(early).toBe(0);
+  expect(uncaught).toBe(1);
   const probe = collected.exceptionProbe;
   if (probe === undefined) {
-    throw new Error("三轨异常探针没有先跑完");
+    throw new Error("三轨截断探针没有先跑完");
   }
   collected.exceptionProbe = {
     ...probe,
     stacking: {
       memoryAndApiPerTick: stacked,
       eventEarlyReturnPerTick: early,
-      maxAdditionsPerTick: 2,
+      uncaughtPerTick: uncaught,
+      maxAdditionsPerTick: 1,
       note:
-        "同 tick 最多叠加两次:事件轨截停后立即早退(不排内存 / API 判定),故最多 +1;" +
-        "内存判罚线与 API 轨可以在同一 tick 各报一条 tripped,故 (+内存, +API) 可叠到 +2。",
+        "同 tick 至多 +1:三条预算轨触限只作废那一 tick 的意图、不累加计数,所以同 tick 两条 tripped" +
+        "(+内存, +API)也是 +0;唯一计异常的未捕获异常轨在同一 tick 早退(不排 drain、不判内存 / API)," +
+        "故一 tick 至多 +1。",
     },
   };
 }, 120_000);
@@ -880,8 +915,9 @@ const SCOPE =
   "mallocSize,与内存判据同口径。整数会随运行环境微动,量级稳定。";
 
 const PROBE_SCOPE =
-  "三类预算探针:对抗两条走真执行器 `runBudgetProbeTick`(截停轨由引擎给出),三轨异常探针经 " +
-  "`processTick` 步 0 累加 `exceptionTicks`,诚实侧则用仪表化探针座位跑三份基准脚本。" +
+  "三类预算探针:对抗两条走真执行器 `runBudgetProbeTick`(截停轨由引擎给出),三轨截断探针经 " +
+  "`processTick` 步 0 分轨结算(三条预算轨**不累加** `exceptionTicks`,未捕获异常轨才累加)," +
+  "诚实侧则用仪表化探针座位跑三份基准脚本。" +
   "事件读数一律按**格数**记(eventCount / 中断粒度),不按事件数记:wasm 侧计数器跨调用不清零、有相位残留。";
 
 type Report = {
@@ -992,7 +1028,14 @@ type Derivation = {
   readonly rule: string;
   readonly reading: string;
   readonly arithmetic: string;
-  readonly derived: number;
+  /**
+   * 由读数重算出来的终值;`null` = **本键不再由读数推导**。
+   *
+   * 只有 `exceptionTickLimit` 用到 `null`:它曾经是「容错 1 次 + 同 tick 最大叠加数」,
+   * 而计数的来源收窄成未捕获异常之后,一 tick 至多 +1,叠加不再是它的依据——它的取值回到
+   * 「设计常量:崩几次出局」,没有读数可代。
+   */
+  readonly derived: number | null;
 };
 
 /** 把读数代入取值规则,重算已定稿与待定稿的预算键终值。 */
@@ -1003,7 +1046,6 @@ const derivationsOf = (report: Report): readonly Derivation[] => {
   const peak = worst.mallocSizePeak;
   const tickWallPeak = worst.loopMsPeak;
 
-  const exceptionTickLimit = 1 + stacking;
   const eventTickLimit = (worst.eventGridPeak + 1) * granularity;
   const apiCallTickLimit = Math.ceil((worst.apiCallsPeak * 2) / 100) * 100;
   const memoryTickCeiling = roundUpTo(
@@ -1032,10 +1074,10 @@ const derivationsOf = (report: Report): readonly Derivation[] => {
   return [
     {
       key: "exceptionTickLimit",
-      rule: "容错 1 次 + 同 tick 最大叠加数",
-      reading: `同 tick 最大叠加 = ${String(stacking)}(内存 + API 可叠;事件轨早退)`,
-      arithmetic: `1 + ${String(stacking)}`,
-      derived: exceptionTickLimit,
+      rule: "设计常量(不再由读数推导):计数的唯一来源是未捕获异常,一 tick 至多 +1",
+      reading: `同 tick 最大叠加 = ${String(stacking)}(只有未捕获异常那条轨计数)`,
+      arithmetic: "—(取值是「崩几次出局」,读数里没有可代入的量)",
+      derived: null,
     },
     {
       key: "eventTickLimit",
@@ -1127,9 +1169,10 @@ const renderReadingsMarkdown = (report: Report): string => {
 
   const trackRows = (
     [
-      ["事件计数轨", report.exceptionProbe.tracks.eventTickLimit],
-      ["内存判罚线", report.exceptionProbe.tracks.memoryTickCeiling],
-      ["API 计数轨", report.exceptionProbe.tracks.apiCallTickLimit],
+      ["事件计数轨(只截断)", report.exceptionProbe.tracks.eventTickLimit],
+      ["内存判罚线(只截断)", report.exceptionProbe.tracks.memoryTickCeiling],
+      ["API 计数轨(只截断)", report.exceptionProbe.tracks.apiCallTickLimit],
+      ["未捕获异常轨(计异常)", report.exceptionProbe.tracks.uncaughtException],
     ] as const
   ).map(
     ([label, track]) =>
@@ -1156,9 +1199,11 @@ const renderReadingsMarkdown = (report: Report): string => {
       return `| \`${key}\` | (本键已定稿,但它的推导尚未并入渲染器) | — | — | **${String(declared)}** |`;
     }
     const finalCell =
-      derivation.derived === declared
+      derivation.derived === null
         ? `**${String(declared)}**`
-        : `**${String(declared)}**(重算 ${String(derivation.derived)},与规则集不一致)`;
+        : derivation.derived === declared
+          ? `**${String(declared)}**`
+          : `**${String(declared)}**(重算 ${String(derivation.derived)},与规则集不一致)`;
     return `| \`${key}\` | ${derivation.rule} | ${derivation.reading} | \`${derivation.arithmetic}\` | ${finalCell} |`;
   });
   const honestPeak = report.honestSide.globalWorst.mallocSizePeak;
@@ -1244,26 +1289,30 @@ const renderReadingsMarkdown = (report: Report): string => {
       probeWarmup,
     )} 次:首次实例化 / 首次大量控制流会让 wasm 侧先冷跑,把它算进速率会系统性偏低。`,
     "",
-    "## 三轨异常探针:三条轨各被反复触发,`exceptionTicks` 逐 tick 累加",
+    "## 三轨截断探针:三条预算轨各被反复触发,`exceptionTicks` 恒 0(唯一的计数轨在最后一列)",
     "",
-    `每条轨反复触发 ${String(report.exceptionProbe.ticks)} 个 tick,经步 0 把 \`tripped\` 观测落成`,
-    "`count-exception-tick` 变更(唯一写入口)。每条轨每 tick 恰触发一次,故累计异常 = tick 数。",
+    `每条轨反复触发 ${String(report.exceptionProbe.ticks)} 个 tick,经步 0 按轨名分路结算:三条预算轨`,
+    "的 `tripped` 只留观测(那一 tick 的意图作废),**不落** `count-exception-tick`;只有未捕获异常那条轨",
+    "落变更(唯一写入口),故它的累计 = tick 数而三条预算轨恒 0。",
     "",
     "| 轨 | 探针用上限(测试参数) | tick 数 | 累计 exceptionTicks |",
     "|---|---|---|---|",
     ...trackRows,
     "",
-    "**同 tick 最多叠加两次**(这条事实单独记):事件轨截停后立即早退,不再判内存 / API,故一条 tick 里",
-    `最多 +1;内存判罚线与 API 轨可以在同一 tick 各报一条 \`tripped\`,故可叠到 **+${String(
+    "**同 tick 至多 +1**(这条事实单独记):三条预算轨只截断、不计数,同 tick 叠几条都是 +0;",
+    `唯一的计数轨(未捕获异常)在那一 tick 早退(不排 drain、不判内存 / API),故上限是 **+${String(
       report.exceptionProbe.stacking.maxAdditionsPerTick,
     )}**。本探针实测:`,
     "",
     `- 内存判罚线 + API 轨同时越限(叠加探针):同 tick 累计 **+${String(
       report.exceptionProbe.stacking.memoryAndApiPerTick,
     )}**。`,
-    `- 三条轨都设、事件轨先截停(早退):同 tick 累计 **+${String(
+    `- 三条预算轨都设、事件轨先截停(早退):同 tick 累计 **+${String(
       report.exceptionProbe.stacking.eventEarlyReturnPerTick,
     )}**。`,
+    `- 未捕获异常 + 三条预算轨同 tick:同 tick 累计 **+${String(
+      report.exceptionProbe.stacking.uncaughtPerTick,
+    )}**(早退,只记这一次崩溃)。`,
     "",
     `> ${report.exceptionProbe.stacking.note}`,
     "",

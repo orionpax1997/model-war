@@ -41,7 +41,7 @@
   "resourceScore": 1,
   "unitCostDivisor": 6,
   "exceptionTickLimit": 3,
-  "eventTickLimit": 50000,
+  "eventTickLimit": 100000,
   "apiCallTickLimit": 800,
   "memoryLimit": 4194304,
   "memoryTickCeiling": 524288,

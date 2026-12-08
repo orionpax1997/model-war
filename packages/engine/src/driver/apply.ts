@@ -101,7 +101,7 @@ export type Change =
    */
   | { readonly kind: "mark-economy-dead"; readonly seat: PlayerIndex; readonly tick: number }
   /**
-   * 累加某座位的 `exceptionTicks`(判据与淘汰归 hld §5.2/§5.3)。
+   * 累加某座位的 `exceptionTicks`(淘汰判定归 hld §5.2/§5.3)。
    *
    * ── 为什么这条要进变更表 ──
    * 与 `mark-first-contact` / `mark-economy-dead` 同理:`exceptionTicks` 是跨 tick 的状态,
@@ -111,10 +111,13 @@ export type Change =
    * ── 为什么它只带座位、值与轨名 ──
    * 判据(这条轨是不是真触限)由执行器在宿主侧算好并作为 `tripped` 观测上报,步 0 只把它转成
    * 本条变更;`apply()` **只落不判**——不看规则集、不判阈值、不判淘汰。`count` 是这一 tick 该
-   * 座位该轨累加的异常次数(一条 `tripped` 观测计一次),`track` 是触发它的轨名:三条预算键
-   * (`eventTickLimit` / `apiCallTickLimit` / `memoryTickCeiling`)之一,或第四条 `uncaughtException`
-   * (脚本未被吞掉的异常轨——**它不是规则集键、没有可标定的上限**,任一未吞异常本身即达阈,故不随
-   * 预算配置开关)。轨名随变更留下以便读数与审计(多条不同轨同 tick 各计一次)。
+   * 座位该轨累加的异常次数(一条 `tripped` 观测计一次),`track` 是触发它的轨名。
+   *
+   * **分轨已落地:当前只有一条轨会走到这里**。轨名取值域是两半:三条预算键
+   * (`eventTickLimit` / `apiCallTickLimit` / `memoryTickCeiling`)触限**不累加异常**——超预算只
+   * 作废本 tick 意图,步 0 不就它调本条变更;唯一会累加的是 `uncaughtException`
+   * (脚本未被吞掉的异常轨——**它不是规则集键、没有可标定的上限**,任一未吞异常本身即达阈,
+   * 故不随预算配置开关)。轨名随变更留下以便读数与审计。
    */
   | {
       readonly kind: "count-exception-tick";
@@ -122,6 +125,20 @@ export type Change =
       readonly count: number;
       readonly track: string;
     }
+  /**
+   * 记下某座位「本 tick 意图被预算轨(事件 / API 调用 / 内存判罚线)作废」发生的那一 tick。
+   *
+   * ── 为什么这条要进变更表 ──
+   * 与 `mark-economy-dead` 同理:「上一 tick 被截断了吗」是跨 tick 的记忆(脚本下一 tick 靠它
+   * 降频),而「唯一写入口」是对**整份 `GameState`** 成立,不只对玩家可见字段。不开「步 0 直接
+   * 展开状态对象写一栏」的旁路,否则「有哪些写操作」就不再是一张可枚举的表。
+   *
+   * ── 为什么它只带座位与时刻 ──
+   * 「这次触限该不该算截断」由步 0 按轨名分好(`uncaughtException` 那条是异常轨,走
+   * `count-exception-tick`);`apply()` **只落不判**,不读规则集、不看轨名。记**时刻**而不是布尔:
+   * 脚本读的是「上一 tick」,拿时刻与当前 tick 一比才答得对(理由见 `world/state.ts` 那一栏)。
+   */
+  | { readonly kind: "mark-budget-truncation"; readonly seat: PlayerIndex; readonly tick: number }
   /**
    * 推进一个点位的占领轨道(gdd §3.2)。
    *
@@ -308,6 +325,14 @@ export const apply = (state: GameState, ruleset: Ruleset, change: Change): GameS
       return {
         ...state,
         economyDeadAtTick: state.economyDeadAtTick.map((tick, seat) =>
+          seat === change.seat ? change.tick : tick,
+        ),
+      };
+    case "mark-budget-truncation":
+      // 只把这个座位那一格记成那个 tick;判据(哪条轨算截断)不在本函数(见该变更注释)。
+      return {
+        ...state,
+        truncatedAtTick: state.truncatedAtTick.map((tick, seat) =>
           seat === change.seat ? change.tick : tick,
         ),
       };

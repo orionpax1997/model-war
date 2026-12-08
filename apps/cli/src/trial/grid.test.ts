@@ -208,23 +208,41 @@ it(
   },
 );
 
-it("预算触限也跑满：不早停，后场照样有观测，判定仍按零容忍给拦", { timeout: 60_000 }, async () => {
-  // 每 tick 801 次 API 调用 → 候选座位在看轨上触限。
+it(
+  "预算触限也跑满：不早停，后场照样有观测，且不判负（触限只留痕）",
+  { timeout: 60_000 },
+  async () => {
+    // 每 tick 801 次 API 调用 → 候选座位每 tick 触发 API 轨。超限只作废那一 tick 的意图：
+    // 触限照样被记进 `trips`（留痕的出处），但它不把候选打回。
+    const loaded = fixtureLoaded({
+      candidateCode: "function loop() { for (var i = 0; i < 801; i++) move(999999, 1, 0); }\n",
+      ruleset: { tickLimit: 4 },
+    });
+    const plan = reducedPlan(loaded);
+    const { readings, trips } = await runTrialGrid(loaded, plan);
+    expect(readings).toHaveLength(2);
+    expect(trips.length, "触限照样被记录下来(这是留痕的唯一出处)").toBeGreaterThan(0);
+    expect(trips.every((trip) => trip.track === "apiCallTickLimit")).toBe(true);
+    expect(verdictOfTrips(trips, candidateSeatOf(plan)).passed, "预算触限不判负").toBe(true);
+    // 两场的读数都在（早停会让后一场没有读数，那在网格里等于丢样本）。
+    expect(readings.map((reading) => reading.matchIndex)).toEqual([0, 1]);
+    for (const reading of readings) {
+      expect(reading.terminalSummary).toBeDefined();
+      expect(reading.actionFacts?.complete).toBe(true);
+    }
+  },
+);
+
+it("候选崩了才打回：未捕获异常那条轨进判定", { timeout: 60_000 }, async () => {
   const loaded = fixtureLoaded({
-    candidateCode: "function loop() { for (var i = 0; i < 801; i++) move(999999, 1, 0); }\n",
+    candidateCode: 'function loop() { throw new Error("boom"); }\n',
     ruleset: { tickLimit: 4 },
   });
   const plan = reducedPlan(loaded);
-  const { readings, trips } = await runTrialGrid(loaded, plan);
-  expect(readings).toHaveLength(2);
-  expect(trips.length).toBeGreaterThan(0);
+  const { trips } = await runTrialGrid(loaded, plan);
+  const crashes = trips.filter((trip) => trip.track === "uncaughtException");
+  expect(crashes.length).toBeGreaterThan(0);
   expect(verdictOfTrips(trips, candidateSeatOf(plan)).passed).toBe(false);
-  // 两场的读数都在（早停会让后一场没有读数，那在网格里等于丢样本）。
-  expect(readings.map((reading) => reading.matchIndex)).toEqual([0, 1]);
-  for (const reading of readings) {
-    expect(reading.terminalSummary).toBeDefined();
-    expect(reading.actionFacts?.complete).toBe(true);
-  }
 });
 
 /**
@@ -346,24 +364,45 @@ it("子集只跑前 N 场：计划对象逐字节不动，座位仍取自计划"
   expect(ran.readings[0]?.actionFacts?.seat).toBe(plan.matches[0]?.candidateSeat);
 });
 
-it("stopOnFirstTrip=false → 触限之后照样跑完前缀（不早停）", { timeout: 60_000 }, async () => {
-  // 每 tick 801 次 API 调用：两场都在候选座位上触限。
-  const loaded = fixtureLoaded({
-    candidateCode: "function loop() { for (var i = 0; i < 801; i++) move(999999, 1, 0); }\n",
-    ruleset: { tickLimit: 4 },
-  });
-  const plan = reducedPlan(loaded);
-  const all = await runTrialGridSubset(loaded, plan, plan.matches.length, false);
-  expect(all.trips.length).toBeGreaterThan(0);
-  // 第 1 场就触限了，但后一场照样跑、照样有读数。
-  expect(all.matchesRun).toBe(plan.matches.length);
-  expect(all.readings.map((reading) => reading.matchIndex)).toEqual([0, 1]);
+it(
+  "stopOnFirstTrip 只对判负那条轨生效：预算触限不早停，崩了才早停",
+  { timeout: 60_000 },
+  async () => {
+    // ① 每 tick 801 次 API 调用：两场都在候选座位上触限，但触限不判负 → 开关打开也跑满。
+    const flooded = fixtureLoaded({
+      candidateCode: "function loop() { for (var i = 0; i < 801; i++) move(999999, 1, 0); }\n",
+      ruleset: { tickLimit: 4 },
+    });
+    const floodedPlan = reducedPlan(flooded);
+    const all = await runTrialGridSubset(flooded, floodedPlan, floodedPlan.matches.length, false);
+    expect(all.trips.length).toBeGreaterThan(0);
+    // 第 1 场就触限了，但后一场照样跑、照样有读数。
+    expect(all.matchesRun).toBe(floodedPlan.matches.length);
+    expect(all.readings.map((reading) => reading.matchIndex)).toEqual([0, 1]);
+    const notStopped = await runTrialGridSubset(
+      flooded,
+      floodedPlan,
+      floodedPlan.matches.length,
+      true,
+    );
+    expect(notStopped.matchesRun, "预算触限不进判定,开关对它无效").toBe(floodedPlan.matches.length);
 
-  // 同一份夹具、只把那个开关打开：这是唯一一处早停，且只有显式要求才发生。
-  const stopped = await runTrialGridSubset(loaded, plan, plan.matches.length, true);
-  expect(stopped.matchesRun).toBe(1);
-  expect(stopped.readings).toHaveLength(1);
-});
+    // ② 同一份网格、候选每 tick 抛未捕获异常：早停在这一场（唯一一处早停，且只有显式要求才发生）。
+    const crashing = fixtureLoaded({
+      candidateCode: 'function loop() { throw new Error("boom"); }\n',
+      ruleset: { tickLimit: 4 },
+    });
+    const crashingPlan = reducedPlan(crashing);
+    const stopped = await runTrialGridSubset(
+      crashing,
+      crashingPlan,
+      crashingPlan.matches.length,
+      true,
+    );
+    expect(stopped.matchesRun).toBe(1);
+    expect(stopped.readings).toHaveLength(1);
+  },
+);
 
 it("子集运行也交回占用读数（探针的三档文案就靠它）", { timeout: 60_000 }, async () => {
   // 每 tick 80 次 API 调用（上限 800）：不越线，但读数非零。上限按 1 场缩放不是为了绕开判据，
