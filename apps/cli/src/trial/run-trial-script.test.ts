@@ -98,7 +98,7 @@ it("陪练缺档即退出 2 并指名是哪一份：装载失败不是计划、�
 });
 
 it(
-  "--plan 打印网格计划：满网格、两张图、四份角色限定陪练、摘要可由正文复算，两次逐字相同",
+  "--plan 打印网格计划：满网格、三张图、四份角色限定陪练、摘要可由正文复算，两次逐字相同",
   { timeout: 60_000 },
   () => {
     const first = invoke(["--plan", "--root", fixtureRoot, "--model", MODEL]);
@@ -138,15 +138,15 @@ it(
     expect(plan.scripts.map((script) => script.scriptSha256)).toEqual(
       TRIAL_SPARRING_LADDER.map((identity) => identity.scriptSha256),
     );
-    // 候选四个座位各 2 场（每个组合两张图）；每张图 4 场。
+    // 候选四个座位各 3 场（每个组合三张图）；每张图 4 场。
     const seats = new Map<number, number>();
     const maps = new Map<string, number>();
     for (const match of plan.matches) {
       seats.set(match.candidateSeat, (seats.get(match.candidateSeat) ?? 0) + 1);
       maps.set(match.map, (maps.get(match.map) ?? 0) + 1);
     }
-    expect([...seats.values()]).toEqual([2, 2, 2, 2]);
-    expect([...maps.values()]).toEqual([4, 4]);
+    expect([...seats.values()]).toEqual([3, 3, 3, 3]);
+    expect([...maps.values()]).toEqual([4, 4, 4]);
     // 摘要只覆盖正文：剥掉它再复算必须逐字相等；同一次安装面两次打印逐字相同。
     const { planSha256, ...body } = plan;
     expect(planSha256).toBe(hashOf(JSON.parse(JSON.stringify(body)) as JsonValue));

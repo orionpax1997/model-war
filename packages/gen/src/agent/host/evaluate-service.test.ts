@@ -204,8 +204,8 @@ describe("观测外置:stdout = 头条 + 对差表 + 一行导航", () => {
     expect(stdout).not.toContain("通过");
     // 紧凑对差表在:表头只写一次,八行数据;第一次评测没有对照物 → Δ积分那一列写 `—`。
     expect(stdout).toContain("座位/图");
-    expect(stdout.match(/^ {2}\d\/[a-z-]+ +/gmu)).toHaveLength(8);
-    expect(stdout.match(/—$/gmu)).toHaveLength(8);
+    expect(stdout.match(/^ {2}\d\/[a-z-]+ +/gmu)).toHaveLength(12);
+    expect(stdout.match(/—$/gmu)).toHaveLength(12);
     // 逐场一行**现在真的在回执里**(每场一行紧凑写法),而最差三场的三栏明细仍不在。
     expect(stdout.match(/^逐场 #\d{2} /gmu)).toHaveLength(matches);
     expect(stdout).not.toMatch(/^- 第 \d+ 个对局/mu);
@@ -308,13 +308,13 @@ describe("观测外置:stdout = 头条 + 对差表 + 一行导航", () => {
     const second = await service({ workspaceDir: dir, call: 2, limit: 3, step: 3 });
 
     // 第一次评测没有对照物:Δ积分那一列八行都写 `—`(不写 0,也不留空)。
-    expect(first.stdout.match(/—$/gmu)).toHaveLength(8);
+    expect(first.stdout.match(/—$/gmu)).toHaveLength(12);
     expect(first.stdout).not.toMatch(/\+0\.00$/gmu);
     // 第二次:八格都带带符号的变化量。
-    expect(second.stdout.match(/[+-]\d+\.\d\d$/gmu)).toHaveLength(8);
+    expect(second.stdout.match(/[+-]\d+\.\d\d$/gmu)).toHaveLength(12);
     expect(
       readFileSync(join(dir, ".observations", "2.md"), "utf8").match(/Δ平均名次积分 [+-]/g),
-    ).toHaveLength(8);
+    ).toHaveLength(12);
   });
 });
 
@@ -481,7 +481,7 @@ describe("拒绝语义:不白花一次信息机会", () => {
     expect(outcome.stdout.trimStart().startsWith("evaluate:拦下")).toBe(true);
     // 拦下的那一次同样给紧凑对差表:模型要看见「拦下时这张网格长什么样」。
     expect(outcome.stdout).toContain("座位/图");
-    expect(outcome.stdout.match(/^ {2}\d\/[a-z-]+ +/gmu)).toHaveLength(8);
+    expect(outcome.stdout.match(/^ {2}\d\/[a-z-]+ +/gmu)).toHaveLength(12);
   });
 });
 

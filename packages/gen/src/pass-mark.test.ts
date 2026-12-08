@@ -171,7 +171,9 @@ describe("及格线：逐场事实从观测行投影出来", () => {
     expect(facts).toHaveLength(plan.matches.length);
     // 网格里候选坐 0/1/2/3 四个座位各两次：座位取错就会把陪练的名次当成候选的。
     const seats = plan.matches.map((match) => match.candidateSeat);
-    expect([...seats].sort((left, right) => left - right)).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
+    expect([...seats].sort((left, right) => left - right)).toEqual([
+      0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3,
+    ]);
     for (const [index, fact] of facts.entries()) {
       expect(fact).toEqual({
         matchIndex: index,
@@ -231,10 +233,10 @@ describe("及格线：拒收理由要带上支撑它的数", () => {
     );
   });
 
-  it("经济那一条写出八局平均与下限", () => {
+  it("经济那一条写出整张网格的平均与下限", () => {
     const facts = factsOf({ harvestedAmount: 8 });
     expect(describeCandidateRejection("no-economy", facts)).toBe(
-      `8 局平均只采到 8.0 资源(不到 ${String(CANDIDATE_HARVEST_FLOOR_PER_MATCH)}),经济从未真正运转`,
+      `${String(facts.length)} 局平均只采到 8.0 资源(不到 ${String(CANDIDATE_HARVEST_FLOOR_PER_MATCH)}),经济从未真正运转`,
     );
   });
 

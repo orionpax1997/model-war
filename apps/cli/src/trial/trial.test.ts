@@ -53,6 +53,7 @@ const facts: BuildTrialPlanInput = {
   maps: [
     { name: TRIAL_GRID_MAP_NAMES[0], sha256: "f".repeat(64) },
     { name: TRIAL_GRID_MAP_NAMES[1], sha256: "e".repeat(64) },
+    { name: TRIAL_GRID_MAP_NAMES[2], sha256: "c".repeat(64) },
   ],
 };
 const plan = buildTrialPlan(facts);
@@ -71,7 +72,7 @@ const trip = (
   ...partial,
 });
 
-it("网格计划：满场、每格一个种子、两张图、四份角色限定陪练、候选四座位各两次", () => {
+it("网格计划：满场、每格一个种子、三张图、四份角色限定陪练、候选四座位各三次", () => {
   expect(plan.matches).toHaveLength(TRIAL_MATCHES_PER_CANDIDATE);
   expect(plan.matches.map((match) => match.seed)).toEqual(
     Array.from({ length: TRIAL_MATCHES_PER_CANDIDATE }, (_, index) => TRIAL_GRID_SEED_BASE + index),
@@ -84,12 +85,12 @@ it("网格计划：满场、每格一个种子、两张图、四份角色限定�
     "lower:gamma",
     "last:delta",
   ]);
-  // 候选在四个座位各两次（每个组合两张图），不是各一次。
+  // 候选在四个座位各三次（每个组合三张图），不是各一次。
   const seatCounts = new Map<number, number>();
   for (const match of plan.matches)
     seatCounts.set(match.candidateSeat, (seatCounts.get(match.candidateSeat) ?? 0) + 1);
   expect([...seatCounts.keys()].sort((left, right) => left - right)).toEqual([0, 1, 2, 3]);
-  expect([...seatCounts.values()]).toEqual([2, 2, 2, 2]);
+  expect([...seatCounts.values()]).toEqual([3, 3, 3, 3]);
   for (const match of plan.matches) {
     expect(match.seats[match.candidateSeat]).toBe(TRIAL_CANDIDATE_ID);
     expect(TRIAL_GRID_MAP_NAMES).toContain(match.map);

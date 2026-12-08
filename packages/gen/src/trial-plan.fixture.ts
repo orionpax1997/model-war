@@ -32,6 +32,7 @@ export const gridPlanFixture = (
   const maps = [
     { name: TRIAL_GRID_MAP_NAMES[0], sha256: "a".repeat(64) },
     { name: TRIAL_GRID_MAP_NAMES[1], sha256: "b".repeat(64) },
+    { name: TRIAL_GRID_MAP_NAMES[2], sha256: "c".repeat(64) },
   ];
   const matches: TrialPlanMatch[] = [];
   for (let combo = 0; combo < TRIAL_GRID_COMBO_COUNT; combo += 1) {

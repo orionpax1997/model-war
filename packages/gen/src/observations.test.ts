@@ -13,6 +13,7 @@ import {
   ACTION_ERROR_CODES,
   FAILURE_RECORD_PREFIX,
   TRIAL_BENCHMARK_IDS,
+  TRIAL_GRID_MAP_NAMES,
   TRIAL_PLAYER_IDS,
   type TrialActionFacts,
   type TrialObservationLine,
@@ -36,8 +37,26 @@ import {
 import { terminalSummaryFixture } from "./terminal-summary.fixture.js";
 import { fixtureScripts, gridPlanFixture } from "./trial-plan.fixture.js";
 
+/**
+ * 渲染格式的夹具：固定两张图 × 四组合 = 8 场。
+ *
+ * 生产网格现在是三张图 12 场（`TRIAL_MATCHES_PER_CANDIDATE`），但本文件断言的是**渲染格式**
+ * ——对差表格数、逐场行序、最差三场的排序键——与图数无关。把夹具钉在两张图上，那些「第 7 个
+ * 对局」一类的期望就不必随生产网格的数字改；网格形状本身由 `trial-plan.test.ts` 钉。
+ */
+const twoMapPlan = (): TrialPlan => {
+  const base = gridPlanFixture();
+  const matches = base.matches.filter((entry) => entry.map !== TRIAL_GRID_MAP_NAMES[2]);
+  return {
+    ...base,
+    maps: base.maps.slice(0, 2),
+    matchesPerCandidate: matches.length,
+    matches: matches.map((entry, index) => ({ ...entry, matchIndex: index })),
+  };
+};
+
 /** 网格计划的第一场：观测行里的种子/候选座位与终局四方身份都按它给期望。 */
-const plan = gridPlanFixture();
+const plan = twoMapPlan();
 const match = plan.matches[0]!;
 const summaryFixture = (seed: number = match.seed) =>
   terminalSummaryFixture(seed, "timeout", match.seats);
@@ -406,7 +425,7 @@ const detailIndexes = (feedback: string): number[] =>
   detailLines(feedback).map((line) => Number(/^- 第 (\d+) 个对局/.exec(line)?.[1]));
 
 it("三层结构：对差表 8 格（座位 × 地图）+ 逐场一行 = 计划场数 + 只展开最差三场", () => {
-  const gridPlan = gridPlanFixture();
+  const gridPlan = twoMapPlan();
   const feedback = renderScoreSourceFeedback(
     gridReadingsOf(gridPlan, () => [93, 58, 14, 10]),
     gridPlan,
@@ -473,7 +492,7 @@ it("三层结构：对差表 8 格（座位 × 地图）+ 逐场一行 = 计划�
 });
 
 it("对差表的同格变化按评测给：Δ = 本次评测 − 上一次评测（含方向与符号）", () => {
-  const gridPlan = gridPlanFixture();
+  const gridPlan = twoMapPlan();
   const current = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
   const previous = gridReadingsOf(gridPlan, () => [58, 93, 12, 9]);
   const feedback = renderScoreSourceFeedback(current, gridPlan, previous);
@@ -495,7 +514,7 @@ it("对差表的同格变化按评测给：Δ = 本次评测 − 上一次评测
 });
 
 it("最差三场顺序确定：先名次积分升序、再领土分升序、最后场次升序（改输入顺序结果不变）", () => {
-  const gridPlan = gridPlanFixture();
+  const gridPlan = twoMapPlan();
   // 组合 3 的两场（#06/#07）候选都在 3 号位、都是末位 0 分，领土分分别为 10 与 12：于是这
   // 两场的先后只能由**领土分升序**定（10 在前），第三场取自下一个积分档（组合 2，1 分）。
   const readings = gridReadingsOf(gridPlan, (index) =>
@@ -514,7 +533,7 @@ it("最差三场顺序确定：先名次积分升序、再领土分升序、最�
 });
 
 it("覆盖缺失单独说明、不补零：缺终局的格不给平均，逐场行与明细都写未知", () => {
-  const gridPlan = gridPlanFixture();
+  const gridPlan = twoMapPlan();
   const full = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
   // 第 0 场（座位0 / corridor-split 的一格）缺终局：其余三局仍进平均，覆盖缺口单独说。
   const partial = full.map((reading) =>
@@ -567,7 +586,7 @@ it("反馈写明陪练池身份：角色、role:slug、装载来源", () => {
 });
 
 it("候选与某位陪练字节相同时逐场标注「本场对手与你字节相同」", () => {
-  const gridPlan = gridPlanFixture();
+  const gridPlan = twoMapPlan();
   const readings = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
   // 候选字节 = 夹具里 `lower:gamma` 的摘要（`scripts[2]` 的摘要就是 "3" × 64）。
   const mirrored = fixtureScripts[2]!.scriptSha256;
@@ -603,7 +622,7 @@ const actionFactsAt = (each: TrialPlanMatch, complete = true): TrialActionFacts 
   }) as TrialActionFacts;
 
 it("行动事实覆盖按全网格声明：完整/缺失/不完整的场数与被点名的场次，不只最差三场", () => {
-  const gridPlan = gridPlanFixture();
+  const gridPlan = twoMapPlan();
   const base = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
   // #02 / #07 没有行动事实、#05 行动事实不完整，其余 5 场完整。#07 同时落在最差三场里：
   // 「缺口清单」是**全网格**的，#02 不在最差三场里也照旧被点名。
@@ -765,7 +784,7 @@ it("历史归档的观测（入库副本）重建三层反馈：事实可读、�
 // 否则模型读到的「我的分数」和最终成绩不是一件事。一场都不可用时只报「未知」，不写成 0 分。
 
 it("头条：Σ 只累加终局可用场次，均分的分母是计划场数（与档案同源）", () => {
-  const gridPlan = gridPlanFixture();
+  const gridPlan = twoMapPlan();
   // 网格按组合轮换候选座位，所以 93 分居首的那一方不总是候选：整张 8 场下来均分 1.50。
   const full = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
   const whole = scoreHeadlineOf(full, gridPlan);
@@ -786,7 +805,7 @@ it("头条：Σ 只累加终局可用场次，均分的分母是计划场数（�
 });
 
 it("头条文案紧凑：总分 / 均分与分母 / 第 N 次三格；缺场时把「终局可用几场」并进括号", () => {
-  const gridPlan = gridPlanFixture();
+  const gridPlan = twoMapPlan();
   const full = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
   expect(renderScoreHeadline(full, gridPlan, 2, 3)).toBe("总分 12 (均 1.50/8场) 第 2/3 次");
   // 缺 4 场：分母仍是 8（与档案同源），缺的那几场并进同一个括号——两个事实都要在，
@@ -805,7 +824,7 @@ it("头条文案紧凑：总分 / 均分与分母 / 第 N 次三格；缺场时�
 it("总分的写法:整数原样、半数一位(`47.5` 不是 `47.50`),均分才是两位", () => {
   // 总分是「Σ 每场名次积分」,场数与单场分值都固定,所以它只可能是整数或 x.5——两位小数在这一
   // 格里没有信息量。头注一直这么写,而实现曾经是 `toFixed(2)`,于是 47.5 印成 47.50。
-  const gridPlan = gridPlanFixture();
+  const gridPlan = twoMapPlan();
   const full = gridReadingsOf(gridPlan, () => [93, 58, 14, 10]);
   // 整张网格下来均分 1.5,总分 12(整数)。
   expect(renderScoreHeadline(full, gridPlan, 1, 3)).toContain("总分 12 (");

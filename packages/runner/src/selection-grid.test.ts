@@ -48,6 +48,7 @@ const plan = buildTrialPlan({
   maps: [
     { name: TRIAL_GRID_MAP_NAMES[0], sha256: "f".repeat(64) },
     { name: TRIAL_GRID_MAP_NAMES[1], sha256: "e".repeat(64) },
+    { name: TRIAL_GRID_MAP_NAMES[2], sha256: "c".repeat(64) },
   ],
 });
 
@@ -159,7 +160,7 @@ type MutableJson<T> = T extends string
 const mutable = (value: unknown): MutableJson<ReturnType<typeof selectionOf>> =>
   JSON.parse(JSON.stringify(value)) as MutableJson<ReturnType<typeof selectionOf>>;
 
-it("计划就是生成阶段那张网格：满场、四个座位各 2 场、两张图各 4 场、种子逐格派生", () => {
+it("计划就是生成阶段那张网格：满场、四个座位各 3 场、三张图各 4 场、种子逐格派生", () => {
   expect(plan.matches).toHaveLength(TRIAL_MATCHES_PER_CANDIDATE);
   expect(plan.matchesPerCandidate).toBe(TRIAL_MATCHES_PER_CANDIDATE);
   expect(plan.matches.map((match) => match.seed)).toEqual(
@@ -174,12 +175,12 @@ it("计划就是生成阶段那张网格：满场、四个座位各 2 场、两�
   }
   // 座位号 0..3：显式按数值升序比，与原默认字符串排序同序（一位数字的字典序即数值序）。
   expect([...seats.entries()].sort((left, right) => left[0] - right[0])).toEqual([
-    [0, 2],
-    [1, 2],
-    [2, 2],
-    [3, 2],
+    [0, 3],
+    [1, 3],
+    [2, 3],
+    [3, 3],
   ]);
-  expect([...maps.values()]).toEqual([4, 4]);
+  expect([...maps.values()]).toEqual([4, 4, 4]);
 });
 
 it.each([
@@ -354,7 +355,7 @@ it("逐场证据与分数三元组的篡改都被拒（缺场、重复场、伪�
     (value) => (value.candidates[0]!.score.totalPoints = 13),
     (value) => (value.candidates[0]!.score.averagePoints = 3),
     // 分母不是本档计划声明的场数：形状层只要求正整数，关系层指出来。
-    (value) => (value.candidates[0]!.score.countedMatches = 12),
+    (value) => (value.candidates[0]!.score.countedMatches = TRIAL_MATCHES_PER_CANDIDATE + 1),
     (value) => (value.candidates[0]!.scriptSha256 = "a".repeat(64)),
     (value) => (value.candidates[0]!.stage = 1),
     (value) => (value.candidates[2]!.reusedFromStage = 0),
@@ -370,7 +371,7 @@ it("逐场证据与分数三元组的篡改都被拒（缺场、重复场、伪�
     "逐场名次积分之和与分数总分不一致",
     "均分与总分不一致",
     "均分与总分不一致",
-    "分数分母是 12",
+    "分数分母是 13",
     "单场身份摘要不一致",
     "候选阶段或协议轮不一致",
     "复用来源必须指向更早的同字节候选",
@@ -512,7 +513,7 @@ it("观测行证据：缺场、重复场、身份不符、名次非竞争排名�
       plan,
       scriptSha256,
       rows,
-      score: { ...score, countedMatches: 12 },
+      score: { ...score, countedMatches: TRIAL_MATCHES_PER_CANDIDATE + 1 },
     }),
   ).toThrow(/分母/);
 });

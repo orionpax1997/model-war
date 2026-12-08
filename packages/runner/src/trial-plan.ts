@@ -21,14 +21,14 @@
  * - **组合**：四份钉死的陪练里哪**三份**在座（候选 + 三份 = 四个座位）；四份里轮空一份，
  *   于是恰好四种组合。对手集合因此是轮换的，而不再固定为三份——针对单一陪练调优会失效；
  * - **座位**：座位号 = 角色序。第 k 号角色恒坐第 k 号座位，组合 k 让它轮空、候选补进第 k 号
- *   座位（`candidateSeat` 依次为 0/1/2/3）。于是每场四个身份互不重复，候选在四个座位各坐两次
- *   （每个组合两张图）；
- * - **地图**：`maps` 顺序即地图序，两张图各占一半场次；
+ *   座位（`candidateSeat` 依次为 0/1/2/3）。于是每场四个身份互不重复，候选在四个座位各坐三次
+ *   （每个组合三张图）；
+ * - **地图**：`maps` 顺序即地图序，三张图各占三分之一场次；
  * - **种子**：不是维度。第 `matchIndex` 格的种子 = `TRIAL_GRID_SEED_BASE + matchIndex`，
  *   由计划唯一确定，执行器不得自己数第几场。
  *
- * 场序 = 组合 → 地图（`matchIndex = combo×2 + mapIndex`），
- * 于是 4 × 2 = 8 场，且候选每个座位 2 场、每张图 4 场、每张图覆盖四个座位各一次。
+ * 场序 = 组合 → 地图（`matchIndex = combo×3 + mapIndex`），
+ * 于是 4 × 3 = 12 场，且候选每个座位 3 场、每张图 4 场、每张图覆盖四个座位各一次。
  *
  * 反过来说，**对手摘要本身是事实**：单看计划无从判断「这份摘要是否真是那份脚本的」。
  * 那一层由调用方补：`apps/cli` 的试跑入口从盘上现算摘要再造计划，并把它与
@@ -146,7 +146,10 @@ const checkFacts = (input: BuildTrialPlanInput): void => {
   });
 
   if (input.maps.length !== TRIAL_GRID_MAP_NAMES.length)
-    fail("maps", `必须是 ${TRIAL_GRID_MAP_NAMES.join(" / ")} 两张`);
+    fail(
+      "maps",
+      `必须是 ${TRIAL_GRID_MAP_NAMES.join(" / ")} 共 ${String(TRIAL_GRID_MAP_NAMES.length)} 张`,
+    );
   input.maps.forEach((map, index) => {
     const path = `maps[${String(index)}]`;
     if (map.name !== TRIAL_GRID_MAP_NAMES[index])

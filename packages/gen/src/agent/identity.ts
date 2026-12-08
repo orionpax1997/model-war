@@ -553,9 +553,15 @@ export const digestOf = (manifest: HarnessManifest): string =>
  * `evaluate` 的总场数不变。模型面对的世界真的换了：它不再能靠「摸清这三个固定对手」拿分，
  * 四个组成员的强弱也彼此不同。所以两套阵容下的分数不可直接比较。
  *
+ * ⚠️ 这一版是**第三张图那一版**:网格从「四份里坐三份 × 2 图 = 8 场」扩成「× 3 图 = 12 场」。
+ * `evaluate` 的声明里那个总场数因此从 8 变 12,`probe` 的前缀(`PROBE_MATCH_LIMIT = 4`)不变——
+ * 它一直是「计划的前几场」,与总数无关。模型面对的世界多了三分之一:同一套策略要在环形通路
+ * (`ring-road`)上也站得住,而两张旧图测不出「绕行时的抢点」——一张是长墙分割、一张几乎无墙,
+ * 两者都不逼它绕。两套网格下的分数不可直接比较。
+ *
  * `HARNESS_VERSION` **不动**:`tool-call/1.0` 说的是协议形状,上限与处方不换协议。
  */
-export const HARNESS_DIGEST = "7f00504822a670b7dc4f1961f68188c34cd7f8de026b740768a71aff2b45c8e0";
+export const HARNESS_DIGEST = "564e3b61af7067708ab6ae992a5fcb0b5d4ea22e4d1b6eb0a7716c219c4d104d";
 
 /** 现算的身份:`harnessVersion` + `harnessDigest`,落进档案的就是这两个。 */
 export const harnessIdentity = (): { version: string; digest: string } => ({
