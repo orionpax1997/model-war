@@ -3,6 +3,7 @@ import type { RankedMatch } from "./ranker.js";
 import { rankByStrength as rankByStrengthFromIndex } from "./index.js";
 import {
   DEFAULT_BOOTSTRAP_SAMPLES,
+  expectedPointsOf,
   rankByStrength,
   STRENGTH_METHOD,
   strengthBoardOf,
@@ -159,6 +160,32 @@ it("缺席若干局不等于零分:缺席者的分母是他的有效局数,强�
   expect(index.get("e")?.rawStrength).toBeGreaterThan(index.get("c")?.rawStrength ?? 0);
 });
 
+it("名册与对局事实各算各的:一局没打的名册成员不被别人的证据顶替", () => {
+  // 参赛者名单 = 名册 + 对局里出现的全体,所以「层里的名字查不到下标」在结构上不成立:`indexMatch`
+  // 里那处落空是抛而不是兜成 0(兜成 0 会把整局的证据记到 0 号参赛者头上,拟合算歪而不报错)。
+  // 那条抛的分支打公共入口打不到(名单就是同一批层拼出来的),所以这里钉它守的不变式:
+  // 名册里的零局者拿不到任何人的证据,名单外的四个人各自带着自己的局数、各自的强度。
+  const others = ["w", "x", "y", "z"] as const;
+  const truth = { w: 1, x: 0.4, y: -0.3, z: -1.1 } as const;
+  const random = makeRandom(7);
+  const matches = Array.from({ length: 16 }, (_unused, index) =>
+    simulateMatch(random, truth, others, `m${String(index).padStart(2, "0")}`),
+  );
+  const entries = rankByStrength(matches, { players: ["a"], bootstrapSamples: 20 });
+  const index = byPlayer(entries);
+
+  // 名册里唯一的那个人一局没打:0 局、强度 0、没有区间(不是「算出来正好是平均」)。
+  expect(index.get("a")?.matchesPlayed).toBe(0);
+  expect(index.get("a")?.rawStrength).toBe(0);
+  expect(index.get("a")?.interval).toEqual({ lower: null, upper: null });
+  // 名单外的四个人各自成行(不是并到 0 号位名下):局数各 16,四档强度互不相同。
+  expect(entries).toHaveLength(5);
+  for (const player of others) {
+    expect(index.get(player)?.matchesPlayed).toBe(16);
+  }
+  expect(new Set(others.map((player) => index.get(player)?.rawStrength)).size).toBe(4);
+});
+
 it("并列名次按同层共享分母:并列者强度相等,不引入额外的并列参数", () => {
   const tied = Array.from({ length: 16 }, (_unused, index) =>
     quad(`m${String(index).padStart(2, "0")}`, [1, 1, 3, 4]),
@@ -257,6 +284,68 @@ const expectedPointsOfTruth = (theta: number): number => {
   }
   return expected;
 };
+
+it("`expectedPointsOf`:量程、场平均与单调性,手写的那把尺子与它逐点一致", () => {
+  // 尺子是对阵三名场平均对手(θ = 0)的期望名次积分,所以 θ = 0 时正好落在名次积分表的均值上。
+  expect(expectedPointsOf(0)).toBeCloseTo(1.5, 10);
+  expect(expectedPointsOf(0, [10, 6, 3, 0])).toBeCloseTo((10 + 6 + 3 + 0) / 4, 10);
+  // 两端:强到稳拿第一名、弱到拿不到分——值域就是名次积分表的量程,不会冲出去。
+  expect(expectedPointsOf(20)).toBeGreaterThan(2.999);
+  expect(expectedPointsOf(-20)).toBeLessThan(1e-6);
+  // 单调:θ 越大,期望名次积分越高。
+  const ladder = [-2, -1, 0, 1, 2].map((theta) => expectedPointsOf(theta));
+  for (let index = 1; index < ladder.length; index += 1) {
+    expect(ladder[index] ?? 0).toBeGreaterThan(ladder[index - 1] ?? 0);
+  }
+  // 上面手写的 `expectedPointsOfTruth` 与这把逐点相同:那条「区间覆盖真值」的断言用的不是另一把尺子。
+  for (const theta of [-3, -1, 0, 0.5, 2, 4]) {
+    expect(expectedPointsOfTruth(theta)).toBeCloseTo(expectedPointsOf(theta), 12);
+  }
+});
+
+/**
+ * 一季的**成对胜负**计数(六对口径):键是 `胜者>败者`,值是这一季里出现几次。
+ * 并列按座位序算左侧赢——本用例的两季没有并列,这条辅助函数只服务这一处。
+ */
+const pairwiseWinsOf = (matches: readonly RankedMatch[]): Readonly<Record<string, number>> => {
+  const wins: Record<string, number> = {};
+  for (const match of matches) {
+    for (const [index, left] of match.standings.entries()) {
+      for (const right of match.standings.slice(index + 1)) {
+        const winner = left.rank < right.rank ? left.player : right.player;
+        const loser = left.rank < right.rank ? right.player : left.player;
+        const key = `${winner}>${loser}`;
+        wins[key] = (wins[key] ?? 0) + 1;
+      }
+    }
+  }
+  return wins;
+};
+
+it("同一局内部的次序不是六对比较:成对胜负完全相同、只换了层结构的两季,拟合出两张榜", () => {
+  // 这一条为「展开成六对」那种实现在此红:六对 Bradley-Terry 的输出只是**成对胜负**的函数,
+  // 而逐层 softmax 还看「同一局里谁排在谁前面」。所以下面两季在六对口径下逐位相同,在逐层口径
+  // 下分得开。两季的成对胜负由用例自己数一遍(不靠注释),于是「榜不同」只能来自层结构。
+  //   layered:d>a>b>c、b>c>a>d      other:a>b>c>d、d>b>c>a
+  const layered = [quad("m0", [2, 3, 4, 1]), quad("m1", [3, 1, 2, 4])];
+  const other = [quad("m0", [1, 2, 3, 4]), quad("m1", [4, 2, 3, 1])];
+  expect(pairwiseWinsOf(layered)).toEqual(pairwiseWinsOf(other));
+
+  const boardOf = (matches: readonly RankedMatch[]): ReadonlyMap<string, StrengthEntry> =>
+    byPlayer(rankByStrength(matches, { players: PLAYERS, bootstrapSamples: 20 }));
+  const left = boardOf(layered);
+  const right = boardOf(other);
+  const gap = Math.max(
+    ...PLAYERS.map((player) =>
+      Math.abs((left.get(player)?.strength ?? 0) - (right.get(player)?.strength ?? 0)),
+    ),
+  );
+  // 六对展开的实现这里是 **0**(两季的成对胜负一样),逐层拟合这里是 0.37(a 的 θ 差 0.49)。
+  // 0.25 落在 0 与 0.37 之间,不贴着实测值钉:钉的是「层结构确实进了似然」,不是某一个数值。
+  expect(gap, "两季的成对胜负相同,拟合出的榜却分不开:似然里没有同一局内部的层级").toBeGreaterThan(
+    0.25,
+  );
+});
 
 it("局少时相邻名次分不出来,局多时就分得出来", () => {
   const truth = { a: 1, b: 0.5, c: 0, d: -1 } as const;
