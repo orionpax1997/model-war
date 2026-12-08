@@ -660,7 +660,12 @@ export const renderReportMarkdown = (input: ReportMarkdownInput): string => {
   out.push(
     "> 相邻两行的区间重叠时,「与下一名」一列写「分不出来」——那正是「这两名的先后说不出口」。",
   );
-  out.push("> 参考列(均分名次 / 赛季总分 / 有效局数 / 对局均分)走名次积分记账,与强度分**不调和**:");
+  // 参考列的四个格名逐个点名，读者才对得上表头；「每一格都取自 `standings`」是这一列的
+  // 承诺（下面填格子时按这句办）。
+  out.push(
+    "> 参考列(均分名次 / 赛季总分 / 有效局数 / 对局均分)逐格取自名次积分记账(`standings`)," +
+      "与强度分**不调和**:",
+  );
   out.push("> 两个口径不一致时并列写在这里,哪个更说明问题由读者判断。", "");
   if (report.strength.entries.length === 0) {
     out.push("本节为空:没有可展示的名次。", "");
@@ -674,13 +679,16 @@ export const renderReportMarkdown = (input: ReportMarkdownInput): string => {
       // 参与局数 0 = 没有证据:名次、强度分、区间三格留白（不按 0 分、也不假装场平均是算出来的）。
       const evidenced = entry.matchesPlayed > 0;
       const during = reference.get(entry.player);
+      // 参考列的**每一格**都取自 `standings`（该口径自己的记账）：「有效局数」是
+      // `countedMatches`，不是强度段的 `matchesPlayed`——后者是同局相关性的重抽样分母，
+      // 名字像、含义不同，拿它填这一格就等于让一列自称同源却混了两个口径。
       out.push(
         `| ${evidenced ? entry.rank : "—"} | ${tableCell(modelLabelOf(entry.player))} | ` +
           `${evidenced ? formatScore(entry.strength) : "—"} | ` +
           `${renderIntervalCell(entry.interval)} | ${indistinguishableCellOf(entry)} | ` +
           `${during === undefined ? "—" : during.rank} | ` +
           `${during === undefined ? "—" : formatScore(during.totalPoints)} | ` +
-          `${entry.matchesPlayed} | ` +
+          `${during === undefined ? "—" : during.countedMatches} | ` +
           `${during === undefined ? "—" : formatScore(during.averagePoints)} |`,
       );
     }
