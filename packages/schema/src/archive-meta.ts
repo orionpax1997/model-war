@@ -100,7 +100,7 @@ import type { JsonValue } from "./index.js";
  *
  * `OPTIMIZATION_VERSION`（v1）= 三场单图试跑：种子是三个固定值，没有计划、没有陪练清单，
  * 候选也没有分数。`OPTIMIZATION_GRID_VERSION`（v2）= 评测网格（每候选整张网格）：计划、
- * 三份陪练身份、每个候选的网格分数与场数、同字节复用的来源都进档。
+ * 四份陪练身份、每个候选的网格分数与场数、同字节复用的来源都进档。
  *
  * v1 是**历史档的形状**，不是「待迁走的旧东西」：`archive/` 里已冻结的档不迁移、不回填，
  * 读入端按 `version` 分派（见 runner 的 `validateArchiveCandidateRelations` 与
@@ -202,7 +202,7 @@ export type ArchiveOptimizationCandidate = {
   readonly reusedFromStage?: (typeof OPTIMIZATION_STAGES)[number];
 };
 
-/** 计划里的一份陪练身份（三份陪练写进存档时原样搬过来）。 */
+/** 计划里的一份陪练身份（四份陪练写进存档时原样搬过来）。 */
 export type ArchiveOptimizationSparring = Pick<
   TrialPlanScript,
   "id" | "role" | "source" | "scriptSha256"

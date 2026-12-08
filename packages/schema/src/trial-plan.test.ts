@@ -7,15 +7,23 @@
  * （那里才有 ajv/zod 的运行时校验器）；这里不引校验器——本包不得依赖任何包。
  */
 
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { expect, it } from "vitest";
 
 import {
+  TRIAL_GRID_COMBO_COUNT,
   TRIAL_GRID_MAP_NAMES,
+  TRIAL_GRID_SEAT_COUNT,
   TRIAL_GRID_SUMMARY_JSON_SCHEMA,
   TRIAL_GRID_SUMMARY_VERSION,
   TRIAL_MATCHES_PER_CANDIDATE,
   TRIAL_PLAN_JSON_SCHEMA,
   TRIAL_PLAN_VERSION,
+  TRIAL_SPARRING_LADDER,
+  TRIAL_SPARRING_ROLE_LABELS,
   TRIAL_SPARRING_ROLE_ORDER,
   TRIAL_SPARRING_ROLES,
   type TrialGridMatch,
@@ -78,8 +86,9 @@ it("计划的单份 JSON 形状：闭合、必填齐全、版本与场数是常�
     minItems: TRIAL_SPARRING_ROLE_ORDER.length,
     maxItems: TRIAL_SPARRING_ROLE_ORDER.length,
   });
-  // 网格的维度：8 = 1 组对手 × 4 座位 × 2 图（三份陪练每场都在座，不轮换）。
+  // 网格的维度：8 = 4 种三份在座的组合 × 2 图（座位不是乘数：候选坐哪由组合号定）。
   expect(TRIAL_MATCHES_PER_CANDIDATE).toBe(8);
+  expect(TRIAL_MATCHES_PER_CANDIDATE).toBe(TRIAL_GRID_COMBO_COUNT * TRIAL_GRID_MAP_NAMES.length);
   expect(TRIAL_GRID_MAP_NAMES).toHaveLength(2);
 });
 
@@ -98,6 +107,78 @@ it("计划的嵌套形状同样闭合：脚本、地图、场次都不接受额�
   });
   // 角色枚举与 TS 联合一致（含历史取值 `benchmark`）。
   expect(items.scripts.items.properties.role).toEqual({ enum: TRIAL_SPARRING_ROLES });
+});
+
+it("四份陪练的强弱序：角色表与陪练表逐位对齐，四档各一份", () => {
+  // 座位号 = 角色序（runner 的 `buildTrialPlan` 依赖它），所以顺序不是自由排列：角色表的每一项
+  // 必须与陪练表同一位置的角色相同，且四份恰好就是这四个角色。
+  expect(TRIAL_SPARRING_ROLE_ORDER).toEqual(["top", "upper", "lower", "last"]);
+  expect(TRIAL_SPARRING_LADDER.map((identity) => identity.role)).toEqual([
+    ...TRIAL_SPARRING_ROLE_ORDER,
+  ]);
+  expect(new Set(TRIAL_SPARRING_LADDER.map((identity) => identity.id)).size).toBe(4);
+  // 组合数 = 座位数：候选座位由组合号一一定住的前提（不等就得重新设计座位分配）。
+  expect(TRIAL_GRID_COMBO_COUNT).toBe(TRIAL_GRID_SEAT_COUNT);
+  expect(TRIAL_GRID_COMBO_COUNT).toBe(TRIAL_SPARRING_ROLE_ORDER.length);
+  // 四份身份逐个钉了字节摘要，且是 64 位小写 hex。
+  for (const identity of TRIAL_SPARRING_LADDER)
+    expect(identity.scriptSha256).toMatch(/^[0-9a-f]{64}$/);
+});
+
+it("角色 → 中文讲法：表盖住全部角色，四档的写法与文档口径一致", () => {
+  // 键集合 === 角色枚举：加一档角色而这里没补，编译期（`satisfies`）就该先拦，这条再兜一次读数的口径。
+  expect(Object.keys(TRIAL_SPARRING_ROLE_LABELS)).toEqual([...TRIAL_SPARRING_ROLES]);
+  // 五档各一种写法（两个角色共用一个中文词，报告与反馈里就分不出是哪一份）。
+  expect(new Set(Object.values(TRIAL_SPARRING_ROLE_LABELS)).size).toBe(TRIAL_SPARRING_ROLES.length);
+  // 网格用的四档：中文写法就是「榜首 / 次强 / 次弱 / 末位」，换个词 = 换给人看的话术。
+  expect(TRIAL_SPARRING_ROLE_ORDER.map((role) => TRIAL_SPARRING_ROLE_LABELS[role])).toEqual([
+    "榜首",
+    "次强",
+    "次弱",
+    "末位",
+  ]);
+});
+
+/**
+ * 运行时代码里「角色 → **中文**」这一行的形状：表本身长这样，注释与散文不匹配它。
+ * 值里要求有汉字，别的角色键表（例如 runner 的 `SOURCE_PREFIX_BY_ROLE`，值是 `archive:`）不算。
+ */
+const ROLE_LABEL_PAIR =
+  /^\s*(benchmark|top|upper|lower|last)\s*:\s*"[^"]*[\u4e00-\u9fff][^"]*",?$/u;
+
+/** 仓库根（本文件在 `packages/schema/src/` 下）。 */
+const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+
+/** `dir` 下的运行时代码，返回**相对仓库根**的路径（`*.test.ts` 与依赖树、构件除外）。 */
+const runtimeSourcesUnder = (dir: string): readonly string[] =>
+  readdirSync(join(repoRoot, dir), { withFileTypes: true }).flatMap((entry) => {
+    const relative = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) {
+      return entry.name === "node_modules" || entry.name === "dist"
+        ? []
+        : runtimeSourcesUnder(relative);
+    }
+    return entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts") ? [relative] : [];
+  });
+
+/** 全仓的运行时代码：各包的 `src`（`dist` 是同一份代码的编译产物，不算第二份）。 */
+const runtimeSources = (): readonly string[] =>
+  ["packages", "apps"].flatMap((root) =>
+    readdirSync(join(repoRoot, root), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .flatMap((entry) => runtimeSourcesUnder(`${root}/${entry.name}/src`)),
+  );
+
+it("角色 → 中文的表全仓只有一份：消费方从 schema 取，不另抄一张", () => {
+  // 这一条不盯取值，盯**份数**：两张同值的表平时看不出来，改四档时只改一张就是静默漂移。
+  // 扫的是运行时代码（`*.test.ts` 除外），形状是对象里的一行 `top: "榜首"`——散文里提到
+  // 「榜首 / 次强」不算，所以扫到的每一个文件都真的持有一张表。
+  const holders = runtimeSources().filter((path) =>
+    readFileSync(join(repoRoot, path), "utf8")
+      .split("\n")
+      .some((line) => ROLE_LABEL_PAIR.test(line)),
+  );
+  expect(holders).toEqual(["packages/schema/src/trial-plan.ts"]);
 });
 
 it("网格汇总的形状：版本与计划同步、计划内联、逐场身份闭合、分数分母恒等于场数", () => {

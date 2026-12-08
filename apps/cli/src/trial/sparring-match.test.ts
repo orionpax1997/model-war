@@ -10,7 +10,7 @@
  *
  * ── 为什么用夹具根而不是仓库真存档 ──
  *
- * `archive/` 不入库，测试不能把「本地有那几份存档」当硬前提。这里用临时根落三份榜单档
+ * `archive/` 不入库，测试不能把「本地有那几份存档」当硬前提。这里用临时根落四份榜单档
  * + 一份代位档，脚本内容取自仓库里的真基准（真策略，不是空壳），摘要按盘上字节现算，
  * 于是装载、摘要校验、计划身份、执行四段都能在无 archive 的机器上跑到。
  * 真存档那一路的核对在 `packages/runner/src/sparring-pool.test.ts`（存在才断言）。
@@ -67,15 +67,16 @@ const writeArchive = (root: string, slug: string, runId: string, code: string): 
 };
 
 it("候选 vs 存档脚本：真实引擎跑通一场，观测行与终局事实齐全", { timeout: 60_000 }, async () => {
-  // ── 夹具根：三份榜单档（真基准脚本）──
+  // ── 夹具根：四份榜单档（真基准脚本；第四份复用第三份的字节，身份仍按 slug 分开）──
   const root = mkdtempSync(join(scratch, "root-"));
-  const ladderCodes = TRIAL_BENCHMARK_IDS.map((name) =>
+  const ladderCodes = [...TRIAL_BENCHMARK_IDS, TRIAL_BENCHMARK_IDS[0]].map((name) =>
     readFileSync(join(repoRoot, "benchmarks", name, "script.js"), "utf8"),
   );
   const ladder: readonly TrialSparringIdentity[] = (
     [
       ["top", "ladder-top", "2026-10-01T00-00-00-001Z"],
-      ["mid", "ladder-mid", "2026-10-02T00-00-00-002Z"],
+      ["upper", "ladder-upper", "2026-10-04T00-00-00-004Z"],
+      ["lower", "ladder-lower", "2026-10-02T00-00-00-002Z"],
       ["last", "ladder-last", "2026-10-03T00-00-00-003Z"],
     ] as const
   ).map(([role, id, runId], index) => ({
@@ -88,7 +89,7 @@ it("候选 vs 存档脚本：真实引擎跑通一场，观测行与终局事实
   expect(loaded.ok, loaded.ok ? "" : loaded.reason).toBe(true);
   if (!loaded.ok) return;
   const { pool } = loaded;
-  expect(pool.scripts.map((entry) => entry.script.role)).toEqual(["top", "mid", "last"]);
+  expect(pool.scripts.map((entry) => entry.script.role)).toEqual(["top", "upper", "lower", "last"]);
 
   // ── 装载面：规则集 / 地图 / runtime / wasm（真安装根的同几份字节）──
   const rulesetPath = join(repoRoot, "rulesets", `${RULESET_VERSION}.json`);
@@ -100,7 +101,7 @@ it("候选 vs 存档脚本：真实引擎跑通一场，观测行与终局事实
   const runtimeCode = readFileSync(join(repoRoot, SANDBOX_RUNTIME_ARTIFACT_PATH), "utf8");
   const wasmBytes = readFileSync(join(repoRoot, QUICKJS_WASI_WASM_PATH));
 
-  // ── 三份陪练身份直接进计划 ──
+  // ── 四份陪练身份直接进计划 ──
   const plan = buildTrialPlan({
     ruleset: RULESET_VERSION,
     rulesetSha256: sha256(readFileSync(rulesetPath)),
@@ -116,12 +117,12 @@ it("候选 vs 存档脚本：真实引擎跑通一场，观测行与终局事实
     ],
   });
   const match = plan.matches[0]!;
-  // 三份陪练每场都在座：座位 0 是候选，1..3 依次是榜首 / 中位 / 末位。
+  // 组合 0 让第 0 号角色（榜首）轮空、候选补进 0 号座位：1..3 依次是次强 / 次弱 / 末位。
   expect(match.seats).toEqual([
     TRIAL_CANDIDATE_ID,
-    pool.scripts[0]!.script.id,
     pool.scripts[1]!.script.id,
     pool.scripts[2]!.script.id,
+    pool.scripts[3]!.script.id,
   ]);
 
   // ── 一场真对局：候选用仓库里另一份真基准脚本，三个对手是存档脚本 ──

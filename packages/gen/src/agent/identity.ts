@@ -545,9 +545,15 @@ export const digestOf = (manifest: HarnessManifest): string =>
  * 同一串模型在「算得慢会死」与「算得慢只会白跑一 tick」两套规则下会写出不同的脚本（前者会为了
  * 躲判负把循环拆小），两套规则下的轨迹不可直接比较。
  *
+ * ⚠️ 这一版是**四份陪练那一版**：网格从「三份钉死陪练每场都在座」换成「四份里每场坐
+ * 三份、四种三选一组合各跑两张图」——场数仍是 8，但场序从「座位 → 地图」变成「组合 → 地图」，
+ * 每场的三个对手也不再是同一拨。`probe` 的声明因此改口（组合与地图从网格常量派生），
+ * `evaluate` 的总场数不变。模型面对的世界真的换了：它不再能靠「摸清这三个固定对手」拿分，
+ * 四个组成员的强弱也彼此不同。所以两套阵容下的分数不可直接比较。
+ *
  * `HARNESS_VERSION` **不动**:`tool-call/1.0` 说的是协议形状,上限与处方不换协议。
  */
-export const HARNESS_DIGEST = "153d6303cb14f0dcb9c890ee5b6385a8e59791b3eecc28cd116aaac08a9cab7f";
+export const HARNESS_DIGEST = "7f00504822a670b7dc4f1961f68188c34cd7f8de026b740768a71aff2b45c8e0";
 
 /** 现算的身份:`harnessVersion` + `harnessDigest`,落进档案的就是这两个。 */
 export const harnessIdentity = (): { version: string; digest: string } => ({

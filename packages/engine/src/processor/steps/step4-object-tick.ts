@@ -152,8 +152,14 @@ export const step4ObjectTick: Step = (context) => {
     const change = runSpawn(state, seat, ruleset, intent);
     if (change !== null) {
       state = apply(state, ruleset.raw, change);
+      // 兵种取意图上的那个:被拒的单压根没有变更,所以这里记下的每条都是一个真订单。
       context.actionEffects?.record(
-        Object.freeze({ seat, kind: "productionOrdersStarted", amount: 1 }),
+        Object.freeze({
+          seat,
+          kind: "productionOrdersStarted",
+          amount: 1,
+          unitType: intent.unitType,
+        }),
       );
     }
   }

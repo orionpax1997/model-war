@@ -23,7 +23,31 @@ const OLD_LINE: TrialObservationLine = {
   captures: 0,
   noScoreSource: true,
 };
+const PRODUCTION_ORDERS = { worker: 0, melee: 0, ranged: 0, cavalry: 0 };
+const PRODUCTION_UNIT_NAMES = ["worker", "melee", "ranged", "cavalry"] as const;
+
 const FACTS: TrialActionFacts = {
+  version: 2,
+  scriptSha256: "a".repeat(64),
+  seed: 101,
+  seat: 0,
+  complete: true,
+  observedTicks: 1,
+  missingTicks: 0,
+  calls: ACTION_ZERO_CALLS,
+  errors: ACTION_ZERO_ERRORS,
+  effects: {
+    movedSteps: 0,
+    harvestedAmount: 0,
+    deliveredAmount: 0,
+    captureEvents: 0,
+    productionOrdersStarted: 0,
+  },
+  productionOrders: PRODUCTION_ORDERS,
+};
+
+/** 历史行（v1）：没有兵种分解。观测行是已归档的事实，读侧必须继续收。 */
+const FACTS_V1: TrialActionFacts = {
   version: 1,
   scriptSha256: "a".repeat(64),
   seed: 101,
@@ -114,7 +138,10 @@ it(
 it("行动事实 JSON Schema 保留旧行，接受完整、缺失 tick 与安全整数上界", () => {
   const fixtures: readonly JsonValue[] = [
     OLD_LINE,
+    // v1 历史行与 v2 新行同时被收：升版本不等于把旧档案读不动。
+    withFacts(FACTS_V1),
     withFacts(FACTS),
+    withFacts({ ...FACTS_V1, seat: 3 }),
     withFacts({ ...FACTS, complete: false, missingTicks: 1 }),
     withFacts({
       ...FACTS,
@@ -141,6 +168,7 @@ it("行动事实 JSON Schema 拒绝所有固定计数表的缺键和额外键", 
     ["calls", FACTS.calls, ACTION_API_NAMES],
     ["errors", FACTS.errors, ACTION_API_NAMES],
     ["effects", FACTS.effects, ACTION_EFFECT_NAMES],
+    ["productionOrders", FACTS.productionOrders, PRODUCTION_UNIT_NAMES],
   ] as const) {
     expect(
       validateTrialObservation(withFacts({ ...FACTS, [field]: { ...table, mystery: 0 } })).ok,
@@ -214,7 +242,9 @@ it("行动事实 JSON Schema 拒绝每个计数位置的负数、小数、不安
 
 it("行动事实 JSON Schema 继续限制版本、hash、座位域与 complete iff missingTicks=0", () => {
   for (const patch of [
-    { version: 2 },
+    // v2 与 v1 都是合法版本；不认识的是 v3。
+    { version: 3 },
+    { version: 0 },
     { scriptSha256: "a".repeat(63) },
     { scriptSha256: "A".repeat(64) },
     // 座位是每场参数：0..3 都合法（网格里候选四个座位各坐一次），域外仍拒。
@@ -229,6 +259,64 @@ it("行动事实 JSON Schema 继续限制版本、hash、座位域与 complete i
   for (const seat of [0, 1, 2, 3]) {
     expect(validateTrialObservation(withFacts({ ...FACTS, seat })).ok).toBe(true);
   }
+});
+
+it("行动事实的版本与兵种分解绑在一起：v2 缺分解被拒，v1 照收", () => {
+  expect(validateTrialObservation(withFacts(FACTS_V1)).ok).toBe(true);
+  // v2 声称有分解却没写 → 拒；写到一半（缺一个兵种）也拒。
+  expect(validateTrialObservation(withFacts({ ...FACTS_V1, version: 2 })).ok).toBe(false);
+  expect(
+    validateTrialObservation(
+      withFacts({
+        ...FACTS,
+        productionOrders: { worker: 1, melee: 0, ranged: 0 },
+      }),
+    ).ok,
+  ).toBe(false);
+  // 分解里的负数同样是畸形值。
+  expect(
+    validateTrialObservation(
+      withFacts({ ...FACTS, productionOrders: { ...PRODUCTION_ORDERS, melee: -1 } }),
+    ).ok,
+  ).toBe(false);
+});
+
+it("资源曲线摘要与经济死亡时刻：允许旧行缺席，收非负整数与 null", () => {
+  const withExtra = (extra: Record<string, JsonValue>): JsonValue => ({
+    ...OLD_LINE,
+    ...extra,
+  });
+  const curve = { min: 4, max: 16, longestStagnationTicks: 3, observedTicks: 9 };
+  expect(validateTrialObservation(withExtra({ resourceCurve: curve })).ok).toBe(true);
+  // 经济死亡：「没发生」是 null，不是 0（0 是「第 0 tick 死了」）。
+  expect(validateTrialObservation(withExtra({ economyDeadAtTick: null })).ok).toBe(true);
+  expect(validateTrialObservation(withExtra({ economyDeadAtTick: 0 })).ok).toBe(true);
+  for (const invalid of [-1, 0.5, "0", true, [], {}] as const) {
+    expect(validateTrialObservation(withExtra({ economyDeadAtTick: invalid })).ok).toBe(false);
+  }
+  // 曲线表与别处的计数表同一条纪律：闭合四键，不接受额外键。
+  for (const key of PRODUCTION_UNIT_NAMES) {
+    expect(validateTrialObservation(withExtra({ resourceCurve: { ...curve, [key]: 0 } })).ok).toBe(
+      false,
+    );
+  }
+  for (const key of ["min", "max", "longestStagnationTicks", "observedTicks"] as const) {
+    for (const invalid of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, "0", null, true] as const) {
+      expect(
+        validateTrialObservation(withExtra({ resourceCurve: { ...curve, [key]: invalid } })).ok,
+        `resourceCurve.${key}=${String(invalid)}`,
+      ).toBe(false);
+    }
+    const omitted = Object.fromEntries(Object.entries(curve).filter(([name]) => name !== key));
+    expect(validateTrialObservation(withExtra({ resourceCurve: omitted })).ok).toBe(false);
+  }
+  // 窗口至少一帧：零帧只能是「整栏缺席」，不能写成 observedTicks=0。
+  expect(
+    validateTrialObservation(withExtra({ resourceCurve: { ...curve, observedTicks: 0 } })).ok,
+  ).toBe(false);
+  expect(validateTrialObservation(withExtra({ resourceCurve: { ...curve, mystery: 0 } })).ok).toBe(
+    false,
+  );
 });
 
 const TERMINAL_SUMMARY = {

@@ -117,6 +117,14 @@ import {
   type TrialProbeScript,
 } from "./trial.js";
 import { gridSummaryPathOf, readTrialGridSummary } from "./trial-grid.js";
+import { readTrialObservations } from "./observations.js";
+import {
+  candidateMatchFactsOf,
+  describeCandidateRejection,
+  judgeCandidate,
+  type CandidateMatchFacts,
+  type CandidateRejection,
+} from "./pass-mark.js";
 import { scriptSizeLimit, validateScript } from "./validate.js";
 
 export type { FailureClassification } from "@model-war/schema";
@@ -262,10 +270,22 @@ export type ModelOutcome =
  * `scoreFromCandidateEvidence` 从候选证据旁的 `.grid.json` 读成绩(算术真源在 runner,生成侧只搬运)。
  * 测试注入假实现,把「成绩」与「网格」拆开验;注入 `async () => undefined` 就是「一次都不产出
  * 候选」的那条路径(零候选即失败档)。
+ *
+ * ── 为什么及格线的逐场事实也走这条接缝 ──
+ *
+ * 及格线(见 `pass-mark.ts`)读的是**同一族候选证据**里的观测行,而「候选证据在盘上长什么样」
+ * 只有这里知道。判决本身仍是纯函数(`judgeCandidate`);这条接缝只负责把证据**读出来**,
+ * 于是「成绩从哪来」与「哪一版能进档案」两件事不必各读一遍盘。
  */
-export type EvaluateScoring = (
-  submission: EvaluateSubmission,
-) => Promise<{ readonly score: TrialGridScore; readonly matchCount: number } | undefined>;
+export type EvaluateScoring = (submission: EvaluateSubmission) => Promise<
+  | {
+      readonly score: TrialGridScore;
+      readonly matchCount: number;
+      /** 及格线要读的逐场事实(`pass-mark.ts` 的 `candidateMatchFactsOf`)。 */
+      readonly facts: readonly CandidateMatchFacts[];
+    }
+  | undefined
+>;
 
 /** 一次 `evaluate` 的提交身份(服务算的)与它在会话里的位置(loop 算的)。 */
 export type EvaluateSubmission = {
@@ -619,7 +639,7 @@ const nonEmptyLines = (text: string): readonly string[] =>
     .filter((line) => line.length > 0);
 
 /**
- * 真网格的评分接缝:成绩逐字来自候选证据旁的 `.grid.json`。
+ * 真网格的评分接缝:成绩逐字来自候选证据旁的 `.grid.json`,及格线要的逐场事实来自同族的观测行。
  *
  * ── 为什么读盘而不是算 ──
  *
@@ -631,6 +651,13 @@ const nonEmptyLines = (text: string): readonly string[] =>
  *
  * 汇总里那个 `scriptSha256` 是候选**产物**(`.candidate.js`)的字节摘要——它是网格输入的身份;
  * 这里从盘上重算一遍再交给读入端,于是「盘上那份产物」与「网格说的那份产物」不一致时立即拒。
+ *
+ * ── 观测行与汇总同源,所以同一趟读 ──
+ *
+ * 及格线(`pass-mark.ts`)要读候选自己的存活窗口、攻击次数、兵种分解与名次——它们全在那份
+ * 观测文件里。`readTrialObservations` 已经校验过「这一行说的是这份产物、这张计划」,这里只是
+ * 把同一族证据一次读完,不让下游再猜一盘。观测文件缺失是 **infra 错**:评出成绩却没有观测
+ * 证据,说明这盘不是本次生成写的,不能默认为「无事实」。
  */
 export const scoreFromCandidateEvidence = (deps: {
   readonly root: string;
@@ -648,9 +675,19 @@ export const scoreFromCandidateEvidence = (deps: {
       expectedPlan: plan,
       scriptSha256: productSha256,
     });
+    const readings = readTrialObservations(
+      join(archiveDir, submission.observationsFile),
+      productSha256,
+      plan,
+    );
+    if (readings === undefined)
+      throw new Error(
+        `候选证据缺观测文件(及格线无法判):${join(archiveDir, submission.observationsFile)}`,
+      );
     return {
       score: summary.score,
       matchCount: summary.plan.matchesPerCandidate,
+      facts: candidateMatchFactsOf(readings, plan),
     };
   };
 };
@@ -923,21 +960,39 @@ export const generateOneModel = async (
       );
     }
 
-    // ── 候选:每一次真评出成绩的 evaluate 产出一个(顺序 = 第几次评测)。──
+    // ── 候选:过了及格线的每一次 evaluate 产出一个(顺序 = 第几次评测)。──
     //
     // 快照本身已经由 `evaluate` 服务在评测那一刻落进 `archive/<slug>/`(「快照即提交」),
-    // 这里只做三件事:找它、读它的**字节**算产物摘要、把成绩拼进候选条目。重读工作区会把
-    // 「评完之后又改过」混进成绩里,而模型可能只是想清理一下。
+    // 这里只做四件事:找它、读它的**字节**算产物摘要、过一遍及格线、把成绩拼进候选条目。
+    // 重读工作区会把「评完之后又改过」混进成绩里,而模型可能只是想清理一下。
     // 会话失败时这一族旁挂产物在 `finally` 里被撤掉:没有 commit 就没有留下的理由。
+    //
+    // ── 没过及格线的候选不进候选序 ──
+    //
+    // 它们不是「低分候选」,而是「不该进档案的候选」:进了候选序就可能被 `winnerOf` 冻结成
+    // 正式档,而报告侧又会按同一串候选复算胜者(两边必须看到同一份候选序)。所以拒收 = 不
+    // 落进 `candidates`;理由另存一份,在零候选时写进失败档的 `message` / `diagnostics`。
     const scoring =
       request.evaluateScoring ??
       scoreFromCandidateEvidence({ root: request.root, slug, plan: planOf });
     const archiveDir = join(request.root, "archive", slug);
+    /** 被及格线拦下的候选:只留判决依据,不进档案。 */
+    const rejections: ScreenedOutCandidate[] = [];
     for (const step of loop.steps) {
       const submission = submissionOfStep(loop, step, runId);
       if (submission === undefined) continue;
       const scored = await scoring(submission);
       if (scored === undefined) continue;
+      const verdict = judgeCandidate(scored.facts);
+      if (!verdict.passed) {
+        rejections.push({
+          step: step.step,
+          averagePoints: scored.score.averagePoints,
+          reasons: verdict.reasons,
+          facts: scored.facts,
+        });
+        continue;
+      }
       // `scriptSha256` 是**产物**的哈希(报告侧复算的就是 `.candidate.js` 的字节),不是
       // `evaluate` 报的那份源哈希——两者不是同一个数,混用会让每份档都读成 `mismatch`。
       const scriptFile = candidateScriptFile(submission.observationsFile);
@@ -979,6 +1034,10 @@ export const generateOneModel = async (
     };
 
     // ── 落档:有候选就有成绩,一个都没有就是失败档。──
+    //
+    // 「一个都没有」有两路:一次都没产出候选(旧路径),或产出的候选全被及格线拦下。两路共用
+    // 同一条失败档与同一个分类(按会话终止原因),因为结论是同一句「这一场没交出可用候选」;
+    // 分得出来的是**理由**:后一路把逐条拒收理由写进 `message` / `diagnostics`。
     if (candidates.length === 0) {
       return {
         kind: "failed",
@@ -989,8 +1048,11 @@ export const generateOneModel = async (
           classification: FAILURE_CLASSIFICATION_OF_TERMINATION[loop.termination],
           prompts: [],
           generationLog,
-          diagnostics: diagnosticLines(loop),
-          message: messageOfNoCandidate(slug, loop),
+          diagnostics: [...screeningLines(rejections), ...diagnosticLines(loop)],
+          message:
+            rejections.length === 0
+              ? messageOfNoCandidate(slug, loop)
+              : messageOfScreenedOut(slug, rejections),
         },
       };
     }
@@ -1000,6 +1062,9 @@ export const generateOneModel = async (
     // 候选是一串迭代,而迭代不保证单调:`evaluate` 给了分数,模型仍可能把好设计改坏
     // (把逐单位的目标分配改成全军一个目标,分数就掉下来了),而它未必回滚到分数最高的那一次。
     // 旧规则取末位,于是冻结的恰好可能是最差的一份——判据不能假设「最后一次提交 = 最好的一次」。
+    //
+    // 均分高不等于能进档案:及格线在**收集时**先跑过了(没过线的不在这串里),所以这里比较的
+    // 是「过了线的候选里谁最强」。
     //
     // 顺序与选拔复算同源(`@model-war/schema` 的 `compareSelectionCandidates`):均分降序 →
     // 较晚的那一次 → 摘要字典序。两处必须是同一条判据,否则写出来的档与读它的复算会各挑一个胜者。
@@ -1140,6 +1205,9 @@ const submissionOfStep = (
 /**
  * 从候选序里选出冻结哪一版:**均分最高**,并列时取较晚的那一次。
  *
+ * 候选序里只剩**过了及格线**的那几版(没过线的在收集时就已拦下,见 `pass-mark.ts`),
+ * 所以这里不需要再判一次「能不能打」——两件事分开做,选胜者的四条顺序才能与选拔复算逐字同源。
+ *
  * 顺序由 `@model-war/schema` 的 `compareSelectionCandidates` 定,与选拔复算同一条判据。
  * agent 形态的候选没有 `stage`,把步号同时投影成 `stage` 与 `protocolRound`:一次 `evaluate`
  * 占一个协议轮,`step` 就是那个轮号(见 `ArchiveOptimizationCandidateAgent` 的注解)。
@@ -1238,6 +1306,39 @@ const messageOfNoCandidate = (slug: string, loop: AgentLoopResult): string => {
   }
   return head;
 };
+
+/** 被及格线拦下的一个候选:只留判决依据(不进候选序,也不进档案的 candidates)。 */
+type ScreenedOutCandidate = {
+  readonly step: number;
+  readonly averagePoints: number;
+  readonly reasons: readonly CandidateRejection[];
+  readonly facts: readonly CandidateMatchFacts[];
+};
+
+/**
+ * 零候选里「候选全被及格线拦下」那一路的一句人话。
+ *
+ * 与 `messageOfNoCandidate` 并列而不合并:那一路的处方是「去跑一次 evaluate」,这一路的处方是
+ * 「下一版得造兵/得打仗/得活得久」——两句话长得像,指向的下一步不一样。
+ */
+const messageOfScreenedOut = (
+  slug: string,
+  rejections: readonly ScreenedOutCandidate[],
+): string => {
+  const steps = rejections.map((item) => `第 ${String(item.step)} 步`).join(" / ");
+  return (
+    `模型 ${slug} 的 ${String(rejections.length)} 个候选全部没过及格线(${steps}),` +
+    `没有可以收下的版本:逐条理由与支撑数见诊断(评了不等于能进档案)`
+  );
+};
+
+/** 及格线拒收的诊断行:一条候选一行,带上支撑那次判决的数。 */
+const screeningLines = (rejections: readonly ScreenedOutCandidate[]): readonly string[] =>
+  rejections.map(
+    (item) =>
+      `及格线拒收 第 ${String(item.step)} 步(均分 ${String(item.averagePoints)}):` +
+      `${item.reasons.map((reason) => describeCandidateRejection(reason, item.facts)).join("；")}`,
+  );
 
 /**
  * 失败档的诊断行:最后几步到底怎么了。

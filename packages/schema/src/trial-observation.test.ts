@@ -11,6 +11,7 @@ import {
   type ActionCallCounts,
   type ActionEffects,
   type ActionErrorCounts,
+  type TrialUnitTable,
 } from "./index.js";
 
 type Equals<A, B> =
@@ -65,6 +66,10 @@ export type ActionErrorCodeSchemaKeysMatchType = Assert<
 >;
 export type ActionEffectsSchemaKeysMatchType = Assert<
   Equals<keyof FactsSchema["effects"]["properties"], keyof ActionEffects>
+>;
+// v2 的兵种分解：键集与终局单位表同一组四个兵种（两处都是「逐兵种计数表」）。
+export type ProductionOrdersSchemaKeysMatchType = Assert<
+  Equals<keyof FactsSchema["productionOrders"]["properties"], keyof TrialUnitTable>
 >;
 
 it("行动事实的行动名与错误码按公开注入面目录逐字投影", () => {
@@ -138,6 +143,46 @@ it("行动事实 JSON Schema 的固定计数表闭合且只接受非负安全整
   }
   expect(facts.observedTicks).toEqual(count);
   expect(facts.missingTicks).toEqual(count);
+});
+
+it("行动事实两个版本并存：v2 必带兵种分解，v1 的旧行不带", () => {
+  const facts = TRIAL_OBSERVATION_JSON_SCHEMA.properties.actionFacts;
+  expect(facts.properties.version).toEqual({ enum: [1, 2] });
+  const conditionals = facts.allOf;
+  expect(conditionals).toHaveLength(2);
+  // 一个 schema 对象只有一个 if/then/else，两条跨字段条件用 allOf 并列。
+  expect(conditionals.map((entry) => entry.if)).toEqual([
+    { properties: { missingTicks: { const: 0 } } },
+    { properties: { version: { const: 2 } } },
+  ]);
+  expect(conditionals[1]?.then).toEqual({ required: ["productionOrders"] });
+  // 那一栏本身仍然是闭合的四键计数表。
+  expect(facts.properties.productionOrders.type).toBe("object");
+  expect(facts.properties.productionOrders.additionalProperties).toBe(false);
+  expect(facts.properties.productionOrders.required).toEqual([
+    "worker",
+    "melee",
+    "ranged",
+    "cavalry",
+  ]);
+});
+
+it("资源曲线摘要的四个数都是非负安全整数，采样窗口至少一帧", () => {
+  const observed = TRIAL_OBSERVATION_JSON_SCHEMA.required;
+  expect(observed).not.toContain("resourceCurve");
+  expect(observed).not.toContain("economyDeadAtTick");
+  const curve = TRIAL_OBSERVATION_JSON_SCHEMA.properties.resourceCurve;
+  expect(curve.required).toEqual(["min", "max", "longestStagnationTicks", "observedTicks"]);
+  expect(curve.additionalProperties).toBe(false);
+  const count = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
+  expect(curve.properties.min).toEqual(count);
+  expect(curve.properties.max).toEqual(count);
+  expect(curve.properties.longestStagnationTicks).toEqual(count);
+  expect(curve.properties.observedTicks).toEqual({ ...count, minimum: 1 });
+  // 「没发生」写成 null，「第 0 tick 发生」写成 0：两者必须都收，且不是同一个值。
+  expect(TRIAL_OBSERVATION_JSON_SCHEMA.properties.economyDeadAtTick).toEqual({
+    anyOf: [count, { type: "null" }],
+  });
 });
 
 type TerminalSummary = import("./index.js").TrialTerminalSummary;

@@ -18,19 +18,24 @@
  *
  * ── 为什么现在就把形状定死 ──
  *
- * v1 填得少（3 场、单图、候选恒 0 号位、三份基准脚本），v3 填满网格（8 场、两张图、
- * 候选在四个座位各坐一次、三份钉死的存档陪练每一场都在座）。两版**形状相同**：`version`
- * 升号，`matchesPerCandidate` 与 `matches` 的长度随之变大，`scripts` 换成三份陪练、`maps` 变两张。
+ * v1 填得少（3 场、单图、候选恒 0 号位、三份基准脚本），v4 填满网格（8 场、两张图、
+ * 四份钉死的存档陪练里每场三份在座、候选在四个座位各坐两次）。两版**形状相同**：`version`
+ * 升号，`matchesPerCandidate` 与 `matches` 的长度随之变大，`scripts` 换成四份陪练、`maps` 变两张。
  *
  * v2 是**已作废的中间版**（四份陪练里有一份是「在位」，即该模型自己的最近一次冻结存档，
  * 四份轮空一份凑 32 场）。那一档把对手与候选自己的历史绑在一起，量到的不是「对固定陪练
- * 能打多少」；v3 把它删掉，对手恒为三份钉死的存档。旧 v2 计划不迁移、不回填，读入端按
- * `version` 拒读（`TRIAL_PLAN_JSON_SHAPE` 的 `version` 是 `const`，重建也由 `checkTrialPlan` 判）。
+ * 能打多少」；v3 把它删掉，对手恒为三份钉死的存档。
+ *
+ * v3 也是历史版：三份陪练每场都在座，四座位轮转 × 两图。它的问题是「对手只有三份」——
+ * 三份固定陪练可以被针对着调优，调出来的东西在真实赛季里不成立。v4 把陪练池扩到四份，
+ * 每场仍只有四个座位（候选 + 三份陪练），四种三份在座的组合各跑两张图，场数仍是 8。
+ * 旧 v2 / v3 计划不迁移、不回填，读入端按 `version` 拒读（`TRIAL_PLAN_JSON_SHAPE` 的
+ * `version` 是 `const`，重建也由 `checkTrialPlan` 判）。
  *
  * ── 计划里的对手 id 是**角色限定**的 ──
  *
- * 候选模型自己可能就是榜首/中位/末位之一（给 `claude-opus-5-5` 生成时，候选与榜首是同一个
- * 模型的两份字节），所以 id 不是裸 slug，而是 `<role>:<slug>`（`top:claude-opus-5-5`）。
+ * 候选模型自己可能就是四份陪练之一（给 `deepseek-v4.1-flash` 生成时，候选与次强那一份是
+ * 同一个模型的两份字节），所以 id 不是裸 slug，而是 `<role>:<slug>`（`upper:deepseek-v4.1-flash`）。
  * `role` 仍单列；`seats` 引用角色限定 id。同一 slug 允许按角色重复出现。
  *
  * ── 版本怎么读 ──
@@ -40,11 +45,17 @@
  * 「版本 1、无计划字段」，不迁移、不回填（见 runner 侧 `archiveTrialPlanOf`）。
  */
 
-/** 计划形状版本。v1 = 三场单图试跑；v3 = 三陪练 × 四座位 × 两图的网格（8 场）。 */
-export const TRIAL_PLAN_VERSION = 3 as const;
+/** 计划形状版本。v1 = 三场单图试跑；v4 = 四陪练三选一 × 两图的网格（8 场）。 */
+export const TRIAL_PLAN_VERSION = 4 as const;
 
-/** 陪练角色：`benchmark` 属 v1 的历史取值（三份基准脚本），网格只用后三种。 */
-export const TRIAL_SPARRING_ROLES = ["benchmark", "top", "mid", "last"] as const;
+/**
+ * 陪练角色：`benchmark` 属 v1 的历史取值（三份基准脚本），网格只用后四种。
+ *
+ * 后四个按**强弱序**排：`top` 最强 / `upper` 次强 / `lower` 次弱 / `last` 最弱。
+ * 序是身份的一部分（座位号 = 角色序，见 `TRIAL_SPARRING_ROLE_ORDER`），不是显示顺序。
+ * v3 的 `mid` 在四档里说不清是「偏强」还是「偏弱」，所以并进序数名。
+ */
+export const TRIAL_SPARRING_ROLES = ["benchmark", "top", "upper", "lower", "last"] as const;
 export type TrialSparringRole = (typeof TRIAL_SPARRING_ROLES)[number];
 
 /** 候选的座位占位身份；候选自己的身份是它编译产物的 sha256，不进计划。 */
@@ -86,7 +97,7 @@ export type TrialPlan = {
   readonly ruleset: string;
   readonly rulesetSha256: string;
   readonly sandboxRuntimeHash: string;
-  /** 对手们（不含候选）；网格 v3 恒为三份陪练，顺序即角色序（榜首 → 中位 → 末位）。 */
+  /** 对手们（不含候选）；网格 v4 恒为四份陪练，顺序即角色序（榜首 → 次强 → 次弱 → 末位）。 */
   readonly scripts: readonly TrialPlanScript[];
   readonly maps: readonly TrialPlanMap[];
   readonly matchesPerCandidate: number;
@@ -95,9 +106,9 @@ export type TrialPlan = {
 };
 
 /**
- * ── 历史（v1）取值：读旧观测与旧档时用，不参与 v2 网格的构造 ──
+ * ── 历史（v1）取值：读旧观测与旧档时用，不参与评测网格的构造 ──
  *
- * 网格（v2）的种子、地图、座位都由 `buildTrialPlan` 从事实派生（每格一个固定种子），
+ * 网格的种子、地图、座位都由 `buildTrialPlan` 从事实派生（每格一个固定种子），
  * 这三个常量仍被报告侧（读 v1 观测行）与选拔（单图）使用。
  */
 
@@ -118,22 +129,28 @@ export const TRIAL_BENCHMARK_IDS = [
 ] as const;
 
 /**
- * ── 评测网格（v3）的维度与固定取值 ──
+ * ── 评测网格（v4）的维度与固定取值 ──
  *
- * 网格 = 座位 × 地图，每个格子恰好一场；种子**不是维度**，每格一个固定值。
- * 对手集合不轮换：三份陪练每一场都在座，所以没有「轮空一份」形成的组合维度。
+ * 网格 = 组合 × 地图，每个格子恰好一场；种子**不是维度**，每格一个固定值。
+ *
+ * 「组合」= 四份陪练里**哪三份在座**（四人局 = 候选 + 三份陪练）。四份里轮空一份，
+ * 于是恰好四种组合；组合 `i` 附加「候选坐第 `i` 号座位」，候选因此在四个座位上各坐两次。
+ * 座位偏置因此不是靠多跑几场摊平的，是靠组合顺序与候选座位一一对应消掉的。
  */
 
 /** 网格的两张地图（2026-11-02 拍定）：走廊窄口 + 开阔平原；`fortress-core` 暂不用。 */
 export const TRIAL_GRID_MAP_NAMES = ["corridor-split", "open-clash"] as const;
 
 /**
- * 对手分组数：恒 1 —— 三份陪练每一场都在座，没有「轮空一份」形成的组合。
+ * 组合数：四份陪练里三份在座的组合数（C(4,3) = 4）。
  *
- * 保号的理由：场序（`matchIndex`）与种子都由它乘出来，写死 1 会让「为什么是 1」失去
- * 出处；而它一旦不是 1，就说明对手集合又开始轮换了，那是另一个设计决策。
+ * 它与座位数**数值相同**不是巧合而是本网格的前提：组合 `i` 让候选坐座位 `i`，所以
+ * 「组合数 = 座位数」成立时候选座位才被一一定住。两者一旦不等（比如陪练池扩到五份），
+ * 这条对应关系就断了，得重新设计座位分配——`buildTrialPlan` 有一条断言拦这件事。
+ *
+ * 场序（`matchIndex`）与种子都由它乘出来，所以它是常量而不是从陪练表推出来的变量。
  */
-export const TRIAL_GRID_COMBO_COUNT = 1 as const;
+export const TRIAL_GRID_COMBO_COUNT = 4 as const;
 
 /** 座位数（四人对称）。 */
 export const TRIAL_GRID_SEAT_COUNT = 4 as const;
@@ -147,17 +164,19 @@ export const TRIAL_GRID_SEAT_COUNT = 4 as const;
 export const TRIAL_GRID_SEED_BASE = 5000 as const;
 
 /**
- * 网格场数：1 组合 × 4 座位 × 2 图 = 8。
+ * 网格场数：4 组合 × 2 图 = 8。
+ *
+ * 座位**不是**乘数：候选坐哪由组合号定（见 `TRIAL_GRID_COMBO_COUNT`），每个组合里候选只坐
+ * 一个座位，所以 4 个组合已经把四个座位各占两次（每个组合两张图）。
  *
  * ── 8 场比 32 场噪声大：这一条是取舍，不是遗漏 ──
  *
  * 每次 `evaluate` 的名次积分平均是 8 场的均值，单场 0..3 分的抖动因此比 32 场时大：方差按
  * 场数反比缩放，标准差约 2 倍。所以**两次评测之间的小幅涨落不足以说明策略变好**——判断要
- * 看对差表里逐格的方向是否一致，别把一次 0.1 的均分变化当成结论。座位偏差不靠场数摊平，
- * 靠 4 个座位各坐一次（`rotateSeats` 轮转）；两张图各 4 场，图间差异同样只由轮转消减。
+ * 看对差表里逐格的方向是否一致，别把一次 0.1 的均分变化当成结论。座位偏差靠 4 个组合各坐
+ * 一个座位摊平；两张图各 4 场，图间差异同样只由组合轮换消减。
  */
-export const TRIAL_MATCHES_PER_CANDIDATE =
-  TRIAL_GRID_COMBO_COUNT * TRIAL_GRID_SEAT_COUNT * TRIAL_GRID_MAP_NAMES.length;
+export const TRIAL_MATCHES_PER_CANDIDATE = TRIAL_GRID_COMBO_COUNT * TRIAL_GRID_MAP_NAMES.length;
 
 /** 对手 id 的角色限定分隔符（`top:claude-opus-5-5`）；见文件头注。 */
 export const TRIAL_SCRIPT_ID_SEPARATOR = ":" as const;
@@ -166,15 +185,21 @@ export const TRIAL_SCRIPT_ID_SEPARATOR = ":" as const;
 export const TRIAL_PLAYER_IDS = [TRIAL_CANDIDATE_ID, ...TRIAL_BENCHMARK_IDS] as const;
 
 /**
- * ── 陪练池：三份**钉死**的身份（2026-11-02 拍定，不随榜单滚动重算） ──
+ * ── 陪练池：四份**钉死**的身份（不随榜单滚动重算） ──
  *
- * 名次来源：`runs/2026-11-02T04-53-46-815Z`（规则 v2、season-s2、840 局）。
+ * 强强序是这份表的全部意义：阵容有梯度才量得出「对强弱各有几分」，而四份恰好卡在四个
+ * 能分开的档次上。
  *
- * | 席位 | 模型 | 名次 / 赛季总分 |
+ * | 席位 | 模型 | 依据 |
  * |---|---|---|
- * | 榜首 `top` | claude-opus-5-5 | #1 / 915 |
- * | 中位 `mid` | minimax-m3.1-flash | #6（10 席的中位）/ 456 |
+ * | 榜首 `top` | claude-opus-5-5 | s2 第 1（均分 2.72 / 915 分） |
+ * | 次强 `upper` | deepseek-v4.1-flash | s2 第 3（均分 1.85 / 622 分） |
+ * | 次弱 `lower` | minimax-m3.1-flash | s2 第 6（均分 1.36 / 456 分） |
  * | 末位 `last` | ernie-5.5-flash-preview | 未上榜（2026-11-26 新档） |
+ *
+ * 名次来源：`runs/2026-11-02T04-53-46-815Z`（规则 v2、season-s2、840 局，四人同桌逐场记账，
+ * 四人的出场次数与座位分布相同，所以它们的均分是**同一把尺子**上的读数）。三档线性分开：
+ * 2.72 / 1.85 / 1.36，相邻差 0.87 与 0.49，比 s2 报告里相邻名次的噪声区间大一个量级。
  *
  * 末位那一格换过两次。原先的 `glm-5.3-flash` 在本仓 8 场网格上只拿到 1/24——
  * 与另一份 4% 档并列倒数第二，只比 0 分的强；拿它当末位等于把「弱档」做成了一道送分题。
@@ -185,7 +210,24 @@ export const TRIAL_PLAYER_IDS = [TRIAL_CANDIDATE_ID, ...TRIAL_BENCHMARK_IDS] as 
  * 换末位不是「按实测分数挑最弱的」：分数只是排除「根本不是对手」那一种，
  * 真正的判据是「它演示了完整的一局，只是打不过」。
  *
- * 三份就是全部对手：对手集合只在名次轴上铺开（强 / 中 / 弱），不掺「候选自己的历史版本」——
+ * ── 次强为什么是 `deepseek-v4.1-flash`，为什么钉那一档 ──
+ *
+ * 它是 s2 名册里的第 3，正卡在榜首与次弱之间：四份因此是「#1 / #3 / #6 / 弱」四个可分的
+ * 档，而不是往三份里硬塞一份同档的。
+ *
+ * 钉的存档是 `archive/deepseek-v4.1-flash/2026-12-06T10-28-58-092Z`——它在 disk 上剩下的
+ * 那些档里是**最新的一份**，也正是 season-s7 名册点的那一份（`season.yaml` 的
+ * `participants`）：拿它当陪练，同族候选面对的「旧我」就是赛季里真实在打的那一版，而不是
+ * 某个早已不在名册上的中间轮。它自己的最后一次 `evaluate` 是 8 场 19 分（均分 2.375），
+ * 落在榜首那档之下、次弱那档之上——与 s2 的定位一致（各自网格的口径不同，只用来排除
+ * 「这一档已经不在那个档次上」，不用来给四份排序）。
+ *
+ * **候选恰好就是这份模型时会发生什么**：计划把对手写成角色限定 id
+ * （`upper:deepseek-v4.1-flash`），候选的身份是它自己编译产物的摘要，两者不撞名；同族的
+ * 那个陪练是**冻结旧档**，不是正在被生成的这一份。报告把两者分开写（见
+ * `packages/runner/src/archive-report.ts` 的同族注）。
+ *
+ * 四份就是全部对手：对手集合只在强弱轴上铺开，不掺「候选自己的历史版本」——
  * 那一档量到的是「跟自己比」，与「对固定陪练能打多少」不是同一件事，且它会随本机 `archive/`
  * 里有什么而变，同一份脚本换台机器就能换出一张不同的网格。
  *
@@ -195,7 +237,7 @@ export const TRIAL_PLAYER_IDS = [TRIAL_CANDIDATE_ID, ...TRIAL_BENCHMARK_IDS] as 
  * 同一口径），由装载方现算并与这里比对，不符即拒绝。
  */
 
-/** 榜单侧的三份钉死身份（`benchmark` 是 v1 的历史取值，不在网格里）。 */
+/** 榜单侧的四份钉死身份（`benchmark` 是 v1 的历史取值，不在网格里）。 */
 export type TrialSparringLadderRole = Exclude<TrialSparringRole, "benchmark">;
 
 /** 一份钉死的陪练身份：模型 slug + 冻结存档 + 期望内容摘要。 */
@@ -208,7 +250,7 @@ export type TrialSparringIdentity = {
   readonly scriptSha256: string;
 };
 
-/** 榜首 / 中位 / 末位三份钉死的身份（顺序即计划里 `scripts` 的顺序）。 */
+/** 榜首 / 次强 / 次弱 / 末位四份钉死的身份（顺序即计划里 `scripts` 的顺序）。 */
 export const TRIAL_SPARRING_LADDER = [
   {
     role: "top",
@@ -217,7 +259,13 @@ export const TRIAL_SPARRING_LADDER = [
     scriptSha256: "899b957f894bf706c710e90fa84bfeaafccbdd82c3c3f75f8c296ad84deface7",
   },
   {
-    role: "mid",
+    role: "upper",
+    id: "deepseek-v4.1-flash",
+    runId: "2026-12-06T10-28-58-092Z",
+    scriptSha256: "dc273b70683f3d1c980103bcafcc8a7b20e7553d097a22bfe0c8b750b4cb9384",
+  },
+  {
+    role: "lower",
     id: "minimax-m3.1-flash",
     runId: "2026-10-13T13-48-45-729Z",
     scriptSha256: "c80854d390033017e0cb7ae6200726fdcb3caa7e5b7111b73830a2df53e907a7",
@@ -230,8 +278,30 @@ export const TRIAL_SPARRING_LADDER = [
   },
 ] as const satisfies readonly TrialSparringIdentity[];
 
-/** 计划里三份陪练的顺序：榜首 → 中位 → 末位（座位轮转按整组轮转，顺序即身份序）。 */
-export const TRIAL_SPARRING_ROLE_ORDER = ["top", "mid", "last"] as const;
+/**
+ * 计划里四份陪练的顺序：榜首 → 次强 → 次弱 → 末位。
+ *
+ * 这个顺序**就是座位号**：网格里第 k 号角色恒坐第 k 号座位，组合 k 让它轮空、候选补进第 k 号
+ * 座位（见 runner 的 `buildTrialPlan`）。所以顺序换了就是另一张网格，`planSha256` 跟着换。
+ */
+export const TRIAL_SPARRING_ROLE_ORDER = ["top", "upper", "lower", "last"] as const;
+
+/**
+ * 角色 → 中文讲法：**全仓只有这一份**。
+ *
+ * 两个消费方（runner 的 `sparring-pool.ts` 拼拒收理由、gen 的 `observations.ts` 渲染反馈）从这里取，
+ * 不再各自抄一份：多抄的那份在改四档时不会跟着动，而它长在**给人看的文本**里，漂了也没有断言会红。
+ * 取值与 `docs/gdd.md` 的排行榜口径一致（`benchmark` 是 v1 的历史取值，只出现在旧计划里）。
+ *
+ * `satisfies Record<TrialSparringRole, string>` 把「五档缺一档」按在编译期：加角色时这里不补就编不过。
+ */
+export const TRIAL_SPARRING_ROLE_LABELS = {
+  benchmark: "基准",
+  top: "榜首",
+  upper: "次强",
+  lower: "次弱",
+  last: "末位",
+} as const satisfies Readonly<Record<TrialSparringRole, string>>;
 
 /** sha256 摘要在计划与汇总里的统一形状。 */
 const SHA256_JSON_SCHEMA = { type: "string", pattern: "^[0-9a-f]{64}$" } as const;

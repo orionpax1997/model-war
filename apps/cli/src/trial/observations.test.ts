@@ -261,3 +261,42 @@ it("终局摘要 JSONL 只写合同白名单，旧行未知且不泄漏嵌套额
   expect(rows.join("\n")).not.toContain("HOST_SECRET");
   expect(rows.map((line) => JSON.parse(line))).toEqual([hit(0), { ...hit(1), terminalSummary }]);
 });
+
+it("资源曲线与经济死亡逐键写进白名单：缺栏（未知）不写，null（没发生）照写", () => {
+  const curve = { min: 4, max: 16, longestStagnationTicks: 3, observedTicks: 9 };
+  const withCurve = { ...hit(1), resourceCurve: curve, economyDeadAtTick: null };
+  const withDeath = { ...hit(2), economyDeadAtTick: 0 };
+  const unknown = { ...hit(3), resourceCurve: undefined, economyDeadAtTick: undefined };
+  const lines = trialObservationLines([hit(0), withCurve, withDeath, unknown]).map(
+    (line) => JSON.parse(line) as Record<string, unknown>,
+  );
+  // 作废场那一行（作废 = 未知）：两栏都不在，而不是 0 或 null。
+  expect(lines[0]).toEqual(hit(0));
+  expect(lines[1]).toEqual({ ...hit(1), resourceCurve: curve, economyDeadAtTick: null });
+  // 「第 0 tick 经济死亡」写成 0，与「没发生」（null）分得开。
+  expect(lines[2]).toEqual({ ...hit(2), economyDeadAtTick: 0 });
+  expect(lines[3]).toEqual(hit(3));
+});
+
+it("新栏逐键抄写：宿主塞进来的额外键不落盘（观测文件是对外发布物）", () => {
+  const contaminated = {
+    ...hit(0),
+    resourceCurve: {
+      min: 4,
+      max: 16,
+      longestStagnationTicks: 3,
+      observedTicks: 9,
+      secret: "HOST_SECRET",
+    },
+    economyDeadAtTick: 2,
+  };
+  const [line] = trialObservationLines([contaminated]).map(
+    (rendered) => JSON.parse(rendered) as Record<string, unknown>,
+  );
+  expect(line).toEqual({
+    ...hit(0),
+    resourceCurve: { min: 4, max: 16, longestStagnationTicks: 3, observedTicks: 9 },
+    economyDeadAtTick: 2,
+  });
+  expect(JSON.stringify(line)).not.toContain("HOST_SECRET");
+});

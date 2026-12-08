@@ -726,3 +726,156 @@ it("一次读数都没采到 → peakUsage 缺席（不补零）", { timeout: 30
   });
   expect(outcome.peakUsage).toBeUndefined();
 });
+
+// ── 试跑事实的三处扩展：兵种分解 / 资源曲线 / 经济死亡 ─────────────────────────
+//
+// 三条都只经真实 `runMatch` + 桩执行器（不起 VM）：要钉的是「宿主记下来的与引擎真发生的一致」，
+// 不是沙箱计数（那一侧归 `packages/engine` 的 `quickjs.test.ts`）。
+
+/** 每 tick 都往自己的主基地下一单、只造一种兵。 */
+const spawningStub = (seat: number, unitType: "worker" | "melee") => ({
+  setSnapshot: (_snapshot: unknown): void => {},
+  drainIntents: () => ({
+    intents: [{ kind: "spawnUnit" as const, baseId: seat, unitType }],
+    observations: [],
+  }),
+});
+
+const sumOrders = (orders: {
+  readonly worker: number;
+  readonly melee: number;
+  readonly ranged: number;
+  readonly cavalry: number;
+}): number => orders.worker + orders.melee + orders.ranged + orders.cavalry;
+
+it("兵种分解对得上：只造农民的那局只有农民，只造近战的那局只有近战", { timeout: 30_000 }, () => {
+  const run = (unitType: "worker" | "melee") =>
+    runTrialMatch({
+      runners: [spawningStub(0, unitType), recordingStub({}), recordingStub({}), recordingStub({})],
+      players: [...players],
+      ruleset,
+      map: wiringMap,
+      seed: 101,
+      matchIndex: 0,
+      budget: {},
+      head: { runner: "stub", timezoneOffset: "+00:00", mapHash: "test" },
+    });
+  const workers = run("worker").actionFacts;
+  expect(workers.productionOrders.worker).toBeGreaterThan(0);
+  expect({
+    melee: workers.productionOrders.melee,
+    ranged: workers.productionOrders.ranged,
+    cavalry: workers.productionOrders.cavalry,
+  }).toEqual({ melee: 0, ranged: 0, cavalry: 0 });
+  // 分解只是那一栏总数的另一种写法：两项在写侧同一处累加，和恒等于总数。
+  expect(sumOrders(workers.productionOrders)).toBe(workers.effects.productionOrdersStarted);
+
+  const melee = run("melee").actionFacts;
+  expect(melee.productionOrders.melee).toBeGreaterThan(0);
+  expect({
+    worker: melee.productionOrders.worker,
+    ranged: melee.productionOrders.ranged,
+    cavalry: melee.productionOrders.cavalry,
+  }).toEqual({ worker: 0, ranged: 0, cavalry: 0 });
+  expect(sumOrders(melee.productionOrders)).toBe(melee.effects.productionOrdersStarted);
+});
+
+it(
+  "资源曲线：采样窗口等于调度到的 tick 数，安静的一局最长停滞是窗口减一",
+  { timeout: 30_000 },
+  () => {
+    const outcome = runTrialMatch({
+      runners: [...quiet],
+      players: [...players],
+      ruleset: { ...ruleset, tickLimit: 5 },
+      map: wiringMap,
+      seed: 101,
+      matchIndex: 0,
+      budget: {},
+      head: { runner: "stub", timezoneOffset: "+00:00", mapHash: "test" },
+    });
+    const curve = outcome.resourceCurve;
+    if (curve === undefined) throw new Error("资源曲线缺席：一帧快照都没采到");
+    // 一回合一帧（步 0 的 setSnapshot），窗口就是这一局跑过的 tick 数。
+    expect(curve.observedTicks).toBe(5);
+    // 什么都不干 → 资源一条直线；开局值从规则集现读，不复制到测试里。
+    expect({ min: curve.min, max: curve.max }).toEqual({
+      min: ruleset.initialResources,
+      max: ruleset.initialResources,
+    });
+    expect(curve.longestStagnationTicks).toBe(curve.observedTicks - 1);
+  },
+);
+
+it("资源曲线分开最低与最高：会花钱的一局下限低于开局，上限仍是开局", { timeout: 30_000 }, () => {
+  const outcome = runTrialMatch({
+    runners: [spawningStub(0, "worker"), recordingStub({}), recordingStub({}), recordingStub({})],
+    players: [...players],
+    ruleset: { ...ruleset, tickLimit: 6 },
+    map: wiringMap,
+    seed: 101,
+    matchIndex: 0,
+    budget: {},
+    head: { runner: "stub", timezoneOffset: "+00:00", mapHash: "test" },
+  });
+  const curve = outcome.resourceCurve;
+  if (curve === undefined) throw new Error("资源曲线缺席：一帧快照都没采到");
+  // 只花钱不采集：最高就是开局那一刻，最低是最后一单之后剩下的。
+  expect(curve.max).toBe(ruleset.initialResources);
+  expect(curve.min).toBeLessThan(ruleset.initialResources);
+  expect(curve.min).toBeGreaterThanOrEqual(0);
+});
+
+it(
+  "经济死亡进观测：没有农民且资源不够 → 记下首发那一 tick；有农民 → null",
+  { timeout: 30_000 },
+  () => {
+    const base = {
+      players: [...players],
+      map: wiringMap,
+      seed: 101,
+      matchIndex: 0,
+      budget: {},
+      head: { runner: "stub", timezoneOffset: "+00:00", mapHash: "test" },
+    } satisfies Omit<Parameters<typeof runTrialMatch>[0], "runners" | "ruleset">;
+    // 资源追不上一个农民工钱、也没有任何农民 → 判据在第一个结算完的 tick 就成立。
+    const dead = runTrialMatch({
+      ...base,
+      runners: [recordingStub({}), recordingStub({}), recordingStub({}), recordingStub({})],
+      ruleset: { ...ruleset, tickLimit: 2, initialResources: ruleset.worker.cost - 1 },
+      map: { ...wiringMap, spawnUnits: [] },
+    });
+    expect(dead.economyDeadAtTick).toBe(0);
+    // 同一张图上有农民 → 这一栏是「没有」，写成 null 而不是 0（0 是「第 0 tick 死了」）。
+    const alive = runTrialMatch({
+      ...base,
+      runners: [...quiet],
+      ruleset: { ...ruleset, tickLimit: 2 },
+    });
+    expect(alive.economyDeadAtTick).toBeNull();
+  },
+);
+
+it("作废场没有终局：经济死亡整栏缺席，采到的资源曲线照样交回", { timeout: 30_000 }, () => {
+  const outcome = runTrialMatch({
+    runners: [
+      recordingStub({ faultAt: 2 }),
+      recordingStub({}),
+      recordingStub({}),
+      recordingStub({}),
+    ],
+    players: [...players],
+    ruleset,
+    map: wiringMap,
+    seed: 101,
+    matchIndex: 0,
+    budget: {},
+    head: { runner: "stub", timezoneOffset: "+00:00", mapHash: "test" },
+  });
+  expect(outcome.fault).not.toBeNull();
+  // 未知不写成「没发生」：那一栏整个不在，而不是 null。
+  expect(outcome).not.toHaveProperty("economyDeadAtTick");
+  // 作废发生在第 2 个 tick（下标 1）。采到的那两帧是真实观测，照旧交回——作废让「终局」未知，
+  // 不让「已经采到的过程」变成未知。
+  expect(outcome.resourceCurve?.observedTicks).toBe(2);
+});

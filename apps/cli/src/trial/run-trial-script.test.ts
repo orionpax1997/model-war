@@ -57,12 +57,12 @@ const installWithoutSparring = (): string => sparringInstallRoot({ scratch, spar
 
 const MODEL = "gpt-6.1-sol";
 
-it("`--plan` 不再要求 --model：对手集合是钉死的那三份，与「给谁生成」无关", () => {
+it("`--plan` 不再要求 --model：对手集合是钉死的那四份，与「给谁生成」无关", () => {
   const withoutModel = invoke(["--plan", "--root", fixtureRoot]);
   expect(withoutModel.error).toBeUndefined();
   expect(withoutModel.status, withoutModel.stderr).toBe(0);
   const plan = JSON.parse(withoutModel.stdout) as TrialPlan;
-  expect(plan.scripts.map((script) => script.role)).toEqual(["top", "mid", "last"]);
+  expect(plan.scripts.map((script) => script.role)).toEqual(["top", "upper", "lower", "last"]);
 });
 
 it("缺候选产物即退出 2 并给出用法", () => {
@@ -98,14 +98,14 @@ it("陪练缺档即退出 2 并指名是哪一份：装载失败不是计划、�
 });
 
 it(
-  "--plan 打印网格计划：满网格、两张图、三份角色限定陪练、摘要可由正文复算，两次逐字相同",
+  "--plan 打印网格计划：满网格、两张图、四份角色限定陪练、摘要可由正文复算，两次逐字相同",
   { timeout: 60_000 },
   () => {
     const first = invoke(["--plan", "--root", fixtureRoot, "--model", MODEL]);
     expect(first.error).toBeUndefined();
     expect(first.status, first.stderr).toBe(0);
     const plan = JSON.parse(first.stdout) as TrialPlan;
-    expect(plan.version).toBe(3);
+    expect(plan.version).toBe(4);
     expect(plan.matches).toHaveLength(TRIAL_MATCHES_PER_CANDIDATE);
     expect(plan.matchesPerCandidate).toBe(TRIAL_MATCHES_PER_CANDIDATE);
     expect(plan.matches.map((match) => match.seed)).toEqual(
@@ -123,14 +123,14 @@ it(
           .digest("hex"),
       );
     }
-    // 三份陪练：角色限定 id、存档来源、摘要取自同一份字节。
-    expect(plan.scripts.map((script) => script.role)).toEqual(["top", "mid", "last"]);
+    // 四份陪练：角色限定 id、存档来源、摘要取自同一份字节。
+    expect(plan.scripts.map((script) => script.role)).toEqual(["top", "upper", "lower", "last"]);
     for (const script of plan.scripts) {
       expect(script.id.startsWith(`${script.role}:`)).toBe(true);
       expect(script.source.startsWith("archive:")).toBe(true);
       expect(script.scriptSha256).toMatch(/^[0-9a-f]{64}$/);
     }
-    // 来源与摘要逐份对上 fixture：三份榜单档按钉死身份（对手集合与候选模型自己的存档无关，
+    // 来源与摘要逐份对上 fixture：四份榜单档按钉死身份（对手集合与候选模型自己的存档无关，
     // 所以这条断言在任何机器上都一样，不随本机 `archive/` 有无而变）。
     expect(plan.scripts.map((script) => script.source)).toEqual(
       TRIAL_SPARRING_LADDER.map((identity) => `archive:${identity.id}/${identity.runId}`),
@@ -138,7 +138,7 @@ it(
     expect(plan.scripts.map((script) => script.scriptSha256)).toEqual(
       TRIAL_SPARRING_LADDER.map((identity) => identity.scriptSha256),
     );
-    // 候选四个座位各 2 场；每张图 4 场。
+    // 候选四个座位各 2 场（每个组合两张图）；每张图 4 场。
     const seats = new Map<number, number>();
     const maps = new Map<string, number>();
     for (const match of plan.matches) {

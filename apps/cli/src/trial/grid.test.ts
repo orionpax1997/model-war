@@ -28,6 +28,7 @@ import {
   TRIAL_CANDIDATE_ID,
   TRIAL_GRID_MAP_NAMES,
   TRIAL_GRID_SEED_BASE,
+  TRIAL_MATCHES_PER_CANDIDATE,
   TRIAL_PLAN_VERSION,
   type JsonValue,
   type MapDefinition,
@@ -36,7 +37,7 @@ import {
   type TrialPlanMatch,
   type TrialPlanScript,
 } from "@model-war/schema";
-import { rotateSeats } from "@model-war/runner";
+import { buildTrialPlan, rotateSeats } from "@model-war/runner";
 
 import { validateTrialObservation } from "../validator.js";
 import {
@@ -58,13 +59,18 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const sha256 = (bytes: Buffer | string): string => createHash("sha256").update(bytes).digest("hex");
 const readJson = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8")) as T;
 
-/** 三份夹具陪练：id 是角色限定写法，脚本取自仓库里的真基准（真策略，不是空壳）。 */
+/**
+ * 四份夹具陪练（生产形状：榜首 / 次强 / 次弱 / 末位），脚本取自仓库里的真基准（真策略，不是空壳）。
+ *
+ * 缩小网格只用到前三份；第四份给「整张网格」那一条用例（含「候选与某份陪练字节相同」）。
+ */
 const fixtureOpponents = (): readonly LoadedTrialOpponent[] => {
-  const roles = ["top", "mid", "last"] as const;
+  const roles = ["top", "upper", "lower", "last"] as const;
   const benchmarks = [
     "cell-a-melee-pressure",
     "cell-b-expansion-economy",
     "cell-c-claim-no-harvest",
+    "cell-a-melee-pressure",
   ] as const;
   return roles.map((role, index) => {
     const name = benchmarks[index]!;
@@ -81,26 +87,27 @@ const fixtureOpponents = (): readonly LoadedTrialOpponent[] => {
   });
 };
 
-/** 缩小网格的装载面：单图 corridor-split + 三份陪练 + 真 runtime/wasm。 */
+/** 装载面：两张图 + 四份夹具陪练 + 真 runtime/wasm（缩小网格只用到第一张图与前三份）。 */
 const fixtureLoaded = (options: {
   readonly candidateCode: string;
   readonly ruleset?: Partial<Ruleset>;
 }): LoadedTrial => {
   const rulesetPath = join(repoRoot, "rulesets", `${RULESET_VERSION}.json`);
   const ruleset: Ruleset = { ...readJson<Ruleset>(rulesetPath), ...options.ruleset };
-  const mapPath = join(repoRoot, "maps", `${TRIAL_GRID_MAP_NAMES[0]}.json`);
-  const mapBytes = readFileSync(mapPath);
-  const map: LoadedTrialMap = {
-    name: TRIAL_GRID_MAP_NAMES[0],
-    definition: readJson<MapDefinition>(mapPath),
-    sha256: sha256(mapBytes),
-  };
+  const maps = TRIAL_GRID_MAP_NAMES.map((name): LoadedTrialMap => {
+    const path = join(repoRoot, "maps", `${name}.json`);
+    return {
+      name,
+      definition: readJson<MapDefinition>(path),
+      sha256: sha256(readFileSync(path)),
+    };
+  });
   const runtimeCode = readFileSync(join(repoRoot, SANDBOX_RUNTIME_ARTIFACT_PATH), "utf8");
   return {
     ruleset,
     rulesetSha256: sha256(readFileSync(rulesetPath)),
     sandboxRuntimeHash: sha256(runtimeCode),
-    maps: [map],
+    maps,
     opponents: fixtureOpponents(),
     runtimeCode,
     wasmBytes: readFileSync(join(repoRoot, QUICKJS_WASI_WASM_PATH)),
@@ -108,7 +115,7 @@ const fixtureLoaded = (options: {
   };
 };
 
-/** 缩小网格（2 座位 × 1 图）：三份陪练每场都在座，候选坐 0 与 3 号位。 */
+/** 缩小网格（2 场、单图）：候选坐 0 与 1 号位，其余座位按角色序填。 */
 const reducedPlan = (loaded: LoadedTrial): TrialPlan => {
   const scripts: readonly TrialPlanScript[] = loaded.opponents.map((entry) => entry.script);
   const base = [TRIAL_CANDIDATE_ID, scripts[0]!.id, scripts[1]!.id, scripts[2]!.id] as const;
@@ -243,6 +250,47 @@ it("候选崩了才打回：未捕获异常那条轨进判定", { timeout: 60_00
   const crashes = trips.filter((trip) => trip.track === "uncaughtException");
   expect(crashes.length).toBeGreaterThan(0);
   expect(verdictOfTrips(trips, candidateSeatOf(plan)).passed).toBe(false);
+});
+
+/**
+ * 候选与某份陪练**字节相同**（被生成的模型就是那一位时的那一路）：整张网格照跑。
+ *
+ * 真档里这种情形是会发生的：四份陪练之一是 `deepseek-v4.1-flash` 的冻结旧档，而候选可能正好
+ * 是给这个模型生成的新版本——极端情况下两者的字节还完全相同。计划把它们分成两个身份
+ * （`candidate` 与 `upper:deepseek-v4.1-flash`），所以这事儿不需要特殊分支；这条用例证的是
+ * 「不需要分支」这句话本身：八场齐全、每场四座互异、汇总照算。
+ */
+it("候选与某份陪练字节相同：整张网格照跑，两个身份不互相顶替", { timeout: 120_000 }, async () => {
+  // 用「次强」那份陪练的字节当候选（同族 + 同字节的最坏情形）。
+  const sameFamily = fixtureOpponents()[1]!;
+  const loaded = fixtureLoaded({ candidateCode: sameFamily.code, ruleset: { tickLimit: 4 } });
+  const plan = buildTrialPlan({
+    ruleset: RULESET_VERSION,
+    rulesetSha256: loaded.rulesetSha256,
+    sandboxRuntimeHash: loaded.sandboxRuntimeHash,
+    scripts: loaded.opponents.map((entry) => entry.script),
+    maps: loaded.maps.map((map) => ({ name: map.name, sha256: map.sha256 })),
+  });
+  expect(plan.matches).toHaveLength(TRIAL_MATCHES_PER_CANDIDATE);
+  expect(trialScriptSha256(loaded)).toBe(sameFamily.script.scriptSha256);
+
+  const { readings } = await runTrialGrid(loaded, plan);
+  expect(readings.map((reading) => reading.matchIndex)).toEqual(
+    plan.matches.map((match) => match.matchIndex),
+  );
+  for (const [index, reading] of readings.entries()) {
+    const match = plan.matches[index]!;
+    // 四座互异：同字节的陪练不会把候选那一格顶掉。
+    expect(new Set(match.seats).size).toBe(4);
+    expect(match.seats[match.candidateSeat]).toBe(TRIAL_CANDIDATE_ID);
+    // 终局四方身份就是计划里的座位表：候选仍叫 candidate，同族那份仍是 `<role>:<slug>`。
+    expect(reading.terminalSummary?.players.map((player) => player.player)).toEqual([
+      ...match.seats,
+    ]);
+  }
+  // 汇总照算：分母恒等于计划场数，不是「有一场算不出来」。
+  const summary = summaryOfGrid(plan, trialScriptSha256(loaded), readings);
+  expect(summary.score.countedMatches).toBe(TRIAL_MATCHES_PER_CANDIDATE);
 });
 
 /**

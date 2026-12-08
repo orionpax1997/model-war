@@ -138,8 +138,8 @@ export const RADIUS: readonly Radius[] = [
   },
   {
     area: "benchmarks",
-    suites: ["test:vm", "test:e2e"],
-    why: "基准脚本同时被 VM 组当执行体、被 e2e 组当 CLI 夹具",
+    suites: ["test:vm", "test:e2e", "test:kernel"],
+    why: "基准脚本同时被 VM 组当执行体、被 e2e 组当 CLI 夹具,还被 `gen-cli` 冒烟(`sandbox` project)当成候选脚本的字节——三处都是读盘而不是 import,图对它们没有边",
   },
   {
     area: "packages/watch/assets",

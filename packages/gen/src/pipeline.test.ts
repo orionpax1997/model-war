@@ -52,7 +52,8 @@ import {
   TRUNCATED_RESPONSE_FEEDBACK,
   truncateObservation,
 } from "./agent/truncate.js";
-import { completeGridTrial } from "./trial-grid.fixture.js";
+import { completeGridTrial, fixtureCandidateFacts } from "./trial-grid.fixture.js";
+import { CANDIDATE_SURVIVAL_FLOOR_TICKS } from "./pass-mark.js";
 import { sha256Hex } from "./archive.js";
 import { gridPlanFixture } from "./trial-plan.fixture.js";
 
@@ -719,6 +720,7 @@ it("候选序的条数就是真评出成绩的 evaluate 次数(一到三条)", a
             countedMatches: TRIAL_MATCHES_PER_CANDIDATE,
           },
           matchCount: TRIAL_MATCHES_PER_CANDIDATE,
+          facts: fixtureCandidateFacts(),
         }),
       }),
       configOf(),
@@ -1202,6 +1204,82 @@ it("胜者取均分最高的那一版,不是末位:越改越差不推翻已得�
   expect(
     candidates.map((candidate) => (candidate["score"] as { totalPoints: number }).totalPoints),
   ).toEqual([7, 0, 2]);
+}, 60_000);
+
+it("及格线：候选全被拦下时照常收尾（不抛错），理由连支撑数一起进失败档", async () => {
+  const root = mkRoot();
+  const model = stubClient([
+    bashOf(writeScript(SCRIPT)),
+    toolOf("evaluate"),
+    // 收工请求：会话正常收尾，所以分类落在「done → contract」那一路（不是预算/传输）。
+    toolOf("finish"),
+  ]);
+  const workspaceDir = join(root, "ws");
+  mkdirSync(workspaceDir, { recursive: true });
+  const outcome = await withRealBash(workspaceDir, () =>
+    generateOneModel(
+      requestWith(root, {
+        createClient: () => model,
+        workspaceDir,
+        maxSteps: 3,
+        // 八局全部撑不到下限：一份「秒崩」的候选。及格线那一层拦下它，会话本身是正常收尾的。
+        trial: completeGridTrial({ profile: { survivalTicks: 110 } }),
+      }),
+      configOf(),
+    ),
+  );
+
+  expect(outcome.kind).toBe("failed");
+  if (outcome.kind !== "failed") return;
+  // 分类沿用「这一场没交出可用候选」那一路（按会话终止原因），不是新开一类。
+  expect(outcome.failure.classification).toBe("contract");
+  expect(outcome.failure.message).toContain("没过及格线");
+  expect(outcome.failure.message).toContain("第 2 步");
+  expect(outcome.failure.diagnostics.join("\n")).toContain(`及格线拒收 第 2 步`);
+  expect(outcome.failure.diagnostics.join("\n")).toContain(
+    `每局都撑不到 ${String(CANDIDATE_SURVIVAL_FLOOR_TICKS)} tick`,
+  );
+  // 拒收的候选不进档案：既没有 meta.json，也没有候选条目可读。
+  expect(existsSync(join(root, "archive/alpha/r1/meta.json"))).toBe(false);
+});
+
+it("及格线：先差后好的会话只收下过线的那一版（拒收的不进候选序）", async () => {
+  const root = mkRoot();
+  const doomed = "var doomed = 1;\nfunction loop() {}\n";
+  const keeper = "var keeper = 2;\nfunction loop() {}\n";
+  const model = stubClient(sessionOf([doomed, keeper]));
+  const workspaceDir = join(root, "ws");
+  mkdirSync(workspaceDir, { recursive: true });
+  const counted = TRIAL_MATCHES_PER_CANDIDATE;
+  const outcome = await withRealBash(workspaceDir, () =>
+    generateOneModel(
+      requestWith(root, {
+        createClient: () => model,
+        workspaceDir,
+        maxSteps: 10,
+        // 第一次评测的八局全部秒崩，第二次活过下限：前者被拦，后者拿到冻结资格。
+        trial: completeGridTrial({
+          profile: [{ survivalTicks: 110 }, {}],
+          score: [
+            // 秒崩那一版的分故意更高：及格线先于分数生效，「分高但打不了」也不收。
+            { totalPoints: 7, averagePoints: 0.875, countedMatches: counted },
+            { totalPoints: 2, averagePoints: 0.25, countedMatches: counted },
+          ],
+        }),
+      }),
+      configOf(),
+    ),
+  );
+
+  expect(outcome.kind).toBe("frozen");
+  if (outcome.kind !== "frozen") return;
+  const candidates = candidatesOf(outcome.meta);
+  // 候选序里只剩那一条过了及格线的（第 4 步 = 第二次 evaluate）。
+  expect(candidates).toHaveLength(1);
+  expect(candidates[0]?.["step"]).toBe(4);
+  // 冻结的是被收下的那一版字节，而不是分数更高的那一版。
+  expect(outcome.meta.scriptSha256).toBe(candidates[0]?.["scriptSha256"]);
+  expect(readFileSync(join(root, "archive/alpha/r1/script.ts"), "utf8")).toBe(keeper);
 }, 60_000);
 
 it("计划与现场事实不符即 infra:会话大声失败,不把环境故障解释成模型手滑", async () => {

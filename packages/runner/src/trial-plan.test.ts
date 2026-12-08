@@ -32,7 +32,7 @@ import {
   type BuildTrialPlanInput,
 } from "./trial-plan.js";
 
-/** 三份陪练的事实（榜首/中位/末位）：形状与 `loadSparringPool` 交回的一致。 */
+/** 四份陪练的事实（榜首/次强/次弱/末位）：形状与 `loadSparringPool` 交回的一致。 */
 const sparringScripts: readonly TrialPlanScript[] = TRIAL_SPARRING_LADDER.map((identity) => ({
   id: `${identity.role}:${identity.id}`,
   role: identity.role,
@@ -57,7 +57,7 @@ const plan = buildTrialPlan(facts);
 
 const scriptOf = (index: number): TrialPlanScript => sparringScripts[index]!;
 
-/** 三份钉死陪练的 slug（`role:slug` 取后半段）：给「同一 slug 按角色并存」那条用例用。 */
+/** 四份钉死陪练的 slug（`role:slug` 取后半段）：给「同一 slug 按角色并存」那条用例用。 */
 const slugOf = (index: number): string => scriptOf(index).id.split(":")[1]!;
 
 /** 按「正文变了但摘要没重算」的方式改计划（最像被人手改过存档的那一类）。 */
@@ -77,7 +77,7 @@ const matchPatched = (index: number, patch: Partial<TrialPlan["matches"][number]
     ),
   });
 
-it("网格形状：4 座位 × 2 图 = 8 场，场序连续且种子由场次唯一决定", () => {
+it("网格形状：4 组合 × 2 图 = 8 场，场序连续且种子由场次唯一决定", () => {
   expect(plan.version).toBe(TRIAL_PLAN_VERSION);
   expect(plan.matchesPerCandidate).toBe(TRIAL_MATCHES_PER_CANDIDATE);
   expect(plan.matches).toHaveLength(8);
@@ -92,35 +92,66 @@ it("网格形状：4 座位 × 2 图 = 8 场，场序连续且种子由场次唯
   expect(new Set(seeds).size).toBe(seeds.length);
   for (const forbidden of [101, 202, 303, 401, 402, 403]) expect(seeds).not.toContain(forbidden);
   // 计划只收对手：候选不占 role，也不进 scripts；身份是角色限定的 `<role>:<slug>`。
-  expect(plan.scripts).toHaveLength(3);
+  expect(plan.scripts).toHaveLength(4);
   expect(plan.scripts.some((script) => script.id === TRIAL_CANDIDATE_ID)).toBe(false);
-  expect(plan.scripts.map((script) => script.role)).toEqual(["top", "mid", "last"]);
+  expect(plan.scripts.map((script) => script.role)).toEqual(["top", "upper", "lower", "last"]);
   for (const script of plan.scripts) expect(script.id.startsWith(`${script.role}:`)).toBe(true);
   expect(plan.maps).toEqual([...maps]);
 });
 
-it("对手不轮换：三份陪练每场都在座，每份出场 8 次、没有「轮空」", () => {
-  const appearances = new Map<string, number>();
+it("每一场四个座位互不重复：同一份陪练不会坐两个座位，候选也只占一个", () => {
   for (const match of plan.matches) {
     expect(new Set(match.seats).size).toBe(4);
-    for (const id of match.seats) {
-      if (id === TRIAL_CANDIDATE_ID) continue;
-      appearances.set(id, (appearances.get(id) ?? 0) + 1);
-    }
+    expect(match.seats.filter((id) => id === TRIAL_CANDIDATE_ID)).toHaveLength(1);
   }
-  // 每份陪练 8 场全上：座位偏置被轮转摊平，不会被谁轮空。
-  for (const script of sparringScripts) {
-    expect(appearances.get(script.id), script.id).toBe(8);
-  }
-  expect(appearances.size).toBe(3);
 });
 
-it("座位轮转：候选在四个座位各 2 场，两张图各 4 场", () => {
+it("四种三份陪练的组合各两张图：每场轮空恰好一份，每份出场 6 次", () => {
+  const appearances = new Map<string, number>();
+  // 组合 = 本场在座的三份陪练（按角色序）；四种组合各出现两次（两张图）。
+  const combos = new Map<string, number>();
+  for (const match of plan.matches) {
+    const playing = match.seats
+      .filter((id) => id !== TRIAL_CANDIDATE_ID)
+      .sort((left, right) => left.localeCompare(right));
+    combos.set(playing.join("+"), (combos.get(playing.join("+")) ?? 0) + 1);
+    for (const id of playing) appearances.set(id, (appearances.get(id) ?? 0) + 1);
+  }
+  expect(combos.size).toBe(4);
+  for (const [combo, count] of combos) expect(count, combo).toBe(2);
+  // 每份陪练出场 6 次（8 场里轮空两场=一个组合的两张图），不是 8 次：这正是「组合轮换」。
+  for (const script of sparringScripts) {
+    expect(appearances.get(script.id), script.id).toBe(6);
+  }
+  expect(appearances.size).toBe(4);
+});
+
+it("席位是按角色序订的：第 k 号角色恒坐第 k 号座位，组合 k 让它轮空、候选补位", () => {
+  for (const [combo, script] of sparringScripts.entries()) {
+    const benched = script.id;
+    // 这一组合的两场（两张图）里，轮空的恒是第 combo 号角色。
+    const matches = plan.matches.filter((match) => match.candidateSeat === combo);
+    expect(matches).toHaveLength(2);
+    for (const match of matches) {
+      expect(match.seats).not.toContain(benched);
+      for (const [seat, script] of sparringScripts.entries()) {
+        if (seat === combo) continue;
+        expect(match.seats[seat]).toBe(script.id);
+      }
+    }
+  }
+});
+
+it("候选在四个座位各 2 场，两张图各 4 场且每图覆盖四个座位各一次", () => {
   const seats = new Map<number, number>();
   const mapCounts = new Map<string, number>();
+  const seatsPerMap = new Map<string, Set<number>>();
   for (const match of plan.matches) {
     seats.set(match.candidateSeat, (seats.get(match.candidateSeat) ?? 0) + 1);
     mapCounts.set(match.map, (mapCounts.get(match.map) ?? 0) + 1);
+    const seen = seatsPerMap.get(match.map) ?? new Set<number>();
+    seen.add(match.candidateSeat);
+    seatsPerMap.set(match.map, seen);
     // 座位表与 candidateSeat 必须互相说明：候选那个位置就叫 candidate。
     expect(match.seats[match.candidateSeat]).toBe(TRIAL_CANDIDATE_ID);
     expect(match.mapSha256).toBe(
@@ -131,11 +162,23 @@ it("座位轮转：候选在四个座位各 2 场，两张图各 4 场", () => {
   expect([...seats.values()]).toEqual([2, 2, 2, 2]);
   expect(mapCounts.get(TRIAL_GRID_MAP_NAMES[0])).toBe(4);
   expect(mapCounts.get(TRIAL_GRID_MAP_NAMES[1])).toBe(4);
+  // 每张图的四场各坐一个座位：图间差异因此不被座位偏置污染。
+  for (const seen of seatsPerMap.values())
+    expect([...seen].sort((left, right) => left - right)).toEqual([0, 1, 2, 3]);
 });
 
 it("同一份事实两次构造：整份计划（含 planSha256）逐字相同", () => {
   expect(buildTrialPlan(structuredClone(facts))).toStrictEqual(plan);
   expect(trialPlanMismatch(plan, buildTrialPlan(facts))).toBeNull();
+});
+
+it("重建校验接受新的组合生成方式：存档里的计划读回后逐场与原始计划一致", () => {
+  // 落盘 → 读回 → 由自身事实重建：场序、座位、候选座位、地图、种子都必须逐场相同。
+  const stored = readTrialPlan(JSON.parse(JSON.stringify(plan)) as JsonValue);
+  expect(stored.matches).toStrictEqual(plan.matches);
+  expect(buildTrialPlan(stored).matches).toStrictEqual(plan.matches);
+  expect(() => checkTrialPlan(stored)).not.toThrow();
+  expect(trialPlanMismatch(stored, plan)).toBeNull();
 });
 
 it("planSha256 覆盖陪练身份、座位、地图摘要与种子：改任一处摘要必变", () => {
@@ -232,23 +275,25 @@ it("换一份陪练摘要：改了正文却没重算摘要即拒，指名 planSh
   ).toMatch(/scripts\[1\]\.scriptSha256/);
 });
 
-it("同一 slug 可按角色并存（候选就是榜首模型时）：角色限定 id 让计划不撞名", () => {
-  // 候选模型自己可能就是榜首/中位/末位之一（给 `claude-opus-5-5` 生成时就是）。角色限定
-  // 把「哪一份」与「谁」分开：同一 slug 允许按角色重复出现，而计划里两份 id 不会撞名。
+it("同一 slug 可按角色并存（候选就是次强那一份的模型时）：角色限定 id 让计划不撞名", () => {
+  // 候选模型自己可能就是四份之一（给 `deepseek-v4.1-flash` 生成时就是）。角色限定把「哪一份」
+  // 与「谁」分开：同一 slug 允许按角色重复出现，而计划里两份 id 不会撞名。
   const sameSlug = sparringScripts.map((script, index) =>
-    index === 1 ? { ...script, id: `mid:${slugOf(0)}` } : script,
+    index === 2 ? { ...script, id: `lower:${slugOf(0)}` } : script,
   );
   const built = buildTrialPlan({ ...facts, scripts: sameSlug });
   const slugs = built.scripts.map((script) => script.id.split(":")[1]);
-  expect(new Set(slugs).size).toBe(2);
+  expect(new Set(slugs).size).toBe(3);
   expect(slugs.filter((slug) => slug === slugOf(0))).toHaveLength(2);
-  expect(new Set(built.scripts.map((script) => script.id)).size).toBe(3);
+  expect(new Set(built.scripts.map((script) => script.id)).size).toBe(4);
   expect(() => checkTrialPlan(built)).not.toThrow();
+  // 候选自己的字节身份不进计划：同族的陪练只是「另一份字节」的对手，座位表照旧四份互异。
+  for (const match of built.matches) expect(new Set(match.seats).size).toBe(4);
 });
 
 it("构造输入本身不合法：陪练数、候选占位、重复 id、未知角色、id 与角色不配、地图数都指名拒绝", () => {
   expect(() => buildTrialPlan({ ...facts, scripts: sparringScripts.slice(0, 2) })).toThrow(
-    /scripts 必须是 3/,
+    /scripts 必须是 4/,
   );
   expect(() =>
     buildTrialPlan({

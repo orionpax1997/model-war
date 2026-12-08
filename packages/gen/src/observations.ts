@@ -43,12 +43,12 @@ import {
   ACTION_ERROR_CODES,
   OBSERVATIONS_FILE_PREFIX,
   TRIAL_OBSERVATION_JSON_SCHEMA,
+  TRIAL_SPARRING_ROLE_LABELS,
   type TrialActionFacts,
   type TrialObservationLine,
   type TrialPlan,
   type TrialPlanMatch,
   type TrialPlanSeat,
-  type TrialSparringRole,
   type TrialTerminalSummary,
   type TrialTerritoryPeak,
 } from "@model-war/schema";
@@ -189,6 +189,7 @@ export const readTrialObservations = (
       // 峰值也走白名单逐键抄写:少抄一栏就是「写得出、读不回」——落盘里有、
       // 回执与观测文件却看不见,而校验不会报错(那一栏只是不在输出里)。
       const peak = reading.territoryPeak;
+      const curve = reading.resourceCurve;
       return {
         matchIndex,
         delivered,
@@ -209,6 +210,20 @@ export const readTrialObservations = (
                 tick: peak.tick,
               },
             }),
+        // 资源曲线与经济死亡同一条纪律：不逐键抄回去就会「写得出、读不回」。
+        ...(curve === undefined
+          ? {}
+          : {
+              resourceCurve: {
+                min: curve.min,
+                max: curve.max,
+                longestStagnationTicks: curve.longestStagnationTicks,
+                observedTicks: curve.observedTicks,
+              },
+            }),
+        ...(reading.economyDeadAtTick === undefined
+          ? {}
+          : { economyDeadAtTick: reading.economyDeadAtTick }),
       };
     });
 };
@@ -594,26 +609,23 @@ const renderDiffTable = (
   return [`${sectionHead(FEEDBACK_SECTIONS.diff)}（座位 × 地图聚合）`, ...rows].join("\n");
 };
 
-/** 陪练角色的中文讲法（与 `docs/gdd.md` 的排行榜口径一致；`benchmark` 只出现在 v1 计划里）。 */
-const ROLE_LABELS = {
-  benchmark: "基准",
-  top: "榜首",
-  mid: "中位",
-  last: "末位",
-} as const satisfies Readonly<Record<TrialSparringRole, string>>;
-
 /**
  * 陪练池：本次评测的对手是什么身份、从哪份存档装载。
  *
  * 只读计划里已有的 `role` / `id` / `source`，不把身份在反馈里另存一份——于是这一段能直接从
- * 计划重建（反馈文本可从观测与计划复现）。对手集合是钉死的那三份，每场都在座，所以这里没有
- * 「谁轮空」「谁代位」这两种话。
+ * 计划重建（反馈文本可从观测与计划复现）。四份是钉死的，每场坐其中三份；哪一份轮空由逐场
+ * 的座位表说，所以这里不说「每场都在座」。
  */
 const renderSparringPool = (plan: TrialPlan): string => {
   const rows = plan.scripts.map(
-    (script) => `  ${ROLE_LABELS[script.role]} ${script.id} ← ${script.source}`,
+    // 中文讲法取 schema 的 `TRIAL_SPARRING_ROLE_LABELS`（报告侧读的是同一张表）。
+    (script) => `  ${TRIAL_SPARRING_ROLE_LABELS[script.role]} ${script.id} ← ${script.source}`,
   );
-  return ["陪练池（本次评测的对手；三份每场都在座）：", ...rows].join("\n");
+  return [
+    "陪练池（四份钉死的对手，每场三份在座，轮空哪一份见座位表）：",
+    ...rows,
+    "  陪练都是钉死摘要的冻结存档：同名候选（给这个模型自己生成时）是另一份字节，不是这一场里的你。",
+  ].join("\n");
 };
 
 /**
