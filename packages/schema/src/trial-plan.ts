@@ -286,6 +286,23 @@ export const TRIAL_SPARRING_LADDER = [
  */
 export const TRIAL_SPARRING_ROLE_ORDER = ["top", "upper", "lower", "last"] as const;
 
+/**
+ * 角色 → 中文讲法：**全仓只有这一份**。
+ *
+ * 两个消费方（runner 的 `sparring-pool.ts` 拼拒收理由、gen 的 `observations.ts` 渲染反馈）从这里取，
+ * 不再各自抄一份：多抄的那份在改四档时不会跟着动，而它长在**给人看的文本**里，漂了也没有断言会红。
+ * 取值与 `docs/gdd.md` 的排行榜口径一致（`benchmark` 是 v1 的历史取值，只出现在旧计划里）。
+ *
+ * `satisfies Record<TrialSparringRole, string>` 把「五档缺一档」按在编译期：加角色时这里不补就编不过。
+ */
+export const TRIAL_SPARRING_ROLE_LABELS = {
+  benchmark: "基准",
+  top: "榜首",
+  upper: "次强",
+  lower: "次弱",
+  last: "末位",
+} as const satisfies Readonly<Record<TrialSparringRole, string>>;
+
 /** sha256 摘要在计划与汇总里的统一形状。 */
 const SHA256_JSON_SCHEMA = { type: "string", pattern: "^[0-9a-f]{64}$" } as const;
 
