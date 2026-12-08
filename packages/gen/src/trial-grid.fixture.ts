@@ -127,7 +127,7 @@ const fixtureActionFacts = (
     effects: {
       movedSteps: 40,
       harvestedAmount: profile.harvested ?? 60,
-      deliveredAmount: 60,
+      deliveredAmount: profile.harvested ?? 60,
       productionOrdersStarted: produced,
       captureEvents: 0,
     },
@@ -194,9 +194,11 @@ export const fixtureReadings = (
 ): readonly TrialObservationLine[] =>
   plan.matches.slice(0, count).map((match) => ({
     matchIndex: match.matchIndex,
-    delivered: 0,
+    // 交付量跟采集量走：真实观测里这两栏几乎总是相等（盘上 1264 行只有 1 行差 20，是两套结算口径的边界），
+    // 所以夹具不能一边写「采了 60」一边写「交付 0」——那是造一行现实中不存在的读数。
+    delivered: profile.harvested ?? 60,
     captures: 0,
-    noScoreSource: true,
+    noScoreSource: (profile.harvested ?? 60) === 0,
     actionFacts: fixtureActionFacts(scriptSha256, match.seed, match.candidateSeat, profile),
     terminalSummary: fixtureTerminalSummary(match.seed, match.seats, profile),
   }));
