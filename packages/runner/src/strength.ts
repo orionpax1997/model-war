@@ -170,12 +170,12 @@ export const rankByStrength = (
   // ── 归一序:先排序再拟,浮点累加顺序才与入参顺序无关(纯函数契约的可验证形态)──
   const prepared = [...matches]
     .sort((left, right) => left.matchId.localeCompare(right.matchId))
-    .map(prepareMatch);
+    .map((match) => ({ matchId: match.matchId, tiers: prepareMatch(match) }));
 
   // 名册在前(按名升序),对局里出现但不在名册里的参赛者补在后面:两种身份都不丢。
   const roster = [...new Set(options.players)].sort((left, right) => left.localeCompare(right));
   const extras = new Set<string>();
-  for (const tiers of prepared) {
+  for (const { tiers } of prepared) {
     for (const tier of tiers) {
       for (const player of tier) {
         extras.add(player);
@@ -184,7 +184,7 @@ export const rankByStrength = (
   }
   const players = [...roster, ...[...extras].filter((player) => !roster.includes(player)).sort()];
   const indexOfPlayer = new Map(players.map((player, index) => [player, index]));
-  const indexed = prepared.map((tiers) => indexMatch(tiers, indexOfPlayer));
+  const indexed = prepared.map(({ matchId, tiers }) => indexMatch(tiers, indexOfPlayer, matchId));
   const plays = playsOf(indexed, players.length);
 
   const pointTheta = fitStrengths(
@@ -310,15 +310,33 @@ const prepareMatch = (match: RankedMatch): RawMatch => {
     .map((rank) => byRank.get(rank) ?? []);
 };
 
-/** 把名字换成下标,并把每层的剩余者算出来(层的顺序即「先被排掉」的顺序)。 */
-const indexMatch = (tiers: RawMatch, indexOfPlayer: ReadonlyMap<string, number>): PreparedMatch => {
+/**
+ * 把名字换成下标,并把每层的剩余者算出来(层的顺序即「先被排掉」的顺序)。
+ *
+ * 查不到下标一律**抛**,不兜成 0。名单是名册与**同一批层里出现的全体**拼出来的(见
+ * `rankByStrength`),所以落空在结构上不成立;真落空时兜成 0 会把这一局的证据记到 0 号参赛者
+ * 头上——拟合照样收敛、只是算歪,而歪的是谁在哪个位置,读表的人看不出来。抛的说法要指名是哪一局、
+ * 哪个名字(与 `prepareMatch` 拒非法名次的口径相同:拒绝理由得能立刻定位到那一局)。
+ */
+const indexMatch = (
+  tiers: RawMatch,
+  indexOfPlayer: ReadonlyMap<string, number>,
+  matchId: string,
+): PreparedMatch => {
+  const indexOf = (player: string): number => {
+    const index = indexOfPlayer.get(player);
+    if (index === undefined) {
+      throw new Error(`对局 ${matchId}:参赛者 ${player} 不在本季的参赛者名单里`);
+    }
+    return index;
+  };
   const prepared: PreparedTier[] = [];
   for (let index = 0; index < tiers.length; index += 1) {
-    const members = (tiers[index] ?? []).map((player) => indexOfPlayer.get(player) ?? 0);
+    const members = (tiers[index] ?? []).map(indexOf);
     const risk: number[] = [];
     for (const later of tiers.slice(index)) {
       for (const player of later) {
-        risk.push(indexOfPlayer.get(player) ?? 0);
+        risk.push(indexOf(player));
       }
     }
     prepared.push({ members, risk });

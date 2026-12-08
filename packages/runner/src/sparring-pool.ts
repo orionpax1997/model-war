@@ -43,6 +43,7 @@ import { join } from "node:path";
 
 import {
   TRIAL_SPARRING_LADDER,
+  TRIAL_SPARRING_ROLE_LABELS,
   TRIAL_SCRIPT_ID_SEPARATOR,
   type TrialPlanScript,
   type TrialSparringIdentity,
@@ -51,13 +52,6 @@ import {
 
 /** sha256(小写十六进制)。与 `scheduler.ts` / `gen` 侧的同名 helper 逐字同义（各留一份，不跨包）。 */
 const sha256Hex = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
-
-const ROLE_LABELS: Record<TrialSparringLadderRole, string> = {
-  top: "榜首",
-  upper: "次强",
-  lower: "次弱",
-  last: "末位",
-};
 
 /** 计划里的来源指针写法：`archive:<slug>/<runId>`。 */
 export const sparringSourceOf = (slug: string, runId: string): string => `archive:${slug}/${runId}`;
@@ -142,7 +136,8 @@ const readPinnedScript = (options: {
   | { readonly ok: true; readonly script: LoadedSparringScript }
   | { readonly ok: false; readonly reason: string } => {
   const path = sparringScriptPathOf(options.slug, options.runId);
-  const where = `${ROLE_LABELS[options.role]}（${options.role}，${options.slug}）`;
+  // 中文讲法取 schema 的那一份（与生成侧反馈同一张表）；这里不另抄四档。
+  const where = `${TRIAL_SPARRING_ROLE_LABELS[options.role]}（${options.role}，${options.slug}）`;
   const read = readScriptBytes(join(options.root, path));
   if (!read.ok) {
     return {

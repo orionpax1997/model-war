@@ -43,12 +43,12 @@ import {
   ACTION_ERROR_CODES,
   OBSERVATIONS_FILE_PREFIX,
   TRIAL_OBSERVATION_JSON_SCHEMA,
+  TRIAL_SPARRING_ROLE_LABELS,
   type TrialActionFacts,
   type TrialObservationLine,
   type TrialPlan,
   type TrialPlanMatch,
   type TrialPlanSeat,
-  type TrialSparringRole,
   type TrialTerminalSummary,
   type TrialTerritoryPeak,
 } from "@model-war/schema";
@@ -609,15 +609,6 @@ const renderDiffTable = (
   return [`${sectionHead(FEEDBACK_SECTIONS.diff)}（座位 × 地图聚合）`, ...rows].join("\n");
 };
 
-/** 陪练角色的中文讲法（与 `docs/gdd.md` 的排行榜口径一致；`benchmark` 只出现在 v1 计划里）。 */
-const ROLE_LABELS = {
-  benchmark: "基准",
-  top: "榜首",
-  upper: "次强",
-  lower: "次弱",
-  last: "末位",
-} as const satisfies Readonly<Record<TrialSparringRole, string>>;
-
 /**
  * 陪练池：本次评测的对手是什么身份、从哪份存档装载。
  *
@@ -627,7 +618,8 @@ const ROLE_LABELS = {
  */
 const renderSparringPool = (plan: TrialPlan): string => {
   const rows = plan.scripts.map(
-    (script) => `  ${ROLE_LABELS[script.role]} ${script.id} ← ${script.source}`,
+    // 中文讲法取 schema 的 `TRIAL_SPARRING_ROLE_LABELS`（报告侧读的是同一张表）。
+    (script) => `  ${TRIAL_SPARRING_ROLE_LABELS[script.role]} ${script.id} ← ${script.source}`,
   );
   return [
     "陪练池（四份钉死的对手，每场三份在座，轮空哪一份见座位表）：",
