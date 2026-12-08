@@ -133,6 +133,7 @@ const gridSummaryOf = (options: {
     maps: options.maps ?? [
       { name: TRIAL_GRID_MAP_NAMES[0], sha256: "f".repeat(64) },
       { name: TRIAL_GRID_MAP_NAMES[1], sha256: "e".repeat(64) },
+      { name: TRIAL_GRID_MAP_NAMES[2], sha256: "c".repeat(64) },
     ],
   });
   return {
@@ -499,6 +500,7 @@ it("陪练：两个候选各自那份 `.grid.json` 的身份都读得到", async
           maps: [
             { name: TRIAL_GRID_MAP_NAMES[0], sha256: "f".repeat(64) },
             { name: TRIAL_GRID_MAP_NAMES[1], sha256: "d".repeat(64) },
+            { name: TRIAL_GRID_MAP_NAMES[2], sha256: "c".repeat(64) },
           ],
         }),
       },
@@ -559,6 +561,7 @@ it("陪练：去重比的是首次出现的那一份，不是上一份", async (
     maps: [
       { name: TRIAL_GRID_MAP_NAMES[0], sha256: "f".repeat(64) },
       { name: TRIAL_GRID_MAP_NAMES[1], sha256: "d".repeat(64) },
+      { name: TRIAL_GRID_MAP_NAMES[2], sha256: "c".repeat(64) },
     ],
   });
   writeV3(root, {

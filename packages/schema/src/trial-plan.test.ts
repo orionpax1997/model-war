@@ -86,10 +86,10 @@ it("计划的单份 JSON 形状：闭合、必填齐全、版本与场数是常�
     minItems: TRIAL_SPARRING_ROLE_ORDER.length,
     maxItems: TRIAL_SPARRING_ROLE_ORDER.length,
   });
-  // 网格的维度：8 = 4 种三份在座的组合 × 2 图（座位不是乘数：候选坐哪由组合号定）。
-  expect(TRIAL_MATCHES_PER_CANDIDATE).toBe(8);
+  // 网格的维度：12 = 4 种三份在座的组合 × 3 图（座位不是乘数：候选坐哪由组合号定）。
+  expect(TRIAL_MATCHES_PER_CANDIDATE).toBe(12);
   expect(TRIAL_MATCHES_PER_CANDIDATE).toBe(TRIAL_GRID_COMBO_COUNT * TRIAL_GRID_MAP_NAMES.length);
-  expect(TRIAL_GRID_MAP_NAMES).toHaveLength(2);
+  expect(TRIAL_GRID_MAP_NAMES).toHaveLength(3);
 });
 
 it("计划的嵌套形状同样闭合：脚本、地图、场次都不接受额外字段", () => {

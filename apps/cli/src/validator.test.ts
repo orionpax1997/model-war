@@ -967,6 +967,7 @@ const GOOD_GRID_META: ArchiveMeta = {
       maps: [
         { name: TRIAL_GRID_MAP_NAMES[0], sha256: HASH.map },
         { name: TRIAL_GRID_MAP_NAMES[1], sha256: HASH.meta0 },
+        { name: TRIAL_GRID_MAP_NAMES[2], sha256: HASH.meta1 },
       ],
     }),
     sparring: GRID_SCRIPTS,
@@ -976,8 +977,8 @@ const GOOD_GRID_META: ArchiveMeta = {
       scriptFile: `observed-run-round-${String(stage + 1)}.jsonl.candidate.js`,
       observationsFile: `observed-run-round-${String(stage + 1)}.jsonl`,
       scriptSha256: GOOD_META.scriptSha256,
-      score: { totalPoints: 12, averagePoints: 1.5, countedMatches: 8 },
-      matchCount: 8,
+      score: { totalPoints: 18, averagePoints: 1.5, countedMatches: 12 },
+      matchCount: 12,
       // 同字节：后两阶段复用第 0 阶段的网格（v2 装载判据要求同字节必须复用）。
       ...(stage === 0 ? {} : { reusedFromStage: 0 as const }),
     })),

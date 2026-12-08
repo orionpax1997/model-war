@@ -107,12 +107,16 @@ it("候选 vs 存档脚本：真实引擎跑通一场，观测行与终局事实
     rulesetSha256: sha256(readFileSync(rulesetPath)),
     sandboxRuntimeHash: sha256(runtimeCode),
     scripts: sparringPoolScriptsOf(pool),
-    // 计划要求两张图（网格的两维之一）；这里只跑第一场，第二张图只进身份。
+    // 计划要求三张图（网格的两维之一）；这里只跑第一场，后两张图只进身份。
     maps: [
       { name: "corridor-split", sha256: mapSha256 },
       {
         name: "open-clash",
         sha256: sha256(readFileSync(join(repoRoot, "maps", "open-clash.json"))),
+      },
+      {
+        name: "ring-road",
+        sha256: sha256(readFileSync(join(repoRoot, "maps", "ring-road.json"))),
       },
     ],
   });

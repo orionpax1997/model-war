@@ -871,6 +871,7 @@ const gridPlanOf = (): TrialPlan =>
     maps: [
       { name: TRIAL_GRID_MAP_NAMES[0], sha256: "a".repeat(64) },
       { name: TRIAL_GRID_MAP_NAMES[1], sha256: "b".repeat(64) },
+      { name: TRIAL_GRID_MAP_NAMES[2], sha256: "c".repeat(64) },
     ],
   });
 
@@ -988,6 +989,7 @@ it("v2 网格存档经公共 meta 校验与报告读入：计划同源、分数�
     maps: [
       { name: TRIAL_GRID_MAP_NAMES[0], sha256: "c".repeat(64) },
       { name: TRIAL_GRID_MAP_NAMES[1], sha256: "b".repeat(64) },
+      { name: TRIAL_GRID_MAP_NAMES[2], sha256: "d".repeat(64) },
     ],
   });
   expect(() =>

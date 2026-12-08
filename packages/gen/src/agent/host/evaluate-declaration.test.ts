@@ -124,7 +124,7 @@ it("声明承诺的输出形状与 stdout 同形：「买的和卖的一样」",
   // ── 头条在前、导航在后：模型读第一段就该知道「这次打了多少分」 ──
   const first = stdout.split("\n")[0] ?? "";
   expect(first).toContain("总分");
-  expect(first).toContain("均 1.50/8场");
+  expect(first).toContain("均 1.50/12场");
   expect(first).toContain("第 1/3 次");
 });
 

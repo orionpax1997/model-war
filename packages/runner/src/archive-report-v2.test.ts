@@ -499,7 +499,11 @@ it("v2 网格档：三类分数分列、陪练身份与计划指针、复用来�
     planSha256: plan.planSha256,
     source: "archive/alpha/r1/meta.json#optimization.plan",
     matchesPerCandidate: TRIAL_MATCHES_PER_CANDIDATE,
-    maps: [{ name: TRIAL_GRID_MAP_NAMES[0] }, { name: TRIAL_GRID_MAP_NAMES[1] }],
+    maps: [
+      { name: TRIAL_GRID_MAP_NAMES[0] },
+      { name: TRIAL_GRID_MAP_NAMES[1] },
+      { name: TRIAL_GRID_MAP_NAMES[2] },
+    ],
     scripts: plan.scripts.map(({ id, role, source, scriptSha256 }) => ({
       id,
       role,

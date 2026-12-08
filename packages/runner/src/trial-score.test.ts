@@ -218,13 +218,13 @@ it("计划里没有候选座位时拒绝（不把「候选 0 场」算成均分 
 });
 
 it("候选在每个座位各坐一次时仍按座位取分（座位是每场参数，不是身份）", () => {
-  // 座位 s 固定拿第 s+1 名；候选在每个座位各坐 2 场 → 2×(3+2+1+0) = 12。
+  // 座位 s 固定拿第 s+1 名；候选在每个座位各坐 3 场 → 3×(3+2+1+0) = 18。
   const score = scoreTrialGrid(
     plan,
     gridReadingsFixture(plan, (match) => match.seats.map((_, seat) => seat + 1)),
   );
   expect(score).toEqual({
-    totalPoints: 12,
+    totalPoints: 18,
     averagePoints: 1.5,
     countedMatches: TRIAL_MATCHES_PER_CANDIDATE,
   });

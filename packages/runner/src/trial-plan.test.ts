@@ -43,6 +43,7 @@ const sparringScripts: readonly TrialPlanScript[] = TRIAL_SPARRING_LADDER.map((i
 const maps = [
   { name: TRIAL_GRID_MAP_NAMES[0], sha256: "f".repeat(64) },
   { name: TRIAL_GRID_MAP_NAMES[1], sha256: "e".repeat(64) },
+  { name: TRIAL_GRID_MAP_NAMES[2], sha256: "a".repeat(64) },
 ] as const;
 
 const facts: BuildTrialPlanInput = {
@@ -77,15 +78,15 @@ const matchPatched = (index: number, patch: Partial<TrialPlan["matches"][number]
     ),
   });
 
-it("网格形状：4 组合 × 2 图 = 8 场，场序连续且种子由场次唯一决定", () => {
+it("网格形状：4 组合 × 3 图 = 12 场，场序连续且种子由场次唯一决定", () => {
   expect(plan.version).toBe(TRIAL_PLAN_VERSION);
   expect(plan.matchesPerCandidate).toBe(TRIAL_MATCHES_PER_CANDIDATE);
-  expect(plan.matches).toHaveLength(8);
+  expect(plan.matches).toHaveLength(TRIAL_MATCHES_PER_CANDIDATE);
   expect(plan.matches.map((match) => match.matchIndex)).toEqual(
-    Array.from({ length: 8 }, (_, index) => index),
+    Array.from({ length: TRIAL_MATCHES_PER_CANDIDATE }, (_, index) => index),
   );
   expect(plan.matches.map((match) => match.seed)).toEqual(
-    Array.from({ length: 8 }, (_, index) => TRIAL_GRID_SEED_BASE + index),
+    Array.from({ length: TRIAL_MATCHES_PER_CANDIDATE }, (_, index) => TRIAL_GRID_SEED_BASE + index),
   );
   // 种子不是维度：没有重复种子，也没有 101/202/303（v1 试跑）或 401/402/403（选拔）。
   const seeds = plan.matches.map((match) => match.seed);
@@ -106,7 +107,7 @@ it("每一场四个座位互不重复：同一份陪练不会坐两个座位，�
   }
 });
 
-it("四种三份陪练的组合各两张图：每场轮空恰好一份，每份出场 6 次", () => {
+it("四种三份陪练的组合各三张图：每场轮空恰好一份，每份出场 9 次", () => {
   const appearances = new Map<string, number>();
   // 组合 = 本场在座的三份陪练（按角色序）；四种组合各出现两次（两张图）。
   const combos = new Map<string, number>();
@@ -118,10 +119,10 @@ it("四种三份陪练的组合各两张图：每场轮空恰好一份，每份�
     for (const id of playing) appearances.set(id, (appearances.get(id) ?? 0) + 1);
   }
   expect(combos.size).toBe(4);
-  for (const [combo, count] of combos) expect(count, combo).toBe(2);
-  // 每份陪练出场 6 次（8 场里轮空两场=一个组合的两张图），不是 8 次：这正是「组合轮换」。
+  for (const [combo, count] of combos) expect(count, combo).toBe(3);
+  // 每份陪练出场 9 次（12 场里轮空三场=一个组合的三张图），不是 12 次：这正是「组合轮换」。
   for (const script of sparringScripts) {
-    expect(appearances.get(script.id), script.id).toBe(6);
+    expect(appearances.get(script.id), script.id).toBe(9);
   }
   expect(appearances.size).toBe(4);
 });
@@ -131,7 +132,7 @@ it("席位是按角色序订的：第 k 号角色恒坐第 k 号座位，组合 
     const benched = script.id;
     // 这一组合的两场（两张图）里，轮空的恒是第 combo 号角色。
     const matches = plan.matches.filter((match) => match.candidateSeat === combo);
-    expect(matches).toHaveLength(2);
+    expect(matches).toHaveLength(3);
     for (const match of matches) {
       expect(match.seats).not.toContain(benched);
       for (const [seat, script] of sparringScripts.entries()) {
@@ -142,7 +143,7 @@ it("席位是按角色序订的：第 k 号角色恒坐第 k 号座位，组合 
   }
 });
 
-it("候选在四个座位各 2 场，两张图各 4 场且每图覆盖四个座位各一次", () => {
+it("候选在四个座位各 3 场，三张图各 4 场且每图覆盖四个座位各一次", () => {
   const seats = new Map<number, number>();
   const mapCounts = new Map<string, number>();
   const seatsPerMap = new Map<string, Set<number>>();
@@ -154,14 +155,11 @@ it("候选在四个座位各 2 场，两张图各 4 场且每图覆盖四个座�
     seatsPerMap.set(match.map, seen);
     // 座位表与 candidateSeat 必须互相说明：候选那个位置就叫 candidate。
     expect(match.seats[match.candidateSeat]).toBe(TRIAL_CANDIDATE_ID);
-    expect(match.mapSha256).toBe(
-      match.map === TRIAL_GRID_MAP_NAMES[0] ? maps[0].sha256 : maps[1].sha256,
-    );
+    expect(match.mapSha256).toBe(maps.find((map) => map.name === match.map)?.sha256);
   }
   expect([...seats.keys()].sort((left, right) => left - right)).toEqual([0, 1, 2, 3]);
-  expect([...seats.values()]).toEqual([2, 2, 2, 2]);
-  expect(mapCounts.get(TRIAL_GRID_MAP_NAMES[0])).toBe(4);
-  expect(mapCounts.get(TRIAL_GRID_MAP_NAMES[1])).toBe(4);
+  expect([...seats.values()]).toEqual([3, 3, 3, 3]);
+  for (const name of TRIAL_GRID_MAP_NAMES) expect(mapCounts.get(name)).toBe(4);
   // 每张图的四场各坐一个座位：图间差异因此不被座位偏置污染。
   for (const seen of seatsPerMap.values())
     expect([...seen].sort((left, right) => left - right)).toEqual([0, 1, 2, 3]);
@@ -200,7 +198,10 @@ it("planSha256 覆盖陪练身份、座位、地图摘要与种子：改任一�
     { what: "scripts[2].scriptSha256", input: scripts(2, { scriptSha256: "c".repeat(64) }) },
     {
       what: "maps[1].sha256",
-      input: { ...facts, maps: [maps[0], { ...maps[1], sha256: "d".repeat(64) }] },
+      input: {
+        ...facts,
+        maps: [maps[0], { ...maps[1], sha256: "d".repeat(64) }, maps[2]],
+      },
     },
   ];
   const digests = new Set([plan.planSha256]);
@@ -341,7 +342,9 @@ it("构造输入本身不合法：陪练数、候选占位、重复 id、未知�
     }),
   ).toThrow(/scripts\[1\]\.id/);
   expect(() => buildTrialPlan({ ...facts, maps: [maps[0]] })).toThrow(/maps 必须是/);
-  expect(() => buildTrialPlan({ ...facts, maps: [maps[1], maps[0]] })).toThrow(/maps\[0\]\.name/);
+  expect(() => buildTrialPlan({ ...facts, maps: [maps[1], maps[0], maps[2]] })).toThrow(
+    /maps\[0\]\.name/,
+  );
   expect(() => buildTrialPlan({ ...facts, rulesetSha256: "not-a-digest" })).toThrow(
     /rulesetSha256/,
   );
@@ -367,9 +370,9 @@ it("汇总 = 计划的投影：整张网格齐才写，缺一场/多一场/重�
       mapSha256: match.mapSha256,
     })),
   );
-  // 候选每场都是第一名 → 8 × 3 = 24，分母恒等于计划声明的场数。
+  // 候选每场都是第一名 → 12 × 3 = 36，分母恒等于计划声明的场数。
   expect(summary.score).toEqual({
-    totalPoints: 24,
+    totalPoints: 36,
     averagePoints: 3,
     countedMatches: TRIAL_MATCHES_PER_CANDIDATE,
   });
@@ -382,7 +385,7 @@ it("汇总 = 计划的投影：整张网格齐才写，缺一场/多一场/重�
       scriptSha256: "a".repeat(64),
       readings: [...readings, { matchIndex: TRIAL_MATCHES_PER_CANDIDATE }],
     }),
-  ).toThrow(/多出计划之外的第 8 场/);
+  ).toThrow(new RegExp(`多出计划之外的第 ${String(TRIAL_MATCHES_PER_CANDIDATE)} 场`));
   expect(() =>
     buildTrialGridSummary({
       plan,

@@ -1,5 +1,5 @@
 /**
- * 及格线的四条判据：纯函数直测。
+ * 及格线的五条判据：纯函数直测。
  *
  * 这里**不碰盘、不碰管线**：判决要能一条一条地读、一条一条地试，而「观测行怎么读出来」那一段
  * 由 `candidateMatchFactsOf` 的投影用例钉住。用夹具造事实而不是手写 JSONL：事实的五个字段与
@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import type { TrialObservationLine } from "@model-war/schema";
 
 import {
+  CANDIDATE_HARVEST_FLOOR_PER_MATCH,
   CANDIDATE_SURVIVAL_FLOOR_TICKS,
   candidateMatchFactsOf,
   describeCandidateRejection,
@@ -32,6 +33,7 @@ const factsOf = (
     attackCalls: 7,
     survivingCombatUnits: 1,
     producedCombatUnits: 3,
+    harvestedAmount: 240,
     ...overrides,
   }));
 
@@ -67,7 +69,7 @@ describe("及格线：一条都不踩就收下", () => {
   });
 });
 
-describe("及格线：四条判据各自可测", () => {
+describe("及格线：五条判据各自可测", () => {
   it("只造农民（没造过战斗单位、终局也没有）被拒", () => {
     expect(reasonsOf(factsOf({ producedCombatUnits: 0, survivingCombatUnits: 0 }))).toEqual([
       "no-combat-units",
@@ -84,6 +86,11 @@ describe("及格线：四条判据各自可测", () => {
     expect(reasonsOf(factsOf({ rank: 4 }))).toEqual(["all-last-place"]);
   });
 
+  it("造了兵也打了仗，但八局平均采不到东西：经济没转，照样拒", () => {
+    // 盘上形状：产线九成是农民，那些农民却没被派去采矿，靠初始资源造了近战。
+    expect(reasonsOf(factsOf({ harvestedAmount: 17 }))).toEqual(["no-economy"]);
+  });
+
   it("一次攻击都没有、而每局都活过下限被拒", () => {
     expect(reasonsOf(factsOf({ attackCalls: 0 }))).toEqual(["no-attack"]);
   });
@@ -97,9 +104,10 @@ describe("及格线：四条判据各自可测", () => {
           attackCalls: 0,
           producedCombatUnits: 0,
           survivingCombatUnits: 0,
+          harvestedAmount: 0,
         }),
       ),
-    ).toEqual(["no-combat-units", "all-short-matches", "all-last-place"]);
+    ).toEqual(["no-combat-units", "all-short-matches", "no-economy", "all-last-place"]);
   });
 });
 
@@ -137,6 +145,23 @@ describe("及格线：边界与「未知不等于零」", () => {
   it("终局摘要缺席：名次未知，不按「全垫底」拒", () => {
     expect(reasonsOf(factsOf({ rank: undefined }))).toEqual([]);
   });
+
+  it("八局平均恰好等于采集下限不算「经济没转」", () => {
+    expect(reasonsOf(factsOf({ harvestedAmount: CANDIDATE_HARVEST_FLOOR_PER_MATCH }))).toEqual([]);
+  });
+
+  it("平均只差一个单位就低于下限", () => {
+    expect(reasonsOf(factsOf({ harvestedAmount: CANDIDATE_HARVEST_FLOOR_PER_MATCH - 1 }))).toEqual([
+      "no-economy",
+    ]);
+  });
+
+  it("有一局采集量未知：平均就是未知，不按「经济没转」拒", () => {
+    const facts = factsOf({ harvestedAmount: 0 });
+    expect(reasonsOf([...facts.slice(1), { ...facts[0]!, harvestedAmount: undefined }])).toEqual(
+      [],
+    );
+  });
 });
 
 describe("及格线：逐场事实从观测行投影出来", () => {
@@ -146,7 +171,9 @@ describe("及格线：逐场事实从观测行投影出来", () => {
     expect(facts).toHaveLength(plan.matches.length);
     // 网格里候选坐 0/1/2/3 四个座位各两次：座位取错就会把陪练的名次当成候选的。
     const seats = plan.matches.map((match) => match.candidateSeat);
-    expect([...seats].sort((left, right) => left - right)).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
+    expect([...seats].sort((left, right) => left - right)).toEqual([
+      0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3,
+    ]);
     for (const [index, fact] of facts.entries()) {
       expect(fact).toEqual({
         matchIndex: index,
@@ -155,6 +182,7 @@ describe("及格线：逐场事实从观测行投影出来", () => {
         attackCalls: 12,
         survivingCombatUnits: 1,
         producedCombatUnits: 2,
+        harvestedAmount: 60,
       });
     }
     expect(judgeCandidate(facts).passed).toBe(true);
@@ -205,15 +233,23 @@ describe("及格线：拒收理由要带上支撑它的数", () => {
     );
   });
 
-  it("四条理由各有一句人话（不共用同一句模板）", () => {
+  it("经济那一条写出整张网格的平均与下限", () => {
+    const facts = factsOf({ harvestedAmount: 8 });
+    expect(describeCandidateRejection("no-economy", facts)).toBe(
+      `${String(facts.length)} 局平均只采到 8.0 资源(不到 ${String(CANDIDATE_HARVEST_FLOOR_PER_MATCH)}),经济从未真正运转`,
+    );
+  });
+
+  it("五条理由各有一句人话（不共用同一句模板）", () => {
     const facts = factsOf();
     const texts = (
-      ["no-combat-units", "all-short-matches", "no-attack", "all-last-place"] as const
+      ["no-combat-units", "all-short-matches", "no-attack", "no-economy", "all-last-place"] as const
     ).map((rejection) => describeCandidateRejection(rejection, facts));
-    expect(new Set(texts).size).toBe(4);
+    expect(new Set(texts).size).toBe(5);
     expect(texts[0]).toContain("产线订单");
     expect(texts[1]).toContain(String(CANDIDATE_SURVIVAL_FLOOR_TICKS));
     expect(texts[2]).toContain("attack 调用合计为 0");
-    expect(texts[3]).toContain("名次 4/4");
+    expect(texts[3]).toContain("经济从未真正运转");
+    expect(texts[4]).toContain("名次 4/4");
   });
 });

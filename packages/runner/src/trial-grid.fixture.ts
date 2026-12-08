@@ -28,7 +28,7 @@ const sparringScripts: readonly TrialPlanScript[] = TRIAL_SPARRING_LADDER.map((i
   scriptSha256: identity.scriptSha256,
 }));
 
-/** 生产形状的满网格计划（4 组合 × 2 图 = 8 场，候选四座位各坐两次）。 */
+/** 生产形状的满网格计划（4 组合 × 3 图 = 12 场，候选四座位各坐三次）。 */
 export const trialGridPlanFixture = (): TrialPlan =>
   buildTrialPlan({
     ruleset: RULESET_VERSION,
@@ -38,6 +38,7 @@ export const trialGridPlanFixture = (): TrialPlan =>
     maps: [
       { name: TRIAL_GRID_MAP_NAMES[0], sha256: "f".repeat(64) },
       { name: TRIAL_GRID_MAP_NAMES[1], sha256: "e".repeat(64) },
+      { name: TRIAL_GRID_MAP_NAMES[2], sha256: "a".repeat(64) },
     ],
   } satisfies BuildTrialPlanInput);
 

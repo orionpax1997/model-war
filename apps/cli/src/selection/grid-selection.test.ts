@@ -72,6 +72,7 @@ const planOf = (): TrialPlan =>
     maps: [
       { name: TRIAL_GRID_MAP_NAMES[0], sha256: "f".repeat(64) },
       { name: TRIAL_GRID_MAP_NAMES[1], sha256: "e".repeat(64) },
+      { name: TRIAL_GRID_MAP_NAMES[2], sha256: "c".repeat(64) },
     ],
   } satisfies BuildTrialPlanInput);
 

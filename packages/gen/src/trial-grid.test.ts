@@ -79,7 +79,10 @@ it.each<[string, (value: TrialGridSummary) => TrialGridSummary]>([
     "换图（计划与逐场身份一起改）",
     (value) => ({
       ...value,
-      plan: { ...plan, maps: [{ ...plan.maps[0]!, name: "open-clash" }, plan.maps[1]!] },
+      plan: {
+        ...plan,
+        maps: [{ ...plan.maps[0]!, sha256: "9".repeat(64) }, plan.maps[1]!, plan.maps[2]!],
+      },
     }),
   ],
   [
