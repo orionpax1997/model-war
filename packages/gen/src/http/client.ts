@@ -220,6 +220,8 @@ type EventStreamRead = {
   readonly idle: IdleTimeout;
   /** 端点族无收尾哨兵:EOF 即收尾(仍要求已读到停止标记,否则算截断)。见 `StreamingEndpoint`。 */
   readonly endsOnStreamClose: boolean;
+  /** 取证旁录;关着时整条路径逐字节不变。 */
+  readonly dump?: { readonly dumper: RequestDumper; readonly attempt: number };
 };
 
 /**
@@ -232,7 +234,24 @@ type EventStreamRead = {
  * 中断**不挂 `status`**(与「连接都没建立起来」的超时同一形状),其余读失败挂已知的状态码。
  */
 const readEventStream = async (options: EventStreamRead): Promise<ModelResponse> => {
-  const { response, url, accumulator, idle, endsOnStreamClose } = options;
+  const { response, url, accumulator, idle, endsOnStreamClose, dump } = options;
+  /**
+   * 一帧一行落下。
+   *
+   * 选在**累积器之前**、用 `data:` 之后的原始字符串:排查要的就是线上那份字节,而不是被我们
+   * 归一之后的形状。落在这里也顺带盖住了「帧是合法 JSON 但形状不认识」这一类——它到不了任何
+   * 抛错点,丢了就再没有痕迹(2026-12-09 `claude-opus-5-5`:`finish_reason: "tool_calls"` 而读侧
+   * 零调用,连失败档都只能写「模型没发起调用」)。
+   */
+  const noteFrame = (payload: string): void => {
+    dump?.dumper.writeResponse({
+      attempt: dump.attempt,
+      receivedAt: new Date().toISOString(),
+      status: response.status,
+      contentType: response.headers.get("content-type"),
+      frame: payload,
+    });
+  };
   const body = response.body;
   if (body === null) {
     throw new TransportError(`端点 ${url} 声明了 text/event-stream 却没有响应体`, {
@@ -261,6 +280,7 @@ const readEventStream = async (options: EventStreamRead): Promise<ModelResponse>
         if (payload === undefined) {
           continue;
         }
+        noteFrame(payload);
         if (payload === "[DONE]") {
           sawDone = true;
           break;
@@ -356,9 +376,11 @@ export const createHttpModelClient = (
       // 位置刻意选在 `fetch` 之前而不是 `send` 收尾的 `finally` 里:这条路径有九处抛错(参数
       // 不符、缺工具能力、网络失败、非 2xx、非法 JSON、流中断、读超时……),今天逐处补一个
       // dump 必然漏,而漏掉的恰好会是「失败那次发了什么」——排查时最想要的那一条。
-      if (dumper !== undefined) {
+      // 号在这里发一次,响应记录复用同一个号:配对靠它,而不是靠时序。
+      const dumpAttempt = dumper === undefined ? undefined : dumper.next();
+      if (dumper !== undefined && dumpAttempt !== undefined) {
         dumper.write({
-          attempt: dumper.next(),
+          attempt: dumpAttempt,
           sentAt: new Date().toISOString(),
           url,
           body: builtBody,
@@ -412,6 +434,9 @@ export const createHttpModelClient = (
             accumulator: streaming.createAccumulator(),
             idle,
             endsOnStreamClose: streaming.endsOnStreamClose === true,
+            ...(dumper === undefined || dumpAttempt === undefined
+              ? {}
+              : { dump: { dumper, attempt: dumpAttempt } }),
           });
         }
 
@@ -429,6 +454,18 @@ export const createHttpModelClient = (
                 retryable: true,
                 status: response.status,
               });
+        }
+
+        // 非流式路径一次读完,原样落一条——包括非 2xx:那句错误体的前 200 字进的是异常消息,
+        // 而排查往往要看后半截(`code` / 分组名 / request id 都在那儿)。
+        if (dumper !== undefined && dumpAttempt !== undefined) {
+          dumper.writeResponse({
+            attempt: dumpAttempt,
+            receivedAt: new Date().toISOString(),
+            status: response.status,
+            contentType: response.headers.get("content-type"),
+            body: rawBody,
+          });
         }
 
         if (!response.ok) {

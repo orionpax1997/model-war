@@ -960,3 +960,75 @@ it("旁录:没接录制器就一个文件都不建(默认关)", async () => {
 
   expect(existsSync(join(dir, "run-3"))).toBe(false);
 });
+
+// ── 响应旁录(同一个开关的第二半) ──
+//
+// 请求旁录回答「当时发了什么」,它回答「当时回了什么」。二者共号(第 N 次发送 ↔ 第 N 条响应),
+// 因为**只有请求号是可靠的**——失败档里那句「模型没有发起调用」可能正是读侧丢了调用,
+// 那时唯一的证据就是线上那帧字节。
+
+it("响应旁录:流式逐帧落下原文,收尾哨兵也在其中", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "modelwar-dump-"));
+  dumps.push(dir);
+  const ep = await endpoint((_captured, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(
+      `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { name: "check", arguments: "{}" } }] }, finish_reason: "tool_calls" }] })}\n\n`,
+    );
+    res.write("data: [DONE]\n\n");
+    res.end();
+  });
+  const dumper = createRequestDumper({ dir, runId: "run-3", slug: "model-x" });
+
+  const response = await createHttpModelClient(config("chat-completions", ep.baseUrl), {
+    dumper,
+  }).send([user("hi")], {}, { tools: [{ name: "check", description: "", parameters: {} }] });
+  expect(response.toolCalls).toEqual([{ name: "check", argumentsJson: "{}" }]);
+
+  const records = readFileSync(join(dir, "run-3", "model-x", "response-1.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  // 两帧:工具调用那一帧 + `[DONE]`(`[DONE]` 不是 JSON 帧,但它也是线上到过的一帧)。
+  expect(records).toHaveLength(2);
+  expect(records[0]?.["status"]).toBe(200);
+  expect(records[0]?.["contentType"]).toContain("text/event-stream");
+  expect(String(records[0]?.["frame"])).toContain('"tool_calls"');
+  expect(records[1]?.["frame"]).toBe("[DONE]");
+  // 号与请求对齐:同一次发送,request-1 ↔ response-1。
+  expect(records[0]?.["attempt"]).toBe(1);
+});
+
+it("响应旁录:非 2xx 的整包也留下(错误体后半截在那儿)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "modelwar-dump-"));
+  dumps.push(dir);
+  const ep = await endpoint((_captured, res) =>
+    json(res, 500, { error: { code: "get_channel_failed", message: "分组下模型没有可用渠道" } }),
+  );
+  const dumper = createRequestDumper({ dir, runId: "run-4", slug: "model-x" });
+
+  await expectTransportError(
+    createHttpModelClient(config("chat-completions", ep.baseUrl), { dumper }).send(
+      [user("hi")],
+      {},
+    ),
+  );
+
+  const record = JSON.parse(
+    readFileSync(join(dir, "run-4", "model-x", "response-1.jsonl"), "utf8").trim(),
+  ) as Record<string, unknown>;
+  expect(record["status"]).toBe(500);
+  expect(String(record["body"])).toContain("get_channel_failed");
+});
+
+it("响应旁录:关着时不建任何 response-* 文件", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "modelwar-dump-"));
+  dumps.push(dir);
+  const ep = await endpoint((_captured, res) =>
+    json(res, 200, { choices: [{ message: { content: "好了" }, finish_reason: "stop" }] }),
+  );
+
+  await createHttpModelClient(config("chat-completions", ep.baseUrl)).send([user("hi")], {});
+
+  expect(existsSync(join(dir, "run-5"))).toBe(false);
+});

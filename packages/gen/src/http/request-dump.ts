@@ -9,8 +9,15 @@
  * 重建依赖「历史规则没变过」这条假设,而它恰好是最想验证的那一条。工具声明 JSON、`system`
  * 提示词的当次字节、参数字段的位置,在存档里都只是可推。
  *
- * 本模块把 `buildBody` 的产物与 URL 一起落下来,回答「当时究竟发了什么」。它**不**录响应:
- * 模型回了什么已经在 `steps[].raw` 里,而且那份是归一之后的形状——两处都存会分叉。
+ * 本模块把 `buildBody` 的产物与 URL 一起落下来,回答「当时究竟发了什么」。
+ *
+ * ── 为什么后来连响应也录 ──
+ *
+ * 原先的裁决是「不录响应:模型回了什么已经在 `steps[].raw` 里」。那条裁决漏了一整类事故:
+ * `steps[].raw` 只装**正文**,而工具调用不在正文里。2026-12-09 `claude-opus-5-5` 连着三轮
+ * 返回 `finish_reason: "tool_calls"`、`completion_tokens` 有值,而我们的读侧交出零条调用——
+ * 会话按 `action-parse` 判死,失败档里只剩一句「这一步没有发起任何工具调用」。那份字节在本机
+ * 任何地方都不存在,排查只能靠猜。所以响应按**线上原文**落盘:流式逐帧、整包一整条。
  *
  * ── 为什么是环境变量面,而不是 `models.yaml` 或 CLI 旗标 ──
  *
@@ -67,10 +74,33 @@ export type RequestDumpRecord = {
   readonly body: unknown;
 };
 
+/**
+ * 一条响应记录:整包一体(`body`)或流式一帧(`frame`)。
+ *
+ * 为什么按**帧**追加而不是攒齐再写:流被对端掐断时恰恰是最想看的那一次,而那时没有任何
+ * 「收尾」可以挂在上面。逐帧追加留下的是「当时到底到了哪些帧」,不需要猜。
+ */
+export type ResponseDumpRecord = {
+  /** 与请求记录同一个号:配对靠它。 */
+  readonly attempt: number;
+  readonly receivedAt: string;
+  readonly status: number;
+  readonly contentType: string | null;
+  readonly body?: string;
+  readonly frame?: string;
+};
+
+/** 单条记录的长度上限。超了截断并标出原长:排要看的是形状,不是全文。 */
+const DUMP_CAP = 200_000;
+
+const capped = (text: string): string =>
+  text.length <= DUMP_CAP ? text : `${text.slice(0, DUMP_CAP)}…(截断,原长 ${String(text.length)})`;
+
 /** 录制器:一次会话一份,`next` 发号,`write` 落一条。 */
 export type RequestDumper = {
   readonly next: () => number;
   readonly write: (record: RequestDumpRecord) => void;
+  readonly writeResponse: (record: ResponseDumpRecord) => void;
 };
 
 /**
@@ -91,15 +121,28 @@ export const createRequestDumper = (options: {
       return counter;
     },
     write: (record: RequestDumpRecord): void => {
-      try {
-        appendFileSync(
-          join(dir, `request-${String(record.attempt)}.jsonl`),
-          `${JSON.stringify(record)}\n`,
-        );
-      } catch (cause) {
-        const reason = cause instanceof Error ? cause.message : String(cause);
-        process.stderr.write(`modelwar gen: 请求旁录写盘失败(${dir}):${reason}\n`);
-      }
+      appendOne(join(dir, `request-${String(record.attempt)}.jsonl`), record, dir);
+    },
+    writeResponse: (record: ResponseDumpRecord): void => {
+      appendOne(
+        join(dir, `response-${String(record.attempt)}.jsonl`),
+        {
+          ...record,
+          ...(record.body === undefined ? {} : { body: capped(record.body) }),
+          ...(record.frame === undefined ? {} : { frame: capped(record.frame) }),
+        },
+        dir,
+      );
     },
   };
+};
+
+/** 落一条记录。写盘失败**不抛**:取证是旁路,不该让一次正在花钱的生成失败。 */
+const appendOne = (path: string, record: unknown, dir: string): void => {
+  try {
+    appendFileSync(path, `${JSON.stringify(record)}\n`);
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    process.stderr.write(`modelwar gen: 旁录写盘失败(${dir}):${reason}\n`);
+  }
 };
