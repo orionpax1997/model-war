@@ -258,22 +258,22 @@
       "displayName": "Muse",
       "file": "portraits/muse.png",
       "large": "portraits/muse-large.png",
-      "anchor": [45, 179],
-      "width": 89,
+      "anchor": [43, 179],
+      "width": 86,
       "height": 180,
       "poses": {
         "victory": {
           "file": "portraits/muse-victory.png",
           "large": "portraits/muse-victory-large.png",
-          "anchor": [53, 179],
-          "width": 103,
+          "anchor": [45, 179],
+          "width": 89,
           "height": 180
         },
         "eliminated": {
           "file": "portraits/muse-eliminated.png",
           "large": "portraits/muse-eliminated-large.png",
-          "anchor": [41, 179],
-          "width": 81,
+          "anchor": [43, 179],
+          "width": 84,
           "height": 180
         }
       }
