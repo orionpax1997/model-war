@@ -27,10 +27,18 @@ import { join } from "node:path";
 
 import type { ReplayUnitType } from "@model-war/schema";
 
-/** 渲染需要的四个量。字段名即规则集里对应的键,不自造名字。 */
+/** 渲染需要的量。字段名即规则集里对应的键,不自造名字。 */
 export type RenderRules = {
   /** 兵种 → 满血值。血条比例的基准。未登记的兵种按 1 画(不静默返回 undefined)。 */
   readonly maxHpOf: (type: string) => number;
+  /**
+   * 兵种 → 每 tick 能走几格(`speed`)。行进插值的判据要它。
+   *
+   * 为什么渲染器必须读它:回放只记每 tick 末位,「走了一格」与「一 tick 走两格」在数据上
+   * 长得一样(都是两个相邻 tick 之间的一段位移),区别只写在规则集里。缺了它就只能一律按
+   * 一格判,骑兵(speed 2)的每一步都会被当成传送丢掉。取不到时按 1,即退回「一 tick 一格」。
+   */
+  readonly speedOf: (type: string) => number;
   /** 占领进度的满格 tick 数(`captureTicks`)。进度弧的比例基准。 */
   readonly captureTicks: number;
 };
@@ -81,6 +89,7 @@ export const loadRenderRules = (root: string, version: string): RenderRules => {
     throw new RulesetLookupError(`${path} 不是一个对象`);
   }
   const table = new Map<ReplayUnitType, number>();
+  const speeds = new Map<ReplayUnitType, number>();
   for (const line of UNIT_LINES) {
     const stats = Reflect.get(parsed, line);
     const hp = typeof stats === "object" && stats !== null ? Reflect.get(stats, "hp") : undefined;
@@ -88,6 +97,10 @@ export const loadRenderRules = (root: string, version: string): RenderRules => {
       throw new RulesetLookupError(`${path} 的 ${line}.hp 不是正数,血条比例画不出来`);
     }
     table.set(line, hp);
+    // speed 缺省按 1(一 tick 一格),与「没登记就按一格走」的旧行为一致。
+    const speed =
+      typeof stats === "object" && stats !== null ? Reflect.get(stats, "speed") : undefined;
+    speeds.set(line, typeof speed === "number" && speed > 0 ? Math.trunc(speed) : 1);
   }
   const captureTicks = Reflect.get(parsed, "captureTicks");
   if (typeof captureTicks !== "number" || captureTicks <= 0) {
@@ -95,6 +108,7 @@ export const loadRenderRules = (root: string, version: string): RenderRules => {
   }
   return {
     maxHpOf: (type) => (isUnitLine(type) ? (table.get(type) ?? 1) : 1),
+    speedOf: (type) => (isUnitLine(type) ? (speeds.get(type) ?? 1) : 1),
     captureTicks,
   };
 };

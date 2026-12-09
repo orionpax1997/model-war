@@ -151,9 +151,9 @@ describe("行进在动腿,不是整体平移", () => {
     // 马身与腿都是棕色/蹄色,阵营色只在骑手衣裳。若腿被染成阵营色,换色时腿会变色。
     const blue = shot("cavalry", 3, true, "#4d6bfe");
     const amber = shot("cavalry", 3, true, "#ffc857");
-    // 脚点下方那一行是蹄与腿,两版必须逐字节相同。
+    // 只取脚点附近的两行(小腿 + 蹄):再往上会切到骑手衣裳,而衣裳本来就该跟着阵营色变。
     const legsOf = (data: Uint8ClampedArray): string =>
-      Array.from(data.slice((FOOT[1] - 5) * 80 * 4, (FOOT[1] + 1) * 80 * 4)).join(",");
+      Array.from(data.slice((FOOT[1] - 2) * 80 * 4, (FOOT[1] + 1) * 80 * 4)).join(",");
     expect(legsOf(blue)).toBe(legsOf(amber));
   });
 });

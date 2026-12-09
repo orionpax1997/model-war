@@ -53,8 +53,12 @@ const unit = (
 /** 格子坐标 → 逻辑像素。一格 10,一眼看得清。 */
 const cellOf = (x: number, y: number): readonly [number, number] => [x * 10, y * 10];
 
-const planOf = (frames: readonly TimelineFrame[], speed: number): MotionPlan =>
-  motionPlanOf({ frames, cellOf, speed });
+/** 默认兵种速度是 1(一 tick 一格);骑兵的用例显式给 2。 */
+const planOf = (
+  frames: readonly TimelineFrame[],
+  speed: number,
+  speedOf: (type: string) => number = () => 1,
+): MotionPlan => motionPlanOf({ frames, cellOf, speed, speedOf });
 
 /** 某 tick 的首帧帧号(帧序列里第一次出现它的位置)。 */
 const firstIndexOf = (frames: readonly TimelineFrame[], tickAt: number): number =>
@@ -112,7 +116,7 @@ describe("motionPlanOf:只把回放证明过的那一步摊开", () => {
     expect(seen.size).toBe(speed - 1);
   });
 
-  it("只插距离恰好一格:距离 2 的(跳帧/传送)整段不动", () => {
+  it("只插距离恰好一格:速度 1 的兵种,距离 2 的(跳帧/传送)整段不动", () => {
     const ticks = [
       tick(0, [unit(1, 10, 10)]),
       tick(1, [unit(1, 12, 10)]),
@@ -126,6 +130,58 @@ describe("motionPlanOf:只把回放证明过的那一步摊开", () => {
     expect(drawnCell(plan, frames, 0, 1)).toEqual(cellOf(10, 10));
     expect(drawnCell(plan, frames, 5, 1)).toEqual(cellOf(10, 10));
     expect(drawnCell(plan, frames, 6, 1)).toEqual(cellOf(12, 10));
+  });
+
+  it("按兵种速度放行:骑兵一 tick 走两格照常插值,相位逐帧推进(马腿才会动)", () => {
+    const still = [unit(1, 10, 10, { type: "cavalry" })];
+    const ticks = [
+      // 先站一 tick:第一 tick 没有「上一 tick」,会被当成出生(anchored),相位不增。
+      tick(0, still),
+      tick(1, still),
+      tick(2, [unit(1, 12, 10, { type: "cavalry" })]),
+      tick(3, [unit(1, 12, 10, { type: "cavalry" })]),
+    ];
+    const speed = 6;
+    const frames = framesOf(ticks, "even", speed);
+    const plan = planOf(frames, speed, () => 2);
+    // 位移发生在 tick 1 → tick 2 那一段(step 总是「这一 tick 走向下一个被渲染的 tick」)。
+    const first = firstIndexOf(frames, 1);
+    const at = (offset: number) => plan.frameOf(first + offset)?.get(1);
+    // 两格摊到 6 帧上:首帧在起始格、末帧到目标格,中间帧真的落在两格之间。
+    expect(at(0)?.cell).toEqual(cellOf(10, 10));
+    expect(at(speed - 1)?.cell).toEqual(cellOf(12, 10));
+    const middle = at(3)?.cell?.[0] ?? 0;
+    expect(middle).toBeGreaterThan(cellOf(10, 10)[0]);
+    expect(middle).toBeLessThan(cellOf(12, 10)[0]);
+    // 条目存在 = 画「在跑」;相位逐帧加一 = 跑姿逐帧换。两条缺一条马腿都不动。
+    expect(at(0)?.phase).toBe(0);
+    expect(at(1)?.phase).toBe(1);
+    expect(at(speed - 1)?.phase).toBe(speed - 1);
+  });
+
+  it("超过兵种速度上限的位移仍拒绝:那不是一步", () => {
+    const ticks = [
+      tick(0, [unit(1, 10, 10, { type: "cavalry" })]),
+      tick(1, [unit(1, 13, 10, { type: "cavalry" })]),
+    ];
+    const frames = framesOf(ticks, "even", 6);
+    const plan = planOf(frames, 6, () => 2);
+    for (const frame of frames) expect(plan.frameOf(frame.index)).toBeUndefined();
+  });
+
+  it("skip 丢 tick 时按间隔放宽:两个 tick 走两格是正常行军", () => {
+    // tick 1 与 tick 0 三表全同,skip 模式把它丢掉,于是渲染顺序上 0 的下一个是 2。
+    const ticks = [
+      tick(0, [unit(1, 10, 10)]),
+      tick(1, [unit(1, 10, 10)]),
+      tick(2, [unit(1, 12, 10)]),
+    ];
+    const frames = framesOf(ticks, "skip", 6);
+    const plan = planOf(frames, 6);
+    const first = firstIndexOf(frames, 0);
+    // 位移 2 但隔了两个 tick:上限 1 × 2 = 2,放行。
+    expect(plan.frameOf(first)?.get(1)?.cell).toEqual(cellOf(10, 10));
+    expect(plan.frameOf(first + 5)?.get(1)?.cell).toEqual(cellOf(12, 10));
   });
 
   it("身份或归属变了不插值:那不是同一个单位在走", () => {
@@ -270,8 +326,9 @@ describe("motionPlanOf:配对按实际渲染顺序", () => {
     expect(plan.frameOf(5)?.get(1)?.cell).toEqual(cellOf(11, 10));
     expect(drawnCell(plan, frames, 6, 1)).toEqual(cellOf(11, 10));
 
-    // 跨渲染 tick 距离 2 的(真丢了中间的位移)不再插值:不编造一步。
-    const teleport = [tick(0, still), tick(1, still), tick(2, [unit(1, 12, 10)])];
+    // 超出「速度 × 间隔 tick」的位移(真丢了中间的位移)不再插值:不编造一步。
+    // melee 隔两 tick 走两格是正常行军(上限 1 × 2 = 2),走五格才是数据里没有的运动。
+    const teleport = [tick(0, still), tick(1, still), tick(2, [unit(1, 15, 10)])];
     const jumped = planOf(framesOf(teleport, "skip", 6), 6);
     for (let index = 0; index < 12; index += 1) expect(jumped.frameOf(index)).toBeUndefined();
   });
@@ -286,7 +343,7 @@ describe("motionPlanOf:配对按实际渲染顺序", () => {
       { index: 4, tick: tick(2, [unit(1, 11, 10)]), timeSec: 4 / 30, stage: "battle" },
       { index: 5, tick: tick(2, [unit(1, 11, 10)]), timeSec: 5 / 30, stage: "result", hold: true },
     ];
-    const plan = motionPlanOf({ frames, cellOf, speed: 2 });
+    const plan = motionPlanOf({ frames, cellOf, speed: 2, speedOf: () => 1 });
     // 开场帧与结算帧不在计划里。
     expect(plan.frameOf(0)).toBeUndefined();
     expect(plan.frameOf(5)).toBeUndefined();

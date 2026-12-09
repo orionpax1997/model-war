@@ -288,6 +288,8 @@ const renderNow = (options: Options): number => {
     frames: outputFrames,
     cellOf: (x, y) => cellCenter(surface, x, y),
     speed: options.speed,
+    // 兵种速度来自规则集:骑兵一 tick 走两格,插值判据不能按一格写死。
+    speedOf: rules.speedOf,
   });
   const audio = options.audio
     ? audioPlanOf({

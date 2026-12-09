@@ -11,8 +11,9 @@
  *
  * 三种情况拒绝插值,因为回放并没有证明这段运动存在:
  *
- * 1. **距离不是恰好一格**:跳帧(`skip` 模式会丢 tick)、传送、出生都不该画成走一步。
- *    判据是切比雪夫距离 `max(|dx|,|dy|)` —— 八方向的一步在网格上就是它等于 1。
+ * 1. **距离超过「兵种速度 × 间隔 tick 数」**:跳帧(`skip` 模式会丢 tick)、传送、出生都不该
+ *    画成走一步。判据是切比雪夫距离 `max(|dx|,|dy|)` 与兵种每 tick 能走的格数(`rulesets/`
+ *    的 `speed`):骑兵一 tick 走两格是正常行军,不是传送;超出这个上限的位移才拒绝。
  * 2. **身份或归属变了**:同 id 换了 owner 或兵种,那不是同一个单位在走,是两件事。
  * 3. **配对不是 `tick + 1`**:`skip` 模式丢 tick,`tick + 1` 会指向一个没有被渲染的 tick,
  *    于是在跳段边界上凭空跳一格。配对取「帧序列里出现的下一个 tick」,与实际渲染顺序同源。
@@ -113,6 +114,14 @@ export type MotionPlanInput = {
   readonly cellOf: (x: number, y: number) => readonly [number, number];
   /** 每 tick 帧数(`--speed`)。分母就是它,见文件头。 */
   readonly speed: number;
+  /**
+   * 兵种 → 每 tick 能走几格。判「这一步是不是真的走了一步」要用它。
+   *
+   * 回放只记每 tick 末位,所以「一 tick 走一格」与「一 tick 走两格」在数据上是同一形状:
+   * 两个相邻 tick 之间的一段位移。区别只在规则集里(`cavalry.speed = 2`)。缺了这个数就
+   * 只能一律按一格判,而骑兵每一步都会被那条防传送的判据当成瞬移丢掉。
+   */
+  readonly speedOf: (type: string) => number;
 };
 
 /** 一个 tick 占的连续帧。`first` 是相位零点,`indices` 是它的帧号。 */
@@ -147,7 +156,6 @@ const groupsOf = (frames: readonly TimelineFrame[]): readonly FrameGroup[] => {
 /** 八方向的一步 = 切比雪夫距离 1。斜走与直走都是「一格」。 */
 const chebyshev = (a: { readonly x: number; readonly y: number }, b: { x: number; y: number }) =>
   Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
-
 type Step = {
   readonly from: readonly [number, number];
   readonly to: readonly [number, number];
@@ -159,6 +167,8 @@ type Step = {
 /**
  * 这一 tick 有哪些单位在走一步。
  *
+ * 「走了一步」的上限按兵种速度算(见 `stepsOf` 里的 `reach`),不写死一格。
+ *
  * `anchored` 的判据是**上一 tick 的同一 id**:没出现过(出生)、掉了血(受击)、携带量变了
  * (采集/交付)。这三件事都发生在脚下这一格,把挨打画成滑步是错的——所以前两帧留在起始格,
  * 之后才走。
@@ -168,6 +178,7 @@ const stepsOf = (
   previous: ReplayTickLine | undefined,
   next: ReplayTickLine | undefined,
   cellOf: MotionPlanInput["cellOf"],
+  speedOf: MotionPlanInput["speedOf"],
 ): ReadonlyMap<number, Step> => {
   const steps = new Map<number, Step>();
   if (next === undefined) return steps;
@@ -177,10 +188,16 @@ const stepsOf = (
   const before = new Map<number, ReplayTickLine["units"][number]>(
     (previous?.units ?? []).map((unit) => [unit.id, unit]),
   );
+  // 两个渲染 tick 之间隔了几个 tick。`skip` 模式会丢 tick,位移是这几 tick 的累计。
+  const gap = Math.max(1, next.tick - group.tick.tick);
   for (const unit of group.tick.units) {
     const to = targets.get(unit.id);
     if (to === undefined || to.owner !== unit.owner || to.type !== unit.type) continue;
-    if (chebyshev(unit, to) !== 1) continue;
+    // 这一步最多能走多远 = 兵种速度 × 隔了几个 tick。骑兵(speed 2)一 tick 两格是正常行军,
+    // 不是传送;而超出这个上限的位移回放没证明它走过,不摊开。
+    const reach = Math.max(1, Math.trunc(speedOf(unit.type))) * gap;
+    const distance = chebyshev(unit, to);
+    if (distance === 0 || distance > reach) continue;
     const last = before.get(unit.id);
     steps.set(unit.id, {
       from: cellOf(unit.x, unit.y),
@@ -211,7 +228,13 @@ export const motionPlanOf = (input: MotionPlanInput): MotionPlan => {
   const heading = new Map<number, -1 | 1>();
 
   groups.forEach((group, at) => {
-    const steps = stepsOf(group, groups[at - 1]?.tick, groups[at + 1]?.tick, input.cellOf);
+    const steps = stepsOf(
+      group,
+      groups[at - 1]?.tick,
+      groups[at + 1]?.tick,
+      input.cellOf,
+      input.speedOf,
+    );
     // 停下之后朝哪边:这一 tick 没走、之前横向走过。记在这一 tick 的**每一帧**上,
     // 因为它是这一 tick 的静态属性,不随 tick 内的相位变;只记末帧会让前几帧闪一下默认朝向。
     const still = new Map<number, -1 | 1>();
