@@ -166,6 +166,14 @@ export type AttemptEvidence = {
    * ——否则「重试救回来了」在数据里不存在,而「限流压力」恰恰主要由它体现。
    */
   readonly failureKind?: TransportFailureKind;
+  /**
+   * 拿到状态码时的原始号段(429 / 500 / 503 …)。
+   *
+   * `failureKind` 回答「这是哪类事」,它回答「当时到底吐了几号」——两者不能互相代替:同一个
+   * `server` 档里,500 与 503 的处方不同(一个多半是上游路由没渠道,一个是对方过载),而过去
+   * 只留前者,读档的人只能靠推。网络失败与超时没有状态码,这一格就缺席。
+   */
+  readonly status?: number;
   readonly finishReason?: string;
   readonly stopDetails?: ModelResponse["stopDetails"];
   readonly usage?: Readonly<Record<string, unknown>>;
@@ -181,6 +189,7 @@ export const transportFailureAttemptEvidence = (
         attempt,
         outcome: "transport-error",
         failureKind: transportFailureKindOf(cause),
+        ...(cause.status === undefined ? {} : { status: cause.status }),
       }
     : { attempt, outcome: "transport-error" };
 

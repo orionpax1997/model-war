@@ -851,6 +851,14 @@ export const generateOneModel = async (
   /** 当前在途的那一次 `send`(退避等待累加到它身上)。会话内 send 串行,一个就够。 */
   let inFlightSend: SendRecord | undefined;
   /**
+   * 传输失败的逐枪诊断(退避有限条,一条 `TransportError` 的原文)。
+   *
+   * 为什么要搬到管线这一层:重试层的 `failure.diagnostics` 是它自己那一层的账,而失败档里
+   * 「为什么没跑完」最有用的就是它——例如 `传输错误(HTTP 500):…` 与 `第 2 次响应被截断`。
+   * 以前只把 `message` 往上抛,一句「重试 3 次后仍失败」就把号段吞了。
+   */
+  const transportDiagnostics: string[] = [];
+  /**
    * 续跑等待的实测毫秒数。
    *
    * 它不进 active 墙钟(与退避同理),但也不是「没有发生过」:会话级的事实要落进 `meta.resumed`,
@@ -898,6 +906,8 @@ export const generateOneModel = async (
               // 到点被打断的那一次不是「传输运气不好」:终止原因归 `wall-clock`,而那一行日志
               // 与本步的尝试证据照旧留着(半截响应没有别的落法,见 loop 的那条 catch)。
               if (controller.signal.aborted) throw new WallClockExhausted(outcome.message);
+              // 重试层自己也不知道的事在这里补上:每一条诊断都要能进失败档。
+              transportDiagnostics.push(...outcome.diagnostics, outcome.message);
               // 抛给 loop 就是「传输重试耗尽」:那次调用不进过程记录、不进协议轮数。可重试的那一类
               // 用专门的类型(携 `retryable` / `kind`):loop 据此决定要不要整场续跑。
               throw new TransportExhausted(outcome.message, {
@@ -1084,7 +1094,11 @@ export const generateOneModel = async (
           classification: FAILURE_CLASSIFICATION_OF_TERMINATION[loop.termination],
           prompts: [],
           generationLog,
-          diagnostics: [...screeningLines(rejections), ...diagnosticLines(loop)],
+          diagnostics: [
+            ...screeningLines(rejections),
+            ...transportDiagnostics,
+            ...diagnosticLines(loop),
+          ],
           message:
             rejections.length === 0
               ? messageOfNoCandidate(slug, loop)

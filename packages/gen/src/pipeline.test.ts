@@ -1785,3 +1785,23 @@ it("会话级续跑:断连后接着跑,日志仍一行一轮、meta 里留下 re
   // 档案要能自证:断在第 2 步、网络级、等待实测(注入的钟没走,所以记 0)。
   expect(outcome.agent.resumed).toEqual([{ atStep: 2, kind: "network", waitMs: 0 }]);
 });
+
+it("传输失败的诊断进失败档:状态码与尝试次数不再被一句『重试后仍失败』吞掉", async () => {
+  const root = mkRoot();
+  // 不可重试的 400:一枪收口,不再续跑——正是「模型名写错了」那一类,续跑一万次也一样。
+  const model = stubClient([
+    fail(new TransportError("请求格式不合法", { retryable: false, status: 400 })),
+  ]);
+  const outcome = await withHostBash(
+    () => stepOk(),
+    () => generateOneModel(requestWith(root, { createClient: () => model }), configOf()),
+  );
+
+  expect(outcome.kind).toBe("failed");
+  if (outcome.kind !== "failed") return;
+  const diagnostics = outcome.failure.diagnostics.join("\n");
+  expect(diagnostics).toContain("HTTP 400");
+  expect(diagnostics).toContain("请求格式不合法");
+  // 没续跑:不可重试的那一类不进续跑账。
+  expect(outcome.agent.resumed).toEqual([]);
+});
