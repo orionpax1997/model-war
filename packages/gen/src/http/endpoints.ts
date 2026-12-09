@@ -203,6 +203,29 @@ const toWireMessage = (message: ChatMessage): Record<string, unknown> => ({
 const asRecord = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
 
 /**
+ * 读 `function.arguments`。
+ *
+ * 正经形状是**一个 JSON 串**(见上文「原样交出、不重编码」)。但渠道偶尔把它给成**对象**:
+ * 那是同一份事实的不同写法,`JSON.stringify` 归一即可,不能因此丢掉整个调用——丢掉的后果不是
+ * 「这一格坏了」而是「服务端说这一轮有调用,读侧一条也没看见」,于是走 `no-tool-call` 三连拒
+ * 把整场会话判成 `action-parse`(2026-12-09 `claude-opus-5-5` 第 5 步就是这么死的:
+ * 服务端 `finish_reason: "tool_calls"`,我们交出 0 条)。
+ *
+ * 字符串仍然**逐字不改**:重编码会改掉缩进与转义写法,而发回历史时用的就是那串字节。
+ *
+ * **空字符串归一成 `"{}"`**:那是「不收参数的工具」的线上写法(它不是一个坏的 JSON 串,
+ * 而是「没有参数」)。归一它是同一族早就有的一条裁决(`messages` 族那条注里写着「交 `"{}"`
+ * 而不是空字符串——后者不是合法 JSON」),chat 族当时漏了;漏的代价很具体:2026-12-09
+ * `claude-opus-5-5` 连着十七步里那几次 `check` 全部被当坏格丢掉,服务端每轮都如实说
+ * `finish_reason: "tool_calls"`,读侧每轮都交出 0 条。
+ */
+const argumentsJsonOf = (fn: Record<string, unknown>): string | undefined => {
+  const raw = fn["arguments"];
+  if (typeof raw === "string") return raw === "" ? "{}" : raw;
+  return isRecord(raw) ? JSON.stringify(raw) : undefined;
+};
+
+/**
  * 读一条消息的 `tool_calls`。
  *
  * `arguments` **原样交出字符串**,不在这里 `JSON.parse`:解析失败是模型可自我修复的格式失败
@@ -213,12 +236,12 @@ const asRecord = (value: unknown): Record<string, unknown> => (isRecord(value) ?
  * 缺 `function.name` 或 `function.arguments` 的那一格**丢掉**,不折成空名字的调用:
  * 「说不出调了什么」不是一个可判定的动作,凑空名字只会把上游的呲变成下游的 `unknown-tool`。
  */
-const toolCallsOf = (message: Record<string, unknown>): readonly ToolCall[] => {
+const toolCallsOf = (holder: Record<string, unknown>): readonly ToolCall[] => {
   const calls: ToolCall[] = [];
-  for (const entry of asArray(message.tool_calls)) {
+  for (const entry of asArray(holder.tool_calls)) {
     const fn = asRecord(asRecord(entry).function);
     const name = stringField(fn, "name");
-    const argumentsJson = stringField(fn, "arguments");
+    const argumentsJson = argumentsJsonOf(fn);
     if (name === undefined || argumentsJson === undefined) continue;
     calls.push({ name, argumentsJson });
   }
@@ -377,7 +400,12 @@ const createChatCompletionsAccumulator = (): StreamAccumulator => {
       text += stringField(delta, "content") ?? "";
       reasoning.push(delta);
 
-      for (const [position, entry] of asArray(delta.tool_calls).entries()) {
+      // 分片在 `delta` 里,但**有的渠道把整条调用放进 `message`**(流式帧里不该出现的字段)。
+      // 趁它给得完整却不读,等于把服务端声明的 `finish_reason: "tool_calls"` 读成「零调用」。
+      const deltaFragments = asArray(delta.tool_calls);
+      const fragments =
+        deltaFragments.length > 0 ? deltaFragments : asArray(asRecord(choice.message).tool_calls);
+      for (const [position, entry] of fragments.entries()) {
         const call = asRecord(entry);
         // `index` 缺席时退到本帧里的位次:没有它就无法分辨「同一个调用的下一帧」与「另一个
         // 调用」,而推一个到末尾会把两串参数交错成一串无意义的字节。
@@ -385,7 +413,14 @@ const createChatCompletionsAccumulator = (): StreamAccumulator => {
         const current = toolCalls.get(index) ?? { name: "", argumentsJson: "" };
         const fn = asRecord(call.function);
         current.name += stringField(fn, "name") ?? "";
-        current.argumentsJson += stringField(fn, "arguments") ?? "";
+        // 对象形态的 `arguments` 只能整格覆盖(它没有「下一片」可言),字符串形态才追加。
+        const rawArguments = fn["arguments"];
+        if (typeof rawArguments === "string") {
+          current.argumentsJson += rawArguments;
+        } else {
+          const normalized = argumentsJsonOf(fn);
+          if (normalized !== undefined) current.argumentsJson = normalized;
+        }
         toolCalls.set(index, current);
       }
 
@@ -408,7 +443,13 @@ const createChatCompletionsAccumulator = (): StreamAccumulator => {
       const calls = [...toolCalls.entries()]
         .sort(([left], [right]) => left - right)
         .map(([, call]) => call)
-        .filter((call) => call.name !== "" && call.argumentsJson !== "");
+        // 空名字不是可判定的动作,丢掉;空的 `arguments` 不是「坏」而是「没有参数」,归一成 `{}`
+        // (与 `messages` 族同一条裁决,理由见 `argumentsJsonOf`)。
+        .filter((call) => call.name !== "")
+        .map((call) => ({
+          name: call.name,
+          argumentsJson: call.argumentsJson === "" ? "{}" : call.argumentsJson,
+        }));
       return {
         text,
         ...(calls.length === 0 ? {} : { toolCalls: calls }),
@@ -427,7 +468,10 @@ const parseChatCompletions: EndpointSpec["parseResponse"] = (json) => {
   const message = asRecord(choice.message);
   const rawStop = stringField(choice, "finish_reason");
   const echo = CHAT_REASONING.read(root);
-  const calls = toolCallsOf(message);
+  // 兜底读 `delta`:那是流式的格子,整包里出现它说明上游把两条路的形状混了。宁可多读一格,
+  // 也不要把「服务端说它调了工具」读成「它只是说了句话」。
+  const fromMessage = toolCallsOf(message);
+  const calls = fromMessage.length === 0 ? toolCallsOf(asRecord(choice.delta)) : fromMessage;
   return {
     text: stringField(message, "content") ?? "",
     ...(calls.length === 0 ? {} : { toolCalls: calls }),

@@ -1357,3 +1357,134 @@ it("messages 流:按 index 拼 `input_json_delta`,在 `stop_reason: tool_use` �
   expect(result.stopDetails).toEqual({ reason: "tool_use" });
   expect(accumulator.done?.()).toBe(true);
 });
+
+/**
+ * 「服务端说这一轮有调用,读侧一条也没看见」那场事故(2026-12-09 `claude-opus-5-5` 第 5 步:
+ * `finish_reason: "tool_calls"`、`completion_tokens: 46`,而我们交出 0 条 → `no-tool-call` 三连拒
+ * → `termination: action-parse`,0 候选)。
+ *
+ * 两个读法各自只认自己的格子——流式只读 `delta`、整包只读 `message`——而线上形状不保证守这条
+ * 分工。下面三条把它们钉死:两条兜底读法各一条,`arguments` 给成对象时归一而不是丢掉。
+ */
+it("chat-completions 流累积器:调用整条落在 `choice.message`(而不是 `delta`)时照样读出来", () => {
+  const accumulator = requireStreaming("chat-completions").createAccumulator();
+  accumulator.push({
+    choices: [
+      {
+        index: 0,
+        delta: { content: "先 check。" },
+        // 流式帧里出现 `message` 不合规,但渠道就那么回了:丢掉它等于把「有调用」读成「没调用」。
+        message: {
+          tool_calls: [{ id: "call_x", function: { name: "check", arguments: "{}" } }],
+        },
+        finish_reason: "tool_calls",
+      },
+    ],
+  });
+  const result = accumulator.result();
+  expect(result.toolCalls).toEqual([{ name: "check", argumentsJson: "{}" }]);
+  expect(result.finishReason).toBe("tool_calls");
+});
+
+it("chat-completions 整包:`message` 里没有调用时兜底读 `delta`(上游把两条路的形状混了)", () => {
+  const response = endpointSpec("chat-completions").parseResponse({
+    choices: [
+      {
+        finish_reason: "tool_calls",
+        message: { content: null },
+        delta: {
+          tool_calls: [{ id: "call_y", function: { name: "bash", arguments: '{"command":"ls"}' } }],
+        },
+      },
+    ],
+  });
+  expect(response.toolCalls).toEqual([{ name: "bash", argumentsJson: '{"command":"ls"}' }]);
+});
+
+it("chat-completions:`function.arguments` 给成对象时归一成 JSON 串,不丢整个调用", () => {
+  // 字符串形态必须**逐字不改**(重心在于「与发回去的字节同源」),对象形态只能序列化——
+  // 但两种都是同一份事实,不能因为写法不同就把这次调用判成不存在。
+  const parsed = endpointSpec("chat-completions").parseResponse({
+    choices: [
+      {
+        finish_reason: "tool_calls",
+        message: {
+          tool_calls: [
+            { id: "call_z", function: { name: "bash", arguments: { command: "ls -la" } } },
+          ],
+        },
+      },
+    ],
+  });
+  expect(parsed.toolCalls).toEqual([{ name: "bash", argumentsJson: '{"command":"ls -la"}' }]);
+
+  const accumulator = requireStreaming("chat-completions").createAccumulator();
+  accumulator.push({
+    choices: [
+      {
+        index: 0,
+        delta: { tool_calls: [{ index: 0, function: { name: "check", arguments: {} } }] },
+        finish_reason: "tool_calls",
+      },
+    ],
+  });
+  expect(accumulator.result().toolCalls).toEqual([{ name: "check", argumentsJson: "{}" }]);
+});
+
+it("chat-completions:两处都没有调用时仍交出零条——不凭空造一个动作", () => {
+  // 兜底读法不是「猜」:`finish_reason` 说 `tool_calls` 但线上哪一格都没有调用,这一轮就是没有
+  // 可执行的动作,由动作层按 `no-tool-call` 判(它计一步、回纠正消息),这里不许编一个出来。
+  const response = endpointSpec("chat-completions").parseResponse({
+    choices: [{ finish_reason: "tool_calls", message: { content: "我想先读一遍。" } }],
+  });
+  expect("toolCalls" in response).toBe(false);
+  expect(response.finishReason).toBe("tool_calls");
+});
+
+it("chat-completions:不收参数的工具给的是空 `arguments` → 归一成 `{}`,不丢这次调用", () => {
+  // 线上原样(2026-12-09 `claude-opus-5-5`,取自响应旁录):
+  //   {"delta":{"tool_calls":[{"index":1,"function":{"name":"check","arguments":""}}]},
+  //    "finish_reason":null}
+  //   {"delta":{},"finish_reason":"tool_calls"}
+  // 空串不是「坏的 JSON」而是「没有参数」;把它当坏格丢掉的后果是服务端说「这一轮有调用」、
+  // 读侧说「一条也没有」——`no-tool-call` 三连拒,整场会话判 `action-parse`。
+  const accumulator = requireStreaming("chat-completions").createAccumulator();
+  accumulator.push({
+    choices: [
+      {
+        index: 0,
+        delta: {
+          tool_calls: [{ index: 1, id: "toolu_01", function: { name: "check", arguments: "" } }],
+        },
+        finish_reason: null,
+      },
+    ],
+  });
+  accumulator.push({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
+  expect(accumulator.result().toolCalls).toEqual([{ name: "check", argumentsJson: "{}" }]);
+
+  // 整包同理:空串与缺席、`{}` 在语义上是同一件事。
+  expect(
+    endpointSpec("chat-completions").parseResponse({
+      choices: [
+        {
+          finish_reason: "tool_calls",
+          message: { tool_calls: [{ id: "x", function: { name: "check", arguments: "" } }] },
+        },
+      ],
+    }).toolCalls,
+  ).toEqual([{ name: "check", argumentsJson: "{}" }]);
+
+  // 反例:连名字都没有的那一格仍然丢掉——凑一个空名字只会把上游的呲变成 `unknown-tool`。
+  expect(
+    "toolCalls" in
+      endpointSpec("chat-completions").parseResponse({
+        choices: [
+          {
+            finish_reason: "tool_calls",
+            message: { tool_calls: [{ id: "y", function: { arguments: "" } }] },
+          },
+        ],
+      }),
+  ).toBe(false);
+});
