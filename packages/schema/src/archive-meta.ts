@@ -534,6 +534,19 @@ export type ArchiveMeta = {
   readonly termination?: ArchiveTermination;
   /** 终止发生在第几步（0 = 一次模型调用都没有成功）。 */
   readonly atStep?: number;
+  /**
+   * 这一场会话续跑过几次（按发生序；缺席 = 一次都没断）。
+   *
+   * ── 为何它是文件级而不是行级 ──
+   *
+   * 断连是一个**会话**层面的事实：那一刻既没有轮次结论，也没有动作被执行。硬把它写成一行日志会
+   * 与既有读法打架（那里一行一轮、轮号不得重复），所以它单独占一格。每一条只回答三件事：断在第
+   * 几步、断在哪一类、等了多久。
+   *
+   * 可选：本字段出现前冻结的档没有它，且大多数会话本来就一次都没断（那些档不写空数组，`缺席`
+   * 与 `[]` 同义）。
+   */
+  readonly resumed?: readonly ArchiveSessionResume[];
   /** 过程记录：一步一条，与协议轮数同义（零步会话写 `[]`）。 */
   readonly steps?: readonly ArchiveStep[];
 };
@@ -555,6 +568,24 @@ export const ARCHIVE_TERMINATIONS = [
 ] as const;
 export type ArchiveTermination = (typeof ARCHIVE_TERMINATIONS)[number];
 
+/** 传输失败的细分，与 gen 的 `TransportFailureKind` 逐字相同（本包不反向依赖 gen，故在此立表）。 */
+export const SESSION_RESUME_KINDS = ["rate-limited", "server", "network", "timeout"] as const;
+export type SessionResumeKind = (typeof SESSION_RESUME_KINDS)[number];
+
+/**
+ * 一次会话级续跑：在哪一步断的、断在哪一类、等了多久。
+ *
+ * 轮廓与 gen 的 `SessionResume` 相同，但**不是双写**：那是写入侧的过程形状，这是读侧认的档形状。
+ * 保留两条是因为两侧生命周期不同（前者进不了档案、后者要能被旧读器拒读），而字段逐字相同。
+ */
+export type ArchiveSessionResume = {
+  /** 断在第几步（1 起）。**不占步**：续跑成功后这个步号仍会被同一步用掉。 */
+  readonly atStep: number;
+  readonly kind: SessionResumeKind;
+  /** 实测等了多少毫秒（不进 active 墙钟）。 */
+  readonly waitMs: number;
+};
+
 /**
  * agent 形态**独有**的顶层键（不含 `archiveSchemaVersion` 本身）。
  *
@@ -569,6 +600,15 @@ export const AGENT_ARCHIVE_FIELD_KEYS = [
   "termination",
   "atStep",
 ] as const;
+
+/**
+ * agent 形状里**可选**的顶层键：可以缺席的（历史档没写过，或这一场根本没发生）。
+ *
+ * 与上面那张表分开的理由只有一条：那张表同时是「新档必写」的清单（`AGENT_ARCHIVE_REQUIRED_KEYS`
+ * 由它拼出）。把可选键混进去，等于要求每一份新档都写一个空数组——那是把「没断过」与「这个字段
+ * 还不存在」压成同一个噪音。它们仍属 agent 独有，所以「带它却缺 `archiveSchemaVersion`」照样拒读。
+ */
+export const AGENT_ARCHIVE_OPTIONAL_FIELD_KEYS = ["resumed"] as const;
 
 /** v3 档案必须同批写出的键（`archiveSchemaVersion` + 上面六个）。JSON Schema 表达不了条件必填。 */
 export const AGENT_ARCHIVE_REQUIRED_KEYS = [
@@ -606,7 +646,10 @@ const SHA256 = {
 const OPTIMIZATION_CANDIDATE_PROPERTIES = {
   stage: { type: "integer", enum: OPTIMIZATION_STAGES },
   protocolRound: { type: "integer", minimum: 1 },
-  scriptFile: { type: "string", pattern: "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]*$" },
+  scriptFile: {
+    type: "string",
+    pattern: "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]*$",
+  },
   observationsFile: {
     type: "string",
     pattern: "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]*$",
@@ -863,7 +906,10 @@ export const ARCHIVE_OPTIMIZATION_CANDIDATE_AGENT_JSON_SCHEMA = {
   required: ["step", "scriptFile", "observationsFile", "scriptSha256", "score", "matchCount"],
   properties: {
     step: { type: "integer", minimum: 1 },
-    scriptFile: { type: "string", pattern: "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]*$" },
+    scriptFile: {
+      type: "string",
+      pattern: "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]*$",
+    },
     observationsFile: {
       type: "string",
       pattern: "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]*$",
@@ -949,6 +995,21 @@ export const ARCHIVE_META_JSON_SCHEMA = {
       type: "integer",
       minimum: 0,
       description: "终止发生在第几步(0 = 一次模型调用都没有成功)。",
+    },
+    resumed: {
+      type: "array",
+      description:
+        "会话级续跑的次数与每一笔的代价(缺席 = 一次都没断)。断连发生在传输层,那一刻既没有轮次结论也没有动作,所以不写成日志行(那一行一行一轮、轮号不得重复),而写在这一格。读它的人得知:台上这一跑中间断过、断在哪一步、等了多久。",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["atStep", "kind", "waitMs"],
+        properties: {
+          atStep: { type: "integer", minimum: 1 },
+          kind: { type: "string", enum: SESSION_RESUME_KINDS },
+          waitMs: { type: "integer", minimum: 0 },
+        },
+      },
     },
     steps: {
       type: "array",

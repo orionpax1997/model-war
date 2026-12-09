@@ -57,7 +57,7 @@ describe("retryTransport", () => {
     }
   });
 
-  it("5xx 一次即收口:retryable 仍为真,但按裁决不重试", async () => {
+  it("5xx 走自己的预算:三枪,序列 2s→4s→8s,到上限仍可重试为真", async () => {
     const { waits, sleep } = recorder();
     let calls = 0;
     const outcome = await retryTransport({
@@ -69,17 +69,37 @@ describe("retryTransport", () => {
       },
     });
 
-    expect(calls).toBe(1);
-    expect(waits).toEqual([]);
+    // 1 次首发 + 3 次重发。
+    expect(calls).toBe(4);
+    expect(waits).toEqual([2_000, 4_000, 8_000]);
     expect(outcome.ok).toBe(false);
     if (!outcome.ok) {
-      expect(outcome.failure.attempts).toBe(1);
-      expect(outcome.failure.diagnostics).toHaveLength(1);
+      expect(outcome.failure.attempts).toBe(4);
+      expect(outcome.failure.diagnostics).toHaveLength(4);
       expect(outcome.failure.diagnostics[0]).toContain("HTTP 503");
-      // 事实与策略分开:消息说明「这是服务端自己坏了」而不是「不可重试」。
-      expect(outcome.failure.message).toContain("服务端错误");
-      expect(outcome.failure.message).toContain("不重试");
+      expect(outcome.failure.message).toContain("重试 3 次后仍失败");
+      // 性质与事实分开:耗尽的 5xx 仍然是「重发可能成功」那一类,会话续跑据此才敢接。
+      expect(outcome.failure.retryable).toBe(true);
+      expect(outcome.failure.kind).toBe("server");
     }
+  });
+
+  it("5xx 两枪之后成功:不为一次间歇的 500 白丢一场会话", async () => {
+    const { waits, sleep } = recorder();
+    let calls = 0;
+    const outcome = await retryTransport({
+      sleep,
+      random: noJitter,
+      send: async () => {
+        calls += 1;
+        if (calls <= 2) throw new TransportError("网关错误", { retryable: true, status: 500 });
+        return response("完整脚本");
+      },
+    });
+
+    expect(calls).toBe(3);
+    expect(waits).toEqual([2_000, 4_000]);
+    expect(outcome.ok).toBe(true);
   });
 
   it("连接级抖动(网络失败 / 超时)直到耗尽:两枪,序列 1s→2s", async () => {

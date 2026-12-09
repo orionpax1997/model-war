@@ -26,7 +26,7 @@
  * 宿主服务、网格)在票 03/04/06 的那几侧,本函数不认识它们中的任何一个。
  */
 
-import type { ModelClient, ModelParams, ModelResponse } from "../model-client.js";
+import type { ChatMessage, ModelClient, ModelParams, ModelResponse } from "../model-client.js";
 import type { ToolCall, ToolDeclaration } from "./tools.js";
 import {
   buildHistory,
@@ -43,6 +43,8 @@ import {
   inputTokensOf,
 } from "./limits.js";
 import { clampRaw, truncateObservation, TRUNCATED_RESPONSE_FEEDBACK } from "./truncate.js";
+import { TransportExhausted } from "../retry.js";
+import type { TransportFailureKind } from "../transport-error.js";
 import type {
   AgentExecResult,
   AgentExecutor,
@@ -55,6 +57,60 @@ import type { ActionParse } from "./action.js";
 
 /** 连续几次动作解析失败即停:一次是模型手滑,三次是它没读懂协议。 */
 export const ACTION_PARSE_FAILURE_LIMIT = 3;
+
+/**
+ * 一场会话最多续跑几次。
+ *
+ * ── 为什么会话还需要一层重试 ──
+ *
+ * 重试层(`retry.ts`)只在一**步**之内退避几秒,它对「这条链路上游已经通不通」没有任何判断力。
+ * 中转站的真样子是:第 7 步连着三枪都是 `network`,而这不代表会话白跑了——已经花掉的 20 分钟、
+ * 已经写好的脚本、已经评过的候选都还在,断的只是一条 TCP。所以会话级的「等一下接着跑」是**另一个
+ * 时间尺度**的事:它重发的不是一次调用,而是整场会话剩下的部分。
+ *
+ * 限额是 3:留着的是「抖动」的量级,不是「今天这条链通不通」的量级。第四次断开说明这不是抖动,
+ * 那时把 30 分钟耗在重试上,比直接记一场失败更亏——失败档还留着全部证据可读。
+ */
+export const SESSION_RESUME_LIMIT = 3;
+
+/** 续跑等待的起点与倍数:第 n 次(`0` 起)等 `15s × 2^n`,即 `15s → 30s → 60s`。
+ *
+ * 不放成一张表:那张表会与 `SESSION_RESUME_LIMIT` 分头漂——加一档限额就得多记一个数。一个是
+ * 几何级数时,两个参数就写完了。
+ */
+export const SESSION_RESUME_DELAY = {
+  initialMs: 15_000,
+  multiplier: 2,
+} as const;
+
+/** 第 `index` 次(`0` 起)续跑前的等待。 */
+export const sessionResumeDelayMs = (index: number): number =>
+  SESSION_RESUME_DELAY.initialMs * SESSION_RESUME_DELAY.multiplier ** index;
+
+/**
+ * 一步的发送结果:成功就带回响应、枪数与模型用时;失败就把原因原样交给调用方(它才判终止)。
+ *
+ * `cause` 不折成一个布尔位,因为收口处还得分开两种终止原因:墙钟到点(`WallClockExhausted` 归
+ * `wall-clock`)与传输耗尽(其余归 `transport`)。把那一分法提到这里,等于让两层各持一份判据。
+ */
+type StepSend =
+  | {
+      readonly ok: true;
+      readonly response: ModelResponse;
+      /** 这一步一共发了几枪(含续跑前后的全部;截断重发也计在内)。 */
+      readonly attempts: number;
+      /** 模型真在生成的时间;续跑等待与退避都不在内。 */
+      readonly sendMs: number;
+    }
+  | { readonly ok: false; readonly attempts: number; readonly cause: unknown };
+
+/** 缺省的续跑等待:真等(`waitForResume` 缺席的单测里才是这样)。 */
+const realResumeWait = async (ms: number): Promise<number> => {
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+  return ms;
+};
 
 /**
  * 预算读数里那句处方的**两个触发档**的分界:剩余量 / 总量。
@@ -160,6 +216,17 @@ export type AgentLoopRequest = {
   readonly activeElapsedMs?: () => number;
   /** 时钟注入缝:默认 `Date.now`。测试用它把墙钟推到边界。 */
   readonly now?: () => number;
+  /**
+   * 会话级续跑的等待实现(默认真等 `setTimeout`)。
+   *
+   * 接线方在这里停表:续跑的等待是**测量条件的抗噪设置**,与退避同一性质,不该吃模型那 30 分钟。
+   * 与 `now` / `activeElapsedMs` 同一套注入道理——loop 不自己摸计时器,否则「停表」只能在
+   * 接线方那一侧假装,而那时读数已经偏了。
+   *
+   * 返回值是**实测**等了多少毫秒(`setTimeout` 只会上晚不会上早),它直接进 `meta.resumed`。
+   * 写成 `void` 就只能落一个「打算等多久」,那不是事实。
+   */
+  readonly waitForResume?: (ms: number) => Promise<number>;
 };
 
 /** 一次会话的产出。落档那一步(票 07)只填值,不改形状。 */
@@ -189,6 +256,27 @@ export type AgentLoopResult = {
    * 那是票 01 定死的契约;混在 `turns` 里又会让「一次模型调用一行」这条口径失真。
    */
   readonly submissions: readonly AgentSubmission[];
+  /**
+   * 这一场会话续跑过几次(按发生序;空数组 = 一次都没断)。
+   *
+   * ── 为什么它必须落档 ──
+   *
+   * 续跑把「一次传输失败」从「整场作废」变成「等一下接着跑」,模型的额度一分不少地保住。但那也让
+   * 两份档案外表一样而过程不同——读档的人有权知道台上这一跑中间断过、断了多久。所以它不写进日志行
+   * (那里一行一轮,与既有读法冲突),而写进 `meta.json` 的 `resumed`:"断过"是一个**会话级**
+   * 的事实,不是某一轮的事实。
+   */
+  readonly resumed: readonly SessionResume[];
+};
+
+/** 一次续跑:在哪一步断的、断在哪一类、等了多久。 */
+export type SessionResume = {
+  /** 断在第几步(1 起)。它不占步:续跑成功后这个步号仍会被同一步用掉。 */
+  readonly atStep: number;
+  /** 断在哪一类传输失败(`network` / `timeout` / `server` / `rate-limited`)。 */
+  readonly kind: TransportFailureKind;
+  /** 等了多少毫秒才重发(实测,不进 active 墙钟)。 */
+  readonly waitMs: number;
 };
 
 /** 一次 `evaluate` 的提交身份:宿主服务算的,按步号与过程记录对起来。 */
@@ -303,6 +391,7 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
   const turns: AgentTurnEvidence[] = [];
   const turnHistory: HistoryTurn[] = [];
   const submissions: AgentSubmission[] = [];
+  const resumed: SessionResume[] = [];
   let lastInputTokens: number | undefined;
   let parseFailures = 0;
   let termination: AgentTermination = "max-steps";
@@ -316,6 +405,7 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
     prompts: steps.length === 0 ? [] : [request.firstUser],
     turns,
     submissions,
+    resumed,
   });
 
   /**
@@ -331,7 +421,11 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
    */
   const budgetReadingAt = (
     step: number,
-  ): { remainingWallClockMs: number; remainingSteps: number; pressured: boolean } => {
+  ): {
+    remainingWallClockMs: number;
+    remainingSteps: number;
+    pressured: boolean;
+  } => {
     const remainingWallClockMs = Math.max(
       0,
       totalWallClockMs - (request.activeElapsedMs?.() ?? now() - startedAt),
@@ -342,6 +436,63 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
       remainingSteps * denominator <= maxSteps * numerator ||
       remainingWallClockMs * denominator <= totalWallClockMs * numerator;
     return { remainingWallClockMs, remainingSteps, pressured };
+  };
+
+  /**
+   * 一步之内把**能发的都发完**:截断重发一枪,断连则续跑整场会话。
+   *
+   * ── 为什么这一步抽成一个函数,而不写在 `try` 里 ──
+   *
+   * 「这一枪死了怎么办」现在有三个答案(截断一枪、连接退避两枪在 `retry.ts`、会话续跑在本层),
+   * 而三者共用同一本账:`attempts` 是这一步发了几枪(**含续跑前后的全部**),`sendMs` 只算模型
+   * 真在生成的时间(续跑等待不算:那是与退避同性质的测量抗噪时间)。
+   *
+   * ── 续跑四道闸,缺一不可 ──
+   *
+   * 只有`可重试的传输失败`+`限额未尽`+`墙钟未尽`才续。墙钟那道最容易被漏:续跑等待是不进 active
+   * 墙钟的,如果不再拿 active 读数籤一次,一场会话可以靠一直断连把期限抻到天亮——那就不再是同一
+   * 场会话了。
+   */
+  const sendStep = async (
+    atStep: number,
+    history: readonly ChatMessage[],
+    sendOptions: Parameters<ModelClient["send"]>[2],
+  ): Promise<StepSend> => {
+    let attempts = 0;
+    /** 模型真在生成的时间(不含续跑等待;续跑等待归 `waitForResume` 的那只停表)。 */
+    let modelMs = 0;
+    for (;;) {
+      attempts += 1;
+      const sendingAt = now();
+      let response: ModelResponse;
+      try {
+        response = await request.model.send(history, params, sendOptions);
+        if (response.finishReason === "length") {
+          attempts += 1;
+          response = await request.model.send(history, params, sendOptions);
+        }
+      } catch (cause) {
+        modelMs += now() - sendingAt;
+        const resumable =
+          cause instanceof TransportExhausted &&
+          cause.retryable &&
+          resumed.length < SESSION_RESUME_LIMIT &&
+          (request.activeElapsedMs?.() ?? now() - startedAt) < totalWallClockMs;
+        if (!resumable) return { ok: false, attempts, cause };
+        const waitMs = sessionResumeDelayMs(resumed.length);
+        // 等完才落账:记的是实际等了多久(接线方可能因为预算到点而提前返回)。
+        const waitedMs = await (request.waitForResume ?? realResumeWait)(waitMs);
+        resumed.push({
+          atStep,
+          kind: cause.kind ?? "network",
+          waitMs: waitedMs,
+        });
+        // 重发的是**同一份 history**:断在链路传输上时模型那边什么都没发生,历史不该多一个字。
+        continue;
+      }
+      modelMs += now() - sendingAt;
+      return { ok: true, response, attempts, sendMs: modelMs };
+    }
   };
 
   for (let step = 1; step <= maxSteps; step += 1) {
@@ -368,34 +519,28 @@ export const runAgentSession = async (request: AgentLoopRequest): Promise<AgentL
     const turnStart = now();
     const atMs = turnStart - startedAt;
     const history = buildHistory(seed, turnHistory);
-
-    // ③ 调用:截断重发一枪,两枪挂在同一步的 attempts 上。
-    let attempts = 1;
-    let response: ModelResponse;
     // 工具声明是**每次请求**都带的:历史逐轮变长,协议面不变。不传时请求体逐字节不变。
     const sendOptions = request.tools === undefined ? undefined : { tools: request.tools };
-    try {
-      response = await request.model.send(history, params, sendOptions);
-      if (response.finishReason === "length") {
-        attempts = 2;
-        response = await request.model.send(history, params, sendOptions);
-      }
-    } catch (cause) {
+
+    // ③ 调用:截断重发一枪,两枪挂在同一步的 `attempts` 上。
+    const sent = await sendStep(step, history, sendOptions);
+    if (!sent.ok) {
       // 传输重试耗尽(重试预算在传输层,不在 loop)与「总墙钟到点、调用被中止」都到这里:
       // 这一次调用不进过程记录、不进协议轮数。
       //
       // `attempts` 仍要记:一枪就死与「第一枪被截断、第二枪死在连接上」在诊断上是两件事,
-      // 而后者只有这里知道——它没有过程记录条目可挂。
+      // 而后者只有这里知道——它没有过程记录条目可挂。续跑过的步把它一并计入:日志行一行一步,
+      // 断在中间的几枪与续跑后那几枪是**同一个步**的账。
       //
       // 两种收场共用**同一行日志**(`kind: "transport"`:这一行按传输末行的形状读),差别只在
       // 终止原因:预算到点不是传输运气不好,重跑一次同样的会话也不会更好。半截响应没有别的
       // 落法——它既不是一份响应(没有 `finishReason`、没有被执行的动作),也不是一次手滑。
-      turns.push({ kind: "transport", round: step, attempts });
-      termination = cause instanceof WallClockExhausted ? "wall-clock" : "transport";
+      turns.push({ kind: "transport", round: step, attempts: sent.attempts });
+      termination = sent.cause instanceof WallClockExhausted ? "wall-clock" : "transport";
       atStep = steps.length;
       break;
     }
-    const sendMs = now() - turnStart;
+    const { response, attempts, sendMs } = sent;
     const harnessStart = now();
     // 原文**只算一次**：落进 `steps.raw` 的字节与下一步发回历史里的字节必须是同一份
     // （「与发回去的字节同源」）。分两处各取一次 `response.text` 会在病态保护边界上

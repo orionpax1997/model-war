@@ -171,6 +171,7 @@ it("buildFailureRecord 中途失败携带已有候选描述,无候选时不新�
     harnessDigest: "0".repeat(64),
     termination: "max-steps" as const,
     atStep: 0,
+    resumed: [],
   };
   const failure = {
     classification: "contract" as const,

@@ -19,7 +19,8 @@
  *
  * 它比 `retryable` 粗一级、比状态码粗得更多:读侧要的是「这是什么性质的事」,不是「哪个号段」。
  * 两个字段各管一件事——`retryable` 是**事实**(重发可能成功吗),这一条是**性质**(谁的问题)。
- * 两者不重合正是本仓库需要策略层的理由:5xx 是 `retryable: true` 但按裁决不重试。
+ * 两者不重合正是本仓库需要策略层的理由:5xx 与 429 都是 `retryable: true`,但各归各的预算
+ * (`retry.ts` 的 `RETRY.server` 只三枪、`RETRY.rateLimited` 五枪并听 `Retry-After`)。
  */
 export type TransportFailureKind = "rate-limited" | "server" | "network" | "timeout";
 

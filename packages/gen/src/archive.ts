@@ -51,6 +51,7 @@ import {
   type ArchiveSelection,
   type ArchiveStep,
   type ArchiveTermination,
+  type ArchiveSessionResume,
   type ArchiveValidation,
 } from "@model-war/schema";
 
@@ -90,6 +91,13 @@ export type AgentArchiveInput = {
   readonly termination: ArchiveTermination;
   /** 终止发生在第几步（0 = 一次模型调用都没有成功）。 */
   readonly atStep: number;
+  /**
+   * 会话级续跑的记录（空数组 = 一次都没断）。
+   *
+   * 空数组**不落档**:「没断过」与「这份档比这个字段还老」在读侧同义,写一份空数组只是把
+   * 两种缺席变成一个噪音。断过就必须写——它是读档人唯一能知道「台上这一跑中间断过」的格子。
+   */
+  readonly resumed: readonly ArchiveSessionResume[];
 };
 
 /**
@@ -104,7 +112,10 @@ export type AgentArchiveInput = {
  */
 export const archiveRoundFieldsOf = (
   input: AgentArchiveInput,
-): { readonly protocolRounds: number; readonly prompts: readonly string[] } => ({
+): {
+  readonly protocolRounds: number;
+  readonly prompts: readonly string[];
+} => ({
   protocolRounds: input.steps.length,
   prompts: input.steps.length > 0 ? [input.firstPrompt] : [],
 });
@@ -182,6 +193,7 @@ export const buildArchiveMeta = (input: BuildArchiveMetaInput): ArchiveMeta => {
           harnessDigest: agent.harnessDigest,
           termination: agent.termination,
           atStep: agent.atStep,
+          ...(agent.resumed.length === 0 ? {} : { resumed: agent.resumed }),
         }),
     ruleset: RULESET_VERSION,
     validation: input.validation,

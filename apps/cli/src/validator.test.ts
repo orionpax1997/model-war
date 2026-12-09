@@ -17,6 +17,7 @@
 
 import {
   AGENT_ARCHIVE_REQUIRED_KEYS,
+  AGENT_ARCHIVE_OPTIONAL_FIELD_KEYS,
   ARCHIVE_META_JSON_SCHEMA,
   MAP_JSON_SCHEMA,
   MATCH_INPUT_JSON_SCHEMA,
@@ -357,19 +358,31 @@ it("错型被拒", () => {
 it("点位与初始单位的内部形状被拒:错 kind、initialOwner 错型、offset 长度不对", () => {
   expect(
     keywordsOf(
-      reject(bad(MINIMAL, { sites: [{ id: 0, kind: "tower", x: 1, y: 1, initialOwner: 0 }] })),
+      reject(
+        bad(MINIMAL, {
+          sites: [{ id: 0, kind: "tower", x: 1, y: 1, initialOwner: 0 }],
+        }),
+      ),
     ),
   ).toContain("enum");
 
   expect(
     keywordsOf(
-      reject(bad(MINIMAL, { sites: [{ id: 0, kind: "base", x: 1, y: 1, initialOwner: "无主" }] })),
+      reject(
+        bad(MINIMAL, {
+          sites: [{ id: 0, kind: "base", x: 1, y: 1, initialOwner: "无主" }],
+        }),
+      ),
     ),
   ).toContain("type");
 
   expect(
     keywordsOf(
-      reject(bad(MINIMAL, { spawnUnits: [{ owner: 0, type: "worker", offset: [0, 0, 0] }] })),
+      reject(
+        bad(MINIMAL, {
+          spawnUnits: [{ owner: 0, type: "worker", offset: [0, 0, 0] }],
+        }),
+      ),
     ),
   ).toContain("maxItems");
 });
@@ -550,7 +563,10 @@ const omitField = (value: object, dropped: string): Record<string, JsonValue> =>
 
 const rejectRuleset = (
   value: JsonValue,
-  provenance: { rulesetFileName: string; rulesDocDirName: string } = GOOD_PROVENANCE,
+  provenance: {
+    rulesetFileName: string;
+    rulesDocDirName: string;
+  } = GOOD_PROVENANCE,
 ) => {
   const result = validateRuleset(value, provenance);
   if (result.ok) {
@@ -654,16 +670,29 @@ it("规则版本错配在装载期被拒,不静默降级(文件名与规则文�
   // 与真源包的版本常量一致的那一组必须被接受——判据挂在常量上,不是写死字符串。
   expect(validateRuleset(V1, GOOD_PROVENANCE).ok).toBe(true);
 
-  const both = rejectRuleset(V1, { rulesetFileName: "v1.json", rulesDocDirName: "rules-v1" });
+  const both = rejectRuleset(V1, {
+    rulesetFileName: "v1.json",
+    rulesDocDirName: "rules-v1",
+  });
   expect(rulesetKeywords(both)).toEqual([RULESET_VERSION_MISMATCH_KEYWORD]);
   expect(both.machineDiagnostics[0]?.pointer).toBe("/");
 
   // 只错一处同样拒:「三处一致」不是三选二。
   expect(
-    rulesetKeywords(rejectRuleset(V1, { rulesetFileName: "v1.json", rulesDocDirName: "rules-v2" })),
+    rulesetKeywords(
+      rejectRuleset(V1, {
+        rulesetFileName: "v1.json",
+        rulesDocDirName: "rules-v2",
+      }),
+    ),
   ).toEqual([RULESET_VERSION_MISMATCH_KEYWORD]);
   expect(
-    rulesetKeywords(rejectRuleset(V1, { rulesetFileName: "v2.json", rulesDocDirName: "rules-v1" })),
+    rulesetKeywords(
+      rejectRuleset(V1, {
+        rulesetFileName: "v2.json",
+        rulesDocDirName: "rules-v1",
+      }),
+    ),
   ).toEqual([RULESET_VERSION_MISMATCH_KEYWORD]);
 });
 
@@ -934,7 +963,10 @@ it("优化存档在 match 读入端拒绝阶段倒序，不能只校验字段形
   const candidates = changed.optimization?.candidates ?? [];
   const value = {
     ...changed,
-    optimization: { ...changed.optimization, candidates: [...candidates].reverse() },
+    optimization: {
+      ...changed.optimization,
+      candidates: [...candidates].reverse(),
+    },
   };
   expect(validateArchiveMeta(value, GOOD_META_PROVENANCE).ok).toBe(false);
 });
@@ -1025,7 +1057,10 @@ it("meta:channelId 是可选身份字段——历史档缺它照过,新档带它
   // 老档(2026-11 之前的 102 份)源自没有这个字段的渠道,缺它是配置代差而不是坏档:
   // 回填等于伪造证据,所以 schema 只把它列成可选属性。
   expect(validateArchiveMeta(GOOD_META, GOOD_META_PROVENANCE).ok).toBe(true);
-  const withChannel: ArchiveMeta = { ...GOOD_META, channelId: "commandcode-goat-2026-11" };
+  const withChannel: ArchiveMeta = {
+    ...GOOD_META,
+    channelId: "commandcode-goat-2026-11",
+  };
   expect(validateArchiveMeta(withChannel, GOOD_META_PROVENANCE).ok).toBe(true);
   // 形状仍要判:空串与数字都不是渠道身份。
   expect(metaKeywords(rejectMeta(badMeta(GOOD_META, { channelId: "" })))).toEqual(["minLength"]);
@@ -1035,7 +1070,10 @@ it("meta:channelId 是可选身份字段——历史档缺它照过,新档带它
 it("meta:startedAt 是可选的会话起点——历史档缺它照过,新档带它照过,非字符串被拒", () => {
   // 本字段出现前冻结的档没有它。它只作留档、不进必填集,所以缺它是配置代差而不是坏档。
   expect(validateArchiveMeta(GOOD_META, GOOD_META_PROVENANCE).ok).toBe(true);
-  const withStart: ArchiveMeta = { ...GOOD_META, startedAt: "2026-10-12T00:00:00.000Z" };
+  const withStart: ArchiveMeta = {
+    ...GOOD_META,
+    startedAt: "2026-10-12T00:00:00.000Z",
+  };
   expect(validateArchiveMeta(withStart, GOOD_META_PROVENANCE).ok).toBe(true);
   // 形状仍要判:空串与数字都不是时刻。
   expect(metaKeywords(rejectMeta(badMeta(GOOD_META, { startedAt: "" })))).toEqual(["minLength"]);
@@ -1072,8 +1110,54 @@ it("meta schema 的必填键集合就是 hld §7.4 那一栏的十一项,另有�
       "optimization",
       "selection",
       ...AGENT_ARCHIVE_REQUIRED_KEYS,
+      ...AGENT_ARCHIVE_OPTIONAL_FIELD_KEYS,
     ].sort(),
   );
+});
+
+it("meta:resumed 是可选的续跑账——缺席照过,合法条目照过,非法条目被拒", () => {
+  // 它是 agent 形状独有的键(缺席 = 一次都没断),所以夹具要用带版本的 agent 档:
+  // 「带 agent 字段却缺 archiveSchemaVersion」另有判据,那条不必在这里重复。
+  const agentMeta: ArchiveMeta = {
+    ...GOOD_META,
+    archiveSchemaVersion: 4,
+    // 零步会话:轮数、prompt、过程记录三者一起归零(双存关系由装载期判)。
+    protocolRounds: 0,
+    prompts: [],
+    steps: [],
+    contextLength: 262_144,
+    harnessVersion: "bash-mini/0.1",
+    harnessDigest: "d".repeat(64),
+    termination: "done",
+    atStep: 0,
+  };
+  expect(validateArchiveMeta(agentMeta, GOOD_META_PROVENANCE).ok).toBe(true);
+  const resumed = [{ atStep: 2, kind: "network" as const, waitMs: 15_000 }];
+  expect(validateArchiveMeta({ ...agentMeta, resumed }, GOOD_META_PROVENANCE).ok).toBe(true);
+  // 形状仍要判:空条目、负等待、不认识的类都不行。
+  expect(metaPointers(rejectMeta(badMeta(agentMeta, { resumed: [{ atStep: 0 }] })))).toEqual([
+    "/resumed/0/kind",
+    "/resumed/0/waitMs",
+    "/resumed/0/atStep",
+  ]);
+  expect(
+    metaKeywords(
+      rejectMeta(
+        badMeta(agentMeta, {
+          resumed: [{ atStep: 1, kind: "network", waitMs: -1 }],
+        }),
+      ),
+    ),
+  ).toEqual(["minimum"]);
+  expect(
+    metaPointers(
+      rejectMeta(
+        badMeta(agentMeta, {
+          resumed: [{ atStep: 1, kind: "bogus", waitMs: 1 }],
+        }),
+      ),
+    ),
+  ).toEqual(["/resumed/0/kind"]);
 });
 
 it("input schema 的必填键集合就是 hld §7.4 那一栏的五项,且与 properties 一一对应", () => {
@@ -1219,12 +1303,18 @@ it("input:规则集版本错配即被拒,文件名与规则文档目录名各错
 
   expect(
     inputKeywords(
-      rejectInput(GOOD_INPUT, { ...GOOD_INPUT_PROVENANCE, rulesetFileName: "v1.json" }),
+      rejectInput(GOOD_INPUT, {
+        ...GOOD_INPUT_PROVENANCE,
+        rulesetFileName: "v1.json",
+      }),
     ),
   ).toEqual([RULESET_VERSION_MISMATCH_KEYWORD]);
   expect(
     inputKeywords(
-      rejectInput(GOOD_INPUT, { ...GOOD_INPUT_PROVENANCE, rulesDocDirName: "rules-v1" }),
+      rejectInput(GOOD_INPUT, {
+        ...GOOD_INPUT_PROVENANCE,
+        rulesDocDirName: "rules-v1",
+      }),
     ),
   ).toEqual([RULESET_VERSION_MISMATCH_KEYWORD]);
 });
@@ -1279,7 +1369,9 @@ it("meta:多一个未声明字段即被拒(顶层与 validation 嵌套各一次)
   expect(
     metaPointers(
       rejectMeta(
-        badMeta(GOOD_META, { validation: { ...GOOD_META.validation, checkedAt: "2026-10-01" } }),
+        badMeta(GOOD_META, {
+          validation: { ...GOOD_META.validation, checkedAt: "2026-10-01" },
+        }),
       ),
     ),
   ).toEqual(["/validation/checkedAt"]);
@@ -1342,7 +1434,11 @@ it("meta 与 input:错型被拒(顶层与嵌套各一处)", () => {
   expect(metaKeywords(rejectMeta(badMeta(GOOD_META, { prompts: "第一轮" })))).toContain("type");
   expect(
     metaKeywords(
-      rejectMeta(badMeta(GOOD_META, { validation: { ...GOOD_META.validation, passed: "是" } })),
+      rejectMeta(
+        badMeta(GOOD_META, {
+          validation: { ...GOOD_META.validation, passed: "是" },
+        }),
+      ),
     ),
   ).toContain("type");
   expect(
@@ -1642,7 +1738,11 @@ it("异常详情schema：接受闭合的预算/错误名行，拒绝自由文本
   expect(validateObservationLine({ ...base, seat: 4, diagnostic }).ok).toBe(false);
   expect(validateObservationLine({ ...base, tick: -1, diagnostic }).ok).toBe(false);
   expect(
-    validateObservationLine({ ...base, tick: Number.MAX_SAFE_INTEGER + 1, diagnostic }).ok,
+    validateObservationLine({
+      ...base,
+      tick: Number.MAX_SAFE_INTEGER + 1,
+      diagnostic,
+    }).ok,
   ).toBe(false);
 });
 
@@ -1667,7 +1767,10 @@ const GOOD_TRIAL_OBSERVATION: TrialObservationLine = {
 };
 
 it("试跑观测:多一个未声明的键即被拒,诊断指向额外键", () => {
-  const result = validateTrialObservation({ ...GOOD_TRIAL_OBSERVATION, mystery: 1 });
+  const result = validateTrialObservation({
+    ...GOOD_TRIAL_OBSERVATION,
+    mystery: 1,
+  });
   expect(result.ok).toBe(false);
   if (!result.ok) {
     expect(result.machineDiagnostics.map(({ keyword }) => keyword)).toEqual([

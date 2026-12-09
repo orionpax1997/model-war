@@ -19,10 +19,13 @@ import { ACTION_REJECT_EXIT_CODE } from "./action.js";
 import { AGENT_MAX_STEPS, WallClockExhausted } from "./limits.js";
 import {
   ACTION_PARSE_FAILURE_LIMIT,
+  SESSION_RESUME_DELAY,
   hasCandidates,
   runAgentSession,
   type AgentLoopRequest,
 } from "./loop.js";
+import { TransportExhausted } from "../retry.js";
+import type { TransportFailureKind } from "../transport-error.js";
 import { OBSERVATION_LIMITS, TRUNCATED_RESPONSE_FEEDBACK } from "./truncate.js";
 import type { AgentExecRequest, AgentExecResult } from "./types.js";
 
@@ -191,8 +194,14 @@ it("档案逐字、历史逐字:被取代的 write 在两处都是原文,前缀�
   );
 
   // 档案:两次 `write` 的字节都逐字在。
-  expect(result.steps[0]?.toolCall).toEqual({ name: "write", argumentsJson: first });
-  expect(result.steps[1]?.toolCall).toEqual({ name: "write", argumentsJson: second });
+  expect(result.steps[0]?.toolCall).toEqual({
+    name: "write",
+    argumentsJson: first,
+  });
+  expect(result.steps[1]?.toolCall).toEqual({
+    name: "write",
+    argumentsJson: second,
+  });
 
   // 历史(第三次 send):第一次那份仍是全文逐字——废版占位已被撤,它曾把已发的前缀改断,
   // 导致三次缓存翻车。
@@ -1013,4 +1022,120 @@ it("截断重试那一枪死在连接上:transport 末行仍记下用了两枪",
   expect(result.steps).toEqual([]);
   // 与「一枪就死」在诊断上是两件事:后者是运气,前者先说「模型话太多」。
   expect(result.turns).toEqual([{ kind: "transport", round: 1, attempts: 2 }]);
+});
+
+// ── 会话级续跑(断连不等于整场作废) ──────────────────────────────────────────
+//
+// 重试层(`retry.ts`)只在一**步**之内退避几秒;它救不回来的是「这条链路上游通了不通」。
+// 那时会话级的答案是「等一下接着跑」:重发的不是一次调用,而是同一份 history——模型那边什么都
+// 没发生,历史不该多一个字。
+
+/** 一次「重试层已经耗尽了,但性质上还可以再给一次机会」的传输失败。 */
+const exhausted = (kind: TransportFailureKind = "network"): TransportExhausted =>
+  new TransportExhausted("重试 2 次后仍失败(共 3 次尝试)", {
+    retryable: true,
+    kind,
+  });
+
+/** 只记录、不真等的续跑等待:断言「等了多久」而不用花 15 秒。 */
+const resumeRecorder = () => {
+  const waits: number[] = [];
+  return {
+    waits,
+    waitForResume: async (ms: number): Promise<number> => {
+      waits.push(ms);
+      return ms;
+    },
+  };
+};
+
+it("断在可重试的传输失败上:等一会儿接着跑,断的那一步不重复计步", async () => {
+  // 剧本:第 1 步跑完 → 第 2 步首发耗尽 → 续跑后同一步第二次成功 → 第 3 步收工。
+  const model = stubClient([ACTION, fail(exhausted()), ACTION, FINISH]);
+  const executor = fakeExecutor([OK, OK, FINISHED]);
+  const { waits, waitForResume } = resumeRecorder();
+  const result = await runAgentSession(
+    requestOf({ model, executor: executor.executor, waitForResume }),
+  );
+
+  expect(result.termination).toBe("done");
+  // 三步:断掉的那一步没有白占一格(步是模型的动作预算,不是链路的运气)。
+  expect(result.steps.map((step) => step.action.kind)).toEqual(["bash", "bash", "done"]);
+  // 账仍算在同一步上:两枪(一次耗尽、一次续跑成功)。
+  expect(result.turns.map((turn) => [turn.kind, turn.round, turn.attempts])).toEqual([
+    ["response", 1, 1],
+    ["response", 2, 2],
+    ["response", 3, 1],
+  ]);
+  expect(waits).toEqual([SESSION_RESUME_DELAY.initialMs]);
+  // 档案要能自证:断在第 2 步、断在网络级、等了多久。
+  expect(result.resumed).toEqual([
+    { atStep: 2, kind: "network", waitMs: SESSION_RESUME_DELAY.initialMs },
+  ]);
+});
+
+it("续跑等待按 15s → 30s → 60s 递增,第 4 次断开就收口", async () => {
+  const model = stubClient([
+    fail(exhausted()),
+    fail(exhausted()),
+    fail(exhausted()),
+    fail(exhausted()),
+  ]);
+  const { waits, waitForResume } = resumeRecorder();
+  const result = await runAgentSession(
+    requestOf({ model, executor: fakeExecutor([]).executor, waitForResume }),
+  );
+
+  expect(result.termination).toBe("transport");
+  expect(result.atStep).toBe(0);
+  // 限额是「抖动」的量级,不是「今天这条链通不通」的量级。
+  expect(waits).toEqual([15_000, 30_000, 60_000]);
+  expect(result.resumed).toHaveLength(3);
+  // 四枪全算在同一行上:这一行是「本来要成为第 1 步」的账。
+  expect(result.turns).toEqual([{ kind: "transport", round: 1, attempts: 4 }]);
+});
+
+it("不可重试的传输失败不续跑:400 续跑一万次也一样", async () => {
+  const model = stubClient([
+    fail(
+      new TransportExhausted("不可重试的错误:HTTP 400", {
+        retryable: false,
+        kind: "server",
+      }),
+    ),
+  ]);
+  const { waits, waitForResume } = resumeRecorder();
+  const result = await runAgentSession(
+    requestOf({ model, executor: fakeExecutor([]).executor, waitForResume }),
+  );
+
+  expect(result.termination).toBe("transport");
+  expect(waits).toEqual([]);
+  expect(result.resumed).toEqual([]);
+});
+
+it("墙钟到点不再续跑:续跑等待不进 active 墙钟,但额度用完了就是完了", async () => {
+  const clock = clockOf();
+  const model = {
+    send: async (): Promise<ModelResponse> => {
+      // 这一枪本身把 active 墙钟推过了上限。
+      clock.advance(2_000);
+      throw exhausted();
+    },
+  };
+  const { waits, waitForResume } = resumeRecorder();
+  const result = await runAgentSession(
+    requestOf({
+      model,
+      executor: fakeExecutor([]).executor,
+      totalWallClockMs: 1_000,
+      activeElapsedMs: () => clock.now(),
+      now: () => clock.now(),
+      waitForResume,
+    }),
+  );
+
+  expect(result.termination).toBe("transport");
+  expect(waits).toEqual([]);
+  expect(result.resumed).toEqual([]);
 });

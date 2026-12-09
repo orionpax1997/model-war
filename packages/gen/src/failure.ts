@@ -73,7 +73,10 @@ export const buildFailureRecord = (input: BuildFailureRecordInput): FailureRecor
     throw new Error("agent 形态的 prompts 由过程记录与首条消息推导，调用方不得同时填 prompts");
   const rounds =
     agent === undefined
-      ? { protocolRounds: input.failure.prompts.length, prompts: input.failure.prompts }
+      ? {
+          protocolRounds: input.failure.prompts.length,
+          prompts: input.failure.prompts,
+        }
       : archiveRoundFieldsOf(agent);
   return {
     // 形状版本写在第一个键上（与 `meta.json` 同序）：读档按它分派。
@@ -97,6 +100,7 @@ export const buildFailureRecord = (input: BuildFailureRecordInput): FailureRecor
           harnessDigest: agent.harnessDigest,
           termination: agent.termination,
           atStep: agent.atStep,
+          ...(agent.resumed.length === 0 ? {} : { resumed: agent.resumed }),
         }),
     diagnostics: input.failure.diagnostics,
     message: input.failure.message,
@@ -174,10 +178,18 @@ export const writeFailureRecord = (options: WriteFailureRecordInput): WriteFailu
       failure: retainedCandidatesOf(options.root, options.model, options.failure),
       ...(options.agent === undefined ? {} : { agent: options.agent }),
     });
-    mkdirSync(join(options.root, "archive", options.model), { recursive: true });
-    writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+    mkdirSync(join(options.root, "archive", options.model), {
+      recursive: true,
+    });
+    writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`, {
+      encoding: "utf8",
+      flag: "wx",
+    });
     return { ok: true, path };
   } catch (cause) {
-    return { ok: false, reason: cause instanceof Error ? cause.message : String(cause) };
+    return {
+      ok: false,
+      reason: cause instanceof Error ? cause.message : String(cause),
+    };
   }
 };

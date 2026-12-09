@@ -33,6 +33,7 @@ import type { SelectionCandidateIdentity, SelectionPlan } from "./selection-plan
 import type { TrialPlan } from "./trial-plan.js";
 import type {
   AnyArchiveOptimizationCandidate,
+  ArchiveSessionResume,
   ArchiveStep,
   ArchiveTermination,
   ARCHIVE_SCHEMA_VERSIONS,
@@ -140,4 +141,11 @@ export type FailureRecord = FailureIdentity & {
   readonly harnessDigest?: string;
   readonly termination?: ArchiveTermination;
   readonly atStep?: number;
+  /**
+   * 会话级续跑的记录:与成功档同一格、同一含义(断在第几步 / 断在哪类 / 等了多久)。
+   *
+   * 失败档尤其需要它:一场"断了四次才报失败"的会话与一场"从头顺到限制"的会话在其它格上
+   * 一模一样,而它们的处方完全不同(前者该换链,后者该换策略)。
+   */
+  readonly resumed?: readonly ArchiveSessionResume[];
 };

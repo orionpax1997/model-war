@@ -92,6 +92,8 @@ import {
 import { loadAgentPrompt, type AgentPrompt } from "./agent-prompt.js";
 import { harnessIdentity } from "./agent/identity.js";
 import { AGENT_MAX_STEPS, AGENT_TOTAL_WALL_CLOCK_MS, WallClockExhausted } from "./agent/limits.js";
+import type { SessionResume } from "./agent/loop.js";
+import type { TransportFailureKind } from "./transport-error.js";
 import { createBudgetClock } from "./agent/budget-clock.js";
 import { runAgentSession, type AgentLoopResult } from "./agent/loop.js";
 import { BASH_GUARD_EXIT_CODE, guardBash, type BashGuardVerdict } from "./agent/bash-guard.js";
@@ -107,7 +109,7 @@ import {
 import { createSessionTools } from "./agent/host/dispatcher.js";
 import { createProbeService } from "./agent/host/probe-service.js";
 import type { AgentExecRequest, AgentExecResult, AgentExecutor } from "./agent/types.js";
-import { retryTransport, type RetrySleep } from "./retry.js";
+import { TransportExhausted, retryTransport, type RetrySleep } from "./retry.js";
 import type { GenerationRequest } from "./run.js";
 import {
   prepareTrialPlan,
@@ -238,6 +240,8 @@ export type AgentArchiveFields = {
   readonly harnessDigest: string;
   readonly termination: ArchiveTermination;
   readonly atStep: number;
+  /** 会话级续跑的记录(`loop.resumed` 原样搬运;空数组 = 一次都没断)。 */
+  readonly resumed: readonly SessionResume[];
 };
 
 export type ModelOutcome =
@@ -582,6 +586,9 @@ const sendWithTransportRetry = async (options: {
       readonly ok: false;
       readonly message: string;
       readonly diagnostics: readonly string[];
+      /** 最后一次失败是否可重试(会话级续跑的条件之一)。 */
+      readonly retryable: boolean;
+      readonly kind?: TransportFailureKind;
     }
 > => {
   const attempt = await retryTransport({
@@ -612,6 +619,8 @@ const sendWithTransportRetry = async (options: {
         ok: false,
         message: attempt.failure.message,
         diagnostics: attempt.failure.diagnostics,
+        retryable: attempt.failure.retryable,
+        ...(attempt.failure.kind === undefined ? {} : { kind: attempt.failure.kind }),
       };
 };
 
@@ -841,6 +850,13 @@ export const generateOneModel = async (
   const sends: SendRecord[] = [];
   /** 当前在途的那一次 `send`(退避等待累加到它身上)。会话内 send 串行,一个就够。 */
   let inFlightSend: SendRecord | undefined;
+  /**
+   * 续跑等待的实测毫秒数。
+   *
+   * 它不进 active 墙钟(与退避同理),但也不是「没有发生过」:会话级的事实要落进 `meta.resumed`,
+   * 而那一格里写的是**等了多久**而不是**要等多久**。
+   */
+  let resumeWaitMs = 0;
 
   /**
    * 这一局会话的起点时刻:注入时钟在**启动会话前**取一次。
@@ -882,8 +898,12 @@ export const generateOneModel = async (
               // 到点被打断的那一次不是「传输运气不好」:终止原因归 `wall-clock`,而那一行日志
               // 与本步的尝试证据照旧留着(半截响应没有别的落法,见 loop 的那条 catch)。
               if (controller.signal.aborted) throw new WallClockExhausted(outcome.message);
-              // 抛给 loop 就是「传输重试耗尽」:那次调用不进过程记录、不进协议轮数。
-              throw new Error(outcome.message);
+              // 抛给 loop 就是「传输重试耗尽」:那次调用不进过程记录、不进协议轮数。可重试的那一类
+              // 用专门的类型(携 `retryable` / `kind`):loop 据此决定要不要整场续跑。
+              throw new TransportExhausted(outcome.message, {
+                retryable: outcome.retryable,
+                ...(outcome.kind === undefined ? {} : { kind: outcome.kind }),
+              });
             }
             return outcome.response;
           } finally {
@@ -904,6 +924,21 @@ export const generateOneModel = async (
       now: () => request.now().getTime(),
       // 预算的 active 读数:步与步之间那一处检查与「到点 abort」必须是同一把尺子。
       activeElapsedMs: () => totalWallClockMs - budget.remainingMs(),
+      // 会话级续跑的等待:同样停表(续跑是测量条件的抗噪设置,不是模型的耗时),但**记实账**。
+      waitForResume: async (ms) => {
+        if (budget.expired()) return 0;
+        const from = request.now().getTime();
+        budget.pause();
+        try {
+          await (request.sleep ?? realSleep)(ms);
+        } finally {
+          budget.resume();
+        }
+        // 时钟被往回拨时不记负数(同 `backoffSleep` 的理由)。
+        const waited = Math.max(0, request.now().getTime() - from);
+        resumeWaitMs += waited;
+        return waited;
+      },
     });
 
     // 生成日志:**一个日志行 = 一步 = 一组 attempts**。
@@ -1031,6 +1066,7 @@ export const generateOneModel = async (
       harnessDigest: identity.digest,
       termination: loop.termination,
       atStep: loop.atStep,
+      resumed: loop.resumed,
     };
 
     // ── 落档:有候选就有成绩,一个都没有就是失败档。──

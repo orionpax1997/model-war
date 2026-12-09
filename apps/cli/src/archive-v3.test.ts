@@ -129,7 +129,11 @@ const writeV3Archive = (root: string, input: V3ArchiveInput): ArchiveMeta => {
     scriptFile: string;
     observationsFile: string;
     scriptSha256: string;
-    score: { totalPoints: number; averagePoints: number; countedMatches: number };
+    score: {
+      totalPoints: number;
+      averagePoints: number;
+      countedMatches: number;
+    };
     matchCount: number;
   }[] = [];
   for (let index = 0; index < input.candidates; index += 1) {
@@ -192,6 +196,7 @@ const writeV3Archive = (root: string, input: V3ArchiveInput): ArchiveMeta => {
     harnessDigest: "3".repeat(64),
     termination: input.termination,
     atStep: doneStep,
+    resumed: [],
   });
   const staging = openStagingDir(root, input.slug);
   writeFileSync(
@@ -359,6 +364,7 @@ it("v3 零步失败档：过程记录为空、起始 prompt 为空、协议轮�
     harnessDigest: "3".repeat(64),
     termination: "transport",
     atStep: 0,
+    resumed: [],
   });
   const record = buildFailureRecord({
     model: slug,
@@ -381,6 +387,7 @@ it("v3 零步失败档：过程记录为空、起始 prompt 为空、协议轮�
       harnessDigest: "3".repeat(64),
       termination: "transport",
       atStep: 0,
+      resumed: [],
     },
   });
   // 失败档与成功档**同一套公式**：零步 → 轮数为零、起始 prompt 为空。
@@ -456,6 +463,7 @@ it("v3 失败档带 1..3 个候选：候选上限跟着版本变成 1..3，报�
       harnessDigest: "3".repeat(64),
       termination: "transport",
       atStep: 2,
+      resumed: [],
     },
   });
   expect(record.protocolRounds).toBe(2);
@@ -515,15 +523,17 @@ it("v3 候选条数超配额、或带 `stage`、或末位不是冻结字节，�
   const clone = (): Record<string, JsonValue> =>
     JSON.parse(JSON.stringify(stored)) as Record<string, JsonValue>;
   const optimizationOf = (value: Record<string, JsonValue>) =>
-    value["optimization"] as { candidates: Record<string, JsonValue>[] } & Record<
-      string,
-      JsonValue
-    >;
+    value["optimization"] as {
+      candidates: Record<string, JsonValue>[];
+    } & Record<string, JsonValue>;
 
   // 超配额：三次评测是上限，第四次就不是一份合法档案。
   const tooMany = clone();
   const many = optimizationOf(tooMany);
-  many.candidates.push({ ...many.candidates[2]!, step: many.candidates[2]!["step"] as number });
+  many.candidates.push({
+    ...many.candidates[2]!,
+    step: many.candidates[2]!["step"] as number,
+  });
   expect(validateArchiveMeta(tooMany, provenance).ok).toBe(false);
   expect(OPTIMIZATION_CANDIDATE_LIMIT).toBe(3);
 
@@ -596,7 +606,10 @@ it("未知的档案形状版本拒读，不猜", () => {
     unknown
   >;
   // 还**没**认得的版本号:读侧认 3 与 4,其余拒读(不猜、不降级)。
-  const future = { ...JSON.parse(JSON.stringify(stored)), archiveSchemaVersion: 99 } as JsonValue;
+  const future = {
+    ...JSON.parse(JSON.stringify(stored)),
+    archiveSchemaVersion: 99,
+  } as JsonValue;
   expect(
     validateArchiveMeta(future, provenanceOf(root, "v3unknown", "2026-01-02T00-00-00-006Z", meta))
       .ok,
@@ -605,7 +618,9 @@ it("未知的档案形状版本拒读，不猜", () => {
 
   // 报告侧同样拒读：它把整条记录记成 read issue，而不是把 v4 读成「差不多对」。
   const futureRoot = mkdtempSync(join(scratch, "v3-future-"));
-  cpSync(join(root, "archive"), join(futureRoot, "archive"), { recursive: true });
+  cpSync(join(root, "archive"), join(futureRoot, "archive"), {
+    recursive: true,
+  });
   writeFileSync(
     join(futureRoot, "archive", "v3unknown", "2026-01-02T00-00-00-006Z", "meta.json"),
     `${JSON.stringify(future, null, 2)}\n`,

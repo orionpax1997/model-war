@@ -28,6 +28,7 @@
 import { z } from "zod";
 import {
   AGENT_ARCHIVE_FIELD_KEYS,
+  AGENT_ARCHIVE_OPTIONAL_FIELD_KEYS,
   AGENT_ARCHIVE_REQUIRED_KEYS,
   ARCHIVE_META_JSON_SCHEMA,
   ARCHIVE_SCHEMA_VERSIONS,
@@ -88,7 +89,9 @@ export const archiveShapeVersionOf = (record: unknown): ArchiveShapeVersion => {
     if (!known) throw new Error(`不认识的档案形状版本 ${JSON.stringify(declared)}：拒读，不猜`);
     return declared as ArchiveShapeVersion;
   }
-  const stray = AGENT_ARCHIVE_FIELD_KEYS.find((key) => Object.hasOwn(record, key));
+  const stray = [...AGENT_ARCHIVE_FIELD_KEYS, ...AGENT_ARCHIVE_OPTIONAL_FIELD_KEYS].find((key) =>
+    Object.hasOwn(record, key),
+  );
   if (stray !== undefined)
     throw new Error(
       `档案带 agent 字段 ${stray} 却缺 archiveSchemaVersion: ${ARCHIVE_SCHEMA_VERSIONS.join(" 或 ")}：新形状必须显式声明`,

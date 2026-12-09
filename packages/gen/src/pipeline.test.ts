@@ -430,7 +430,11 @@ it("截断重试的证据按步聚合:该步日志行装两条 attempts,两枪�
   mkdirSync(workspaceDir, { recursive: true });
   const outcome = await withRealBash(workspaceDir, () =>
     generateOneModel(
-      requestWith(root, { createClient: () => model, workspaceDir, maxSteps: 4 }),
+      requestWith(root, {
+        createClient: () => model,
+        workspaceDir,
+        maxSteps: 4,
+      }),
       configOf(),
     ),
   );
@@ -646,7 +650,11 @@ it("总墙钟在调用**进行中**就能收口:慢调用被 abort,终止原因 
     (line) => JSON.parse(line) as Record<string, unknown>,
   );
   expect(lines).toHaveLength(1);
-  expect(lines[0]).toMatchObject({ kind: "transport", round: 1, responseConverged: false });
+  expect(lines[0]).toMatchObject({
+    kind: "transport",
+    round: 1,
+    responseConverged: false,
+  });
   expect(Array.isArray(lines[0]?.attemptEvidence)).toBe(true);
   // 到点之后不再发新的尝试:一次 abort 只烧掉一次调用。
   expect(calls).toBe(1);
@@ -758,7 +766,12 @@ it("配置缺 contextLength 就在请求前拒绝(守卫不能静默跳过)", as
   const model = {
     send: async () => {
       calls += 1;
-      return { text: "", finishReason: "tool_calls", usage: {}, toolCalls: ACTION_CALLS };
+      return {
+        text: "",
+        finishReason: "tool_calls",
+        usage: {},
+        toolCalls: ACTION_CALLS,
+      };
     },
   };
   await expect(
@@ -830,7 +843,10 @@ it("命令串原样交给执行器:`for … do … done` 一个字节都不改,�
   expect(outcome.kind).toBe("failed");
   if (outcome.kind !== "failed") return;
   expect(commands[0]).toBe(block);
-  expect(outcome.agent.steps[0]?.action).toEqual({ kind: "bash", command: block });
+  expect(outcome.agent.steps[0]?.action).toEqual({
+    kind: "bash",
+    command: block,
+  });
   expect(outcome.agent.steps[0]?.exitCode).toBe(3);
   // 收工没有被触发(整块里根本没有收工命令):会话跑满一步上限。
   expect(outcome.agent.termination).toBe("max-steps");
@@ -918,7 +934,11 @@ const writeScript = (body: string): string => `cat > /workspace/script.ts <<'EOF
 
 /** 候选序里的三条候选（档案里唯一允许的 1..3 区间）。 */
 const candidatesOf = (meta: ArchiveMeta) =>
-  (meta.optimization as unknown as { candidates: readonly Record<string, unknown>[] }).candidates;
+  (
+    meta.optimization as unknown as {
+      candidates: readonly Record<string, unknown>[];
+    }
+  ).candidates;
 
 /**
  * 一次会话的**动作序列**：写脚本 N 次、每次之后 evaluate，最后 done。
@@ -999,7 +1019,11 @@ it("候选一到三条:1 次 / 2 次 / 3 次评测各产出同等条数,下标�
     mkdirSync(workspaceDir, { recursive: true });
     const outcome = await withRealBash(workspaceDir, () =>
       generateOneModel(
-        requestWith(root, { createClient: () => model, workspaceDir, maxSteps: count * 2 + 1 }),
+        requestWith(root, {
+          createClient: () => model,
+          workspaceDir,
+          maxSteps: count * 2 + 1,
+        }),
         configOf(),
       ),
     );
@@ -1046,7 +1070,11 @@ it("第三次完整评测自动结束，不发送第四次评测或 finish 请�
   mkdirSync(workspaceDir, { recursive: true });
   const outcome = await withRealBash(workspaceDir, () =>
     generateOneModel(
-      requestWith(root, { createClient: () => model, workspaceDir, maxSteps: 10 }),
+      requestWith(root, {
+        createClient: () => model,
+        workspaceDir,
+        maxSteps: 10,
+      }),
       configOf(),
     ),
   );
@@ -1108,7 +1136,11 @@ it("快照字节 == 评估时的工作区字节:评完之后改文件不影响�
   mkdirSync(workspaceDir, { recursive: true });
   const outcome = await withRealBash(workspaceDir, () =>
     generateOneModel(
-      requestWith(root, { createClient: () => model, workspaceDir, maxSteps: 6 }),
+      requestWith(root, {
+        createClient: () => model,
+        workspaceDir,
+        maxSteps: 6,
+      }),
       configOf(),
     ),
   );
@@ -1144,7 +1176,11 @@ it("meta.scriptSha256 等于胜者候选的产物哈希(并列均分时取较晚
   mkdirSync(workspaceDir, { recursive: true });
   const outcome = await withRealBash(workspaceDir, () =>
     generateOneModel(
-      requestWith(root, { createClient: () => model, workspaceDir, maxSteps: 5 }),
+      requestWith(root, {
+        createClient: () => model,
+        workspaceDir,
+        maxSteps: 5,
+      }),
       configOf(),
     ),
   );
@@ -1367,7 +1403,10 @@ it("本族未声明工具能力就在**起跑前**拒跑:零次模型调用,零�
   await expect(
     withRealBash(join(root, "ws"), () =>
       generateOneModel(
-        requestWith(root, { createClient: () => model, workspaceDir: join(root, "ws") }),
+        requestWith(root, {
+          createClient: () => model,
+          workspaceDir: join(root, "ws"),
+        }),
         configOf({ endpointFamily: "responses" }),
       ),
     ),
@@ -1453,7 +1492,11 @@ it("写→改→检查→评测→收工:五步的动作档、逐字调用、观
     },
     () =>
       generateOneModel(
-        requestWith(root, { createClient: () => recording, workspaceDir, maxSteps: 5 }),
+        requestWith(root, {
+          createClient: () => recording,
+          workspaceDir,
+          maxSteps: 5,
+        }),
         configOf(),
       ),
   );
@@ -1486,8 +1529,14 @@ it("写→改→检查→评测→收工:五步的动作档、逐字调用、观
     "evaluate",
     "finish",
   ]);
-  expect(steps[0]?.toolCall).toEqual({ name: "write", argumentsJson: WRITE_ARGS });
-  expect(steps[1]?.toolCall).toEqual({ name: "edit", argumentsJson: EDIT_ARGS });
+  expect(steps[0]?.toolCall).toEqual({
+    name: "write",
+    argumentsJson: WRITE_ARGS,
+  });
+  expect(steps[1]?.toolCall).toEqual({
+    name: "edit",
+    argumentsJson: EDIT_ARGS,
+  });
   // 反证：落档的那串字节**不等于**重新序列化一次的结果（空格被抹掉），所以上两条不是自证的。
   expect(WRITE_ARGS).not.toBe(JSON.stringify({ content: FIRST_SCRIPT }));
 
@@ -1586,7 +1635,11 @@ it('检查→修→再评:check 撞上类型错误时结果侧证据落成 {kind
     () => stepOk(),
     () =>
       generateOneModel(
-        requestWith(root, { createClient: () => model, workspaceDir, maxSteps: 5 }),
+        requestWith(root, {
+          createClient: () => model,
+          workspaceDir,
+          maxSteps: 5,
+        }),
         configOf(),
       ),
   );
@@ -1644,7 +1697,11 @@ it("旗梯:整份写入远超单步观测上限也不被拒,回显仍是短句(�
     () => stepOk(),
     () =>
       generateOneModel(
-        requestWith(root, { createClient: () => model, workspaceDir, maxSteps: 20 }),
+        requestWith(root, {
+          createClient: () => model,
+          workspaceDir,
+          maxSteps: 20,
+        }),
         configOf(),
       ),
   );
@@ -1685,3 +1742,46 @@ it("旗梯:整份写入远超单步观测上限也不被拒,回显仍是短句(�
   expect(dumpEcho).toContain("[观测被截断]");
   expect(dumpEcho).not.toBe(content);
 }, 60_000);
+
+it("会话级续跑:断连后接着跑,日志仍一行一轮、meta 里留下 resumed", async () => {
+  // 三步:bash → (断连、续跑)bash → finish。断连那一步在传输层已经打光三枪(连接级预算
+  // 两枪 = 共三次尝试),所以夹具里要连着三条 `fail`:一次 `send` 吃一条。
+  const root = mkRoot();
+  const network = (): Error => new TransportError("读取流时连接被对端关闭", { retryable: true });
+  const model = stubClient([
+    ACTION,
+    fail(network()),
+    fail(network()),
+    fail(network()),
+    ACTION,
+    toolOf("finish"),
+  ]);
+  const outcome = await withHostBash(
+    () => stepOk(),
+    () =>
+      generateOneModel(
+        requestWith(root, {
+          createClient: () => model,
+          // 不真等:退避与续跑等待的序列本身由 `retry.test.ts` / `loop.test.ts` 判。
+          sleep: async () => {},
+        }),
+        configOf(),
+      ),
+  );
+
+  expect(outcome.kind).toBe("failed");
+  if (outcome.kind !== "failed") return;
+  // 续跑救回来了:会话跑到底(两处 bash + 一次收工),终止原因是模型自己收工。
+  expect(outcome.agent.termination).toBe("done");
+  expect(outcome.agent.steps.map((step) => step.action.kind)).toEqual(["bash", "bash", "done"]);
+  // 日志仍是一行一轮:断连不写成行(读侧「轮号不得重复」压着),那一枪的账并进同一步。
+  const lines = outcome.failure.generationLog.map(
+    (line) => JSON.parse(line) as { round: number; attempts: number; kind: string },
+  );
+  expect(lines.map((line) => line.round)).toEqual([1, 2, 3]);
+  expect(lines.map((line) => line.kind)).toEqual(["converged", "converged", "converged"]);
+  // 第 2 步两枪:一枪耗尽、续跑后一枪成功。
+  expect(lines.map((line) => line.attempts)).toEqual([1, 2, 1]);
+  // 档案要能自证:断在第 2 步、网络级、等待实测(注入的钟没走,所以记 0)。
+  expect(outcome.agent.resumed).toEqual([{ atStep: 2, kind: "network", waitMs: 0 }]);
+});
