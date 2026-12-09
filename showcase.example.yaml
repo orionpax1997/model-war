@@ -11,7 +11,7 @@
 # 本期种子。换一期就换这个名字——它决定全部对局的地图与座位。
 masterSeed: "2026-12-07-ep01"
 
-ruleset: v2
+ruleset: v3
 
 concurrency: 8
 
@@ -41,8 +41,9 @@ outputDir: runs/showcase-example
 # 指定要看的模型,各填 `archive/<slug>/<runId>`。**至少 4 个**(四方对局),
 # 多于 4 个时每 4 个一轮枚举 —— 娱乐线通常只挑 4 个,多了剪不过来。
 # 选档提示:优先取当前赛季排名靠前、且互相能打起来的;全 0 分的档在素材里只是背景板。
+# 必须与上面的 `ruleset` 同版本——装载期逐档比对 `meta.ruleset`,混版本直接拒跑。
 participants:
-  - archive/qwen4-max/2026-12-06T10-32-48-649Z
-  - archive/minimax-m4/2026-12-06T10-46-04-002Z
-  - archive/glm-5.4/2026-12-06T10-28-58-088Z
-  - archive/step-5/2026-12-07T02-39-44-425Z
+  - archive/qwen4-max/2026-12-09T00-11-08-585Z
+  - archive/minimax-m4/2026-12-09T04-36-44-078Z
+  - archive/glm-5.4/2026-12-08T23-53-30-320Z
+  - archive/muse-ember-1.1-free/2026-12-09T02-21-03-109Z
