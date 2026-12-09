@@ -183,4 +183,6 @@ export {
 
 export { loadRenderRules, RulesetLookupError, type RenderRules } from "./rules.js";
 
+export { attachRecordsOf, RecordFormatError, recordKeyOf, recordLinesOf } from "./record.js";
+
 export { renderWatchVideo, USAGE } from "./render.js";

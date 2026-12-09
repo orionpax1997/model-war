@@ -20,7 +20,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -32,7 +32,15 @@ import { cellCenter } from "./battlefield.js";
 import { createSurface, encodePng, paintFrame, registerFont, type Paint } from "./draw.js";
 import { motionPlanOf } from "./motion.js";
 import { renderManifestOf } from "./manifest.js";
-import { familyOf, findMapByHash, MapLookupError, resultOf, seatsOf } from "./replay-frame.js";
+import { attachRecordsOf, RecordFormatError, recordLinesOf } from "./record.js";
+import {
+  familyOf,
+  findMapByHash,
+  MapLookupError,
+  resultOf,
+  seatsOf,
+  type SeatView,
+} from "./replay-frame.js";
 import { loadRenderRules, RulesetLookupError } from "./rules.js";
 import { loadPack, PackLookupError } from "./pixel-assets.js";
 import {
@@ -57,7 +65,7 @@ const DEFAULT_FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
 
 /** 命令行用法。缺参时原样打出去,让人照抄。 */
 export const USAGE =
-  "用法:modelwar render <replay.jsonl> -o <output.mp4> [--mode even|skip] [--speed <倍速>] [--no-audio] [--root <仓库根>]";
+  "用法:modelwar render <replay.jsonl> -o <output.mp4> [--mode even|skip] [--speed <倍速>] [--record <report.json>] [--no-audio] [--root <仓库根>]";
 
 type Options = {
   readonly replayPath: string;
@@ -67,11 +75,13 @@ type Options = {
   readonly speed: number;
   /** 是否带音效轨。默认带;`--no-audio` 关掉,只出画面。 */
   readonly audio: boolean;
+  /** 赛季战绩(`report.json`)的路径。缺省时不画开屏小字。 */
+  readonly record?: string;
   readonly root: string;
 };
 
 /**
- * 参数解析。`-o/--output`、`--mode`、`--root` 是带值 flag,其余位置参数是回放路径。
+ * 参数解析。`-o/--output`、`--mode`、`--speed`、`--record`、`--root` 是带值 flag,其余位置参数是回放路径。
  *
  * 不放进 `apps/cli/src/args.ts` 那张公共表:那张表是**跨子命令**的(摘到不生效的 flag 由各
  * 子命令自决),而 `-o` 只有本命令用,登记进去会让其余子命令的解析器多认一个它不处理的 flag。
@@ -93,6 +103,7 @@ const parseOptions = (args: readonly string[]): Options | undefined => {
       arg === "--output" ||
       arg === "--mode" ||
       arg === "--speed" ||
+      arg === "--record" ||
       arg === "--root"
     ) {
       // 带值 flag 只吞**下一个位置**:不按 `-` 前缀过滤。
@@ -137,6 +148,7 @@ const parseOptions = (args: readonly string[]): Options | undefined => {
     mode,
     speed: Math.min(240, Math.round(speed)),
     audio: !toggles.has("--no-audio"),
+    ...(flags.get("--record") === undefined ? {} : { record: resolve(flags.get("--record")!) }),
     root: resolve(flags.get("--root") ?? process.cwd()),
   };
 };
@@ -164,7 +176,8 @@ export const renderWatchVideo = async (args: readonly string[]): Promise<number>
     if (
       cause instanceof MapLookupError ||
       cause instanceof RulesetLookupError ||
-      cause instanceof PackLookupError
+      cause instanceof PackLookupError ||
+      cause instanceof RecordFormatError
     ) {
       return refuse(cause.message);
     }
@@ -206,6 +219,32 @@ const tickTimesOf = (frames: readonly TimelineFrame[]): ReadonlyMap<number, numb
   return times;
 };
 
+/**
+ * 读 `--record` 指的那份 `report.json`,收成 slug → 两行小字。
+ *
+ * 读盘与解析失败都归 `RecordFormatError`(→ 退出码 1):`--record` 是用户显式给的输入,
+ * 给错了要停下来,而不是出一支「看起来正常、只是没小字」的片子。
+ */
+const loadRecord = (path: string): ReturnType<typeof recordLinesOf> => {
+  let source: string;
+  try {
+    source = readFileSync(path, "utf8");
+  } catch (cause) {
+    throw new RecordFormatError(
+      `读不到战绩文件 ${path}:${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(source);
+  } catch (cause) {
+    throw new RecordFormatError(
+      `战绩文件 ${path} 不是合法 JSON:${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+  }
+  return recordLinesOf(parsed);
+};
+
 const renderNow = (options: Options): number => {
   const lines = parseReplay(options.replayPath);
   const meta = lines.find((line) => line.type === "meta");
@@ -222,7 +261,13 @@ const renderNow = (options: Options): number => {
   const rules = loadRenderRules(options.root, meta.ruleset);
   registerFont(process.env["MW_FONT_FILE"] ?? DEFAULT_FONT);
 
-  const seats = seatsOf(meta);
+  const seats = ((): readonly SeatView[] => {
+    const plain = seatsOf(meta);
+    if (options.record === undefined) {
+      return plain;
+    }
+    return attachRecordsOf(plain, meta.players, loadRecord(options.record));
+  })();
   const battle = framesOf(ticks, options.mode, options.speed);
   const result = resultOf(lines);
 

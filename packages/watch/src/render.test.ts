@@ -256,6 +256,26 @@ it("--audio 与 --no-audio 不能同时给:否则「以为关掉了」和「以�
   expect(outcome.stderr).toContain("--no-audio");
 });
 
+it("--record 读不出或形状不对:退出码 1,不出一支「只是没有小字」的片子", async () => {
+  const replay = writeReplay("record.jsonl");
+  const missing = await capture([
+    replay,
+    "-o",
+    join(scratch, "record.mp4"),
+    "--record",
+    join(scratch, "nope.json"),
+  ]);
+  expect(missing.code).toBe(1);
+  expect(missing.stderr).toContain("战绩文件");
+
+  // 文件在、但报告里没有这一局的座位:同样拒跑(否则四块牌里少一块小字看着像「没战绩」)。
+  const empty = join(scratch, "empty-report.json");
+  writeFileSync(empty, JSON.stringify({ matches: [], strength: { entries: [] } }));
+  const wrongBatch = await capture([replay, "-o", join(scratch, "record2.mp4"), "--record", empty]);
+  expect(wrongBatch.code).toBe(1);
+  expect(wrongBatch.stderr).toContain("战绩里没有");
+});
+
 it("地图对不上:退出码 1 并点名 mapHash(不降级出一支没有地形的片子)", async () => {
   const replay = writeReplay("nomap.jsonl", { mapHash: "0".repeat(64) });
   const outcome = await capture([replay, "-o", join(scratch, "nomap.mp4")]);

@@ -73,6 +73,13 @@ export type SeatView = {
   readonly seat: number;
   readonly model: string;
   readonly color: string;
+  /**
+   * 这个座位在开屏亮相牌上、名字下面另起的两行小字(赛季战绩,见 `./record.js`)。
+   *
+   * 缺省时不画小字:**名字牌只画从回放里读得出来的东西**;战绩是外部输入、由
+   * `modelwar render --record <report.json>` 显式带进来,没带就没有这一栏。
+   */
+  readonly record?: readonly string[];
 };
 
 /**
