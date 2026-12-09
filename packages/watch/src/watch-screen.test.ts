@@ -126,6 +126,14 @@ it("数据牌名字用回放里的 slug,不用素材包的展示名", () => {
   expect(labelOf(seat)).toBe("hy4-flash");
 });
 
+it("显示名剪掉渠道档位后缀 `-free`,但档案身份保留", () => {
+  // `-free` 是计费档标记(`meta/muse-ember-1.1:free`),不是模型名。
+  const seat: SeatView = { seat: 0, model: "muse-ember-1.1-free", color: "#4d6bfe" };
+  expect(labelOf(seat)).toBe("muse-ember-1.1");
+  // 只动显示层:`SeatView.model` 仍是档案身份,族解析与帧表靠它。
+  expect(seat.model).toBe("muse-ember-1.1-free");
+});
+
 it("开场时序:先定格再归位,终帧起点早于 5 秒", () => {
   expect(OPENING_HOLD).toBeGreaterThan(0);
   expect(OPENING_END).toBeGreaterThan(OPENING_HOLD);

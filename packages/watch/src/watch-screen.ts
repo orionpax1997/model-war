@@ -258,13 +258,19 @@ export const loadStage = (dir: string): StageAssets => {
 };
 
 /**
- * 数据牌上显示的名字 = 回放里的 `model`,也就是 `models.yaml` 的 `slug`。
+ * 数据牌上显示的名字 = 回放里的 `model`,也就是 `models.yaml` 的 `slug`,**减去渠道档位后缀**。
  *
  * 为什么不显示素材包的展示名:slug 是本仓库唯一的模型标识(名册、档案目录、赛季配置都用它),
  * 观众看到 `hy4-flash` 才能和别处对上;展示名是另一套叫法,多一处真源就多一处会分叉。
  * 素材包里仍留着 `displayName`,但它不参与画面。
+ *
+ * 为什么剪掉 `-free`:它是渠道的计费档标记(`meta/muse-ember-1.1:free`),不是模型名的一部分,
+ * 印在展位牌上只会把「叫什么」和「怎么计费」搐到一起。**只动显示层**:
+ * `SeatView.model` 保持原样,因为族解析(立绘索引)与帧表里的 `model` 要的是档案身份。
  */
-export const labelOf = (seat: SeatView): string => seat.model;
+const TIER_SUFFIX = /-free$/;
+
+export const labelOf = (seat: SeatView): string => seat.model.replace(TIER_SUFFIX, "");
 
 /** 上半:左侧阵营色竖条 + 模型名。竖条固定 4×16、圆角 2,整行垂直居中。 */
 const drawName = (

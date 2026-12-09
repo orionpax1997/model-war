@@ -32,7 +32,13 @@ import { ARENA_W, LOGIC_H, SIDE } from "./battlefield.js";
 import type { ResultMapBox } from "./battle-fx-draw.js";
 import type { PackImage } from "./pixel-assets.js";
 import { familyOf, type SeatView } from "./replay-frame.js";
-import { drawStandIn, type Portrait, type StageAssets, type StagePose } from "./watch-screen.js";
+import {
+  drawStandIn,
+  labelOf,
+  type Portrait,
+  type StageAssets,
+  type StagePose,
+} from "./watch-screen.js";
 import { FONT_FAMILY } from "./watch-style.js";
 
 /** 结算画面的配色,取自选定的那张定帧。与 `watch-style.ts` 是两套外观,不互相借。 */
@@ -376,7 +382,7 @@ const drawPanel = (ctx: SKRSContext2D, paint: ResultPaint, view: ResultView): vo
   hairline(ctx, x, 191, 351);
 
   stripe(ctx, x, 210, 33, view.champion.color);
-  say(ctx, view.champion.model, x + 17, 213, 34, { bold: true, width: 335 });
+  say(ctx, labelOf(view.champion), x + 17, 213, 34, { bold: true, width: 335 });
 
   drawPodium(ctx, paint.stage);
   drawChampion(ctx, paint, view.champion, view);
@@ -390,7 +396,7 @@ const drawPanel = (ctx: SKRSContext2D, paint: ResultPaint, view: ResultView): vo
     // 并列标记挂在名次数字下面:数字列只有两位数宽,写不下「并列第 N」。
     if (row.tied) say(ctx, "并列", x + 1, y + 31, 12, { color: MUTED });
     if (seat !== undefined) stripe(ctx, x + 52, y, 29, seat.color);
-    say(ctx, seat === undefined ? "" : seat.model, x + 69, y + 3, 24, { width: 280 });
+    say(ctx, seat === undefined ? "" : labelOf(seat), x + 69, y + 3, 24, { width: 280 });
     hairline(ctx, x, y + 48, 351, "#344943");
   });
 
