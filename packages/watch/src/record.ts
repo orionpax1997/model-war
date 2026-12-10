@@ -4,22 +4,30 @@
  * ── 为什么住在 watch 而不在 runner ──
  *
  * 报告的形状真源是 `@model-war/runner` 的 `SeasonReport` 类型,而依赖方向是「runner 用 watch」,
- * watch 反过来 import runner 会成环。所以这里**只认结构**:`matches[].seats` / `matches[].rankings`
- * 与 `strength.entries[].player` / `strength.entries[].rank` 四栏,逐层收窄;形状不对抛
- * `RecordFormatError`,由 `render` 以退出码 1 拒跑——不静默降级成「没有小字」,那会让观众以为
+ * watch 反过来 import runner 会成环。所以这里**只认结构**:`matches[].seats` / `matches[].rankings`、
+ * `strength.entries[].player` / `strength.entries[].rank` 与 `standings[].totalPoints` 几栏,逐层收窄;
+ * 形状不对抛 `RecordFormatError`,由 `render` 以退出码 1 拒跑——不静默降级成「没有小字」,那会让观众以为
  * 这批对局本来就没有战绩。
  *
  * ── 两行字的口径 ──
  *
  * ```text
- * #1 · 胜率 88.2%
- * 127 胜 / 144 局
+ * #1 · 总分 385 · 吃鸡率 88.2% · 144 局
+ * 第1 127 · 第2 3 · 第3 4 · 第4 10
  * ```
  *
  * - **名次取强度榜**(`strength.entries[].rank`,报告的主榜),不取名次积分那一列:两套口径
  *   不一致时以小字里那一个为准,读者不必在开屏两秒里去追第二套口径。
- * - **胜率的分母是该模型的出场局数**,不是「报告里的对局总数」——有模型缺局时两者不同,
- *   而覆盖率问题不该由开屏数字来暗示。
+ * - **出场局数写在第一行末尾**:它是吃鸡率的分母(按该模型自己的出场数,不按报告总局数——有模型缺局时
+ *   两者不同,而覆盖率问题不该由开屏数字来暗示)。叫「吃鸡率」不叫「胜率」:四人局里名次第 1 才算赢,
+ *   且名次来自强度榜(整季名次分布拟合),不来自冠军次数——稳定前二者的吃鸡率可以很低、名次却很靠前,
+ *   第一行里并排着这个百分比,观众自然会拿它核名次,核不上就误以为排错了。
+ * - **总分紧贴名次、排在吃鸡率前面**:总分取 `standings[].totalPoints`(名次积分口径的赛季总分)。
+ *   名次读下去先撞见它,观众先拿总分核名次(积分口径与强度名次大体同向),再看吃鸡率(只有第 1 名计入的
+ *   冠军占比);吃鸡率解释不了的地方(没赢几次却排得靠前),看总分就懂——每一局的第 2、3 名都在往这个数里
+ *   加分。缺这栏拒跑,理由与缺名次同:第一行是个数,不猜。
+ * - **第二行是四档名次的次数分布**(第 1 档即冠军次数,不再单写「X 胜」):名次凭什么是这个名次,分布里
+ *   直接读得出来——偶尔吃鸡但总是垫底,和稳定前二者,在这一行上一眼分得开。
  * - 百分比走整数:`Math.round(wins * 1000 / played)` 得到千分位,再拆成整数位与小数位。
  *   不经浮点、不做二次四舍五入,于是 `88.24%` 与 `88.25%` 的进位在两种机器上一致。
  *
@@ -87,17 +95,47 @@ const ranksOf = (source: Record<string, unknown>): ReadonlyMap<string, number> =
   return ranks;
 };
 
+/** `standings` 读成 slug → 赛季总分(名次积分合计)。缺这栏即拒:总分是小字第一行的第三个数,不能猜。 */
+const totalsOf = (source: Record<string, unknown>): ReadonlyMap<string, number> => {
+  const standings = source["standings"];
+  if (!Array.isArray(standings)) {
+    return fail('缺 "standings" 数组(总分取 standings[].totalPoints)');
+  }
+  const totals = new Map<string, number>();
+  standings.forEach((entry, at) => {
+    if (!isRecord(entry)) {
+      return fail(`standings[${String(at)}] 不是对象`);
+    }
+    const player = entry["player"];
+    const totalPoints = entry["totalPoints"];
+    if (typeof player !== "string" || player === "") {
+      return fail(`standings[${String(at)}] 的 player 不是非空字符串`);
+    }
+    if (typeof totalPoints !== "number" || !Number.isFinite(totalPoints) || totalPoints < 0) {
+      return fail(`standings[${String(at)}] 的 totalPoints 不是非负数`);
+    }
+    totals.set(recordKeyOf(player), totalPoints);
+  });
+  return totals;
+};
+
+/** 总分上屏的写法:整数原样(赛季总分多半是整数),非整数给最短表示(并列名次的均分会带小数)。 */
+const formatPoints = (totalPoints: number): string => String(totalPoints);
+
 /**
- * `matches` 读成 slug → 出战局数 / 胜场。
+ * `matches` 读成 slug → 出战局数 / 四档名次次数(下标 0..3 对应名次 1..4,第 1 档即冠军次数)。
  *
  * 只数**报告里真的记了名次的局**:`seats` 给出座位 i 上的玩家,`rankings[i]` 是他的名次,
  * 两者按座位号对齐——这是报告里唯一的「谁坐哪」来源,不另建一份。
  */
 const talliesOf = (
   matches: readonly unknown[],
-): { readonly played: ReadonlyMap<string, number>; readonly wins: ReadonlyMap<string, number> } => {
+): {
+  readonly played: ReadonlyMap<string, number>;
+  readonly counts: ReadonlyMap<string, readonly number[]>;
+} => {
   const played = new Map<string, number>();
-  const wins = new Map<string, number>();
+  const counts = new Map<string, number[]>();
   matches.forEach((match, at) => {
     if (!isRecord(match)) {
       return fail(`matches[${String(at)}] 不是对象`);
@@ -122,14 +160,19 @@ const talliesOf = (
       if (typeof rank !== "number" || !Number.isInteger(rank)) {
         return fail(`matches[${String(at)}].rankings[${String(seat)}] 不是整数`);
       }
+      if (rank < CHAMPION_RANK || rank > SEAT_COUNT) {
+        return fail(
+          `matches[${String(at)}].rankings[${String(seat)}] 超出 1..${String(SEAT_COUNT)}:${String(rank)}`,
+        );
+      }
       const key = recordKeyOf(player);
       played.set(key, (played.get(key) ?? 0) + 1);
-      if (rank === CHAMPION_RANK) {
-        wins.set(key, (wins.get(key) ?? 0) + 1);
-      }
+      const byRank = counts.get(key) ?? [0, 0, 0, 0];
+      byRank[rank - 1] = (byRank[rank - 1] ?? 0) + 1;
+      counts.set(key, byRank);
     }
   });
-  return { played, wins };
+  return { played, counts };
 };
 
 /**
@@ -146,17 +189,23 @@ export const recordLinesOf = (source: unknown): ReadonlyMap<string, readonly str
     return fail('缺 "matches" 数组');
   }
   const ranks = ranksOf(source);
-  const { played, wins } = talliesOf(matches);
+  const totals = totalsOf(source);
+  const { played, counts } = talliesOf(matches);
   const lines = new Map<string, readonly string[]>();
   for (const [key, count] of played) {
     const rank = ranks.get(key);
     if (rank === undefined) {
       return fail(`strength.entries 里没有 ${key}(出场 ${String(count)} 局却没有名次)`);
     }
-    const won = wins.get(key) ?? 0;
+    const totalPoints = totals.get(key);
+    if (totalPoints === undefined) {
+      return fail(`standings 里没有 ${key}(出场 ${String(count)} 局却没有总分)`);
+    }
+    const byRank = counts.get(key) ?? [0, 0, 0, 0];
+    const won = byRank[0] ?? 0;
     lines.set(key, [
-      `#${String(rank)} · 胜率 ${percentOf(won, count)}`,
-      `${String(won)} 胜 / ${String(count)} 局`,
+      `#${String(rank)} · 总分 ${formatPoints(totalPoints)} · 吃鸡率 ${percentOf(won, count)} · ${String(count)} 局`,
+      byRank.map((n, index) => `第${String(index + 1)} ${String(n)}`).join(" · "),
     ]);
   }
   return lines;

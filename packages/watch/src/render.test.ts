@@ -279,7 +279,7 @@ it("--record 读不出或形状不对:退出码 1,不出一支「只是没有小
 
   // 文件在、但报告里没有这一局的座位:同样拒跑(否则四块牌里少一块小字看着像「没战绩」)。
   const empty = join(scratch, "empty-report.json");
-  writeFileSync(empty, JSON.stringify({ matches: [], strength: { entries: [] } }));
+  writeFileSync(empty, JSON.stringify({ matches: [], strength: { entries: [] }, standings: [] }));
   const wrongBatch = await capture([replay, "-o", join(scratch, "record2.mp4"), "--record", empty]);
   expect(wrongBatch.code).toBe(1);
   expect(wrongBatch.stderr).toContain("战绩里没有");
@@ -313,6 +313,12 @@ it.skipIf(!hasFfmpeg)(
             rank: at + 1,
           })),
         },
+        standings: [
+          { player: "archive/alpha/r1", totalPoints: 6 },
+          { player: "archive/beta/r1", totalPoints: 3 },
+          { player: "archive/gamma/r1", totalPoints: 2 },
+          { player: "archive/delta/r1", totalPoints: 1 },
+        ],
       }),
     );
     const output = join(scratch, "ctx.mp4");

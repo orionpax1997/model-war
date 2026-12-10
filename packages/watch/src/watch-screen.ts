@@ -880,6 +880,20 @@ const TAG_NOTE_LINE = 34;
 const TAG_BAR = { dy: 8, width: 6, height: 22 } as const;
 const TAG_TEXT_DX = 18;
 const TAG_DY = -198;
+/** 名次顶替竖条时,名次与名字之间的间距(成片像素)。 */
+const RANK_NAME_GAP = 10;
+
+/**
+ * 小字第一行的名次前缀(`#2 · 总分 …` 的 `#2`):名次不留在数字流里,挪到名字前面占竖条的位置。
+ * 认不出前缀(普通两行小字)时返回 `null`,走原来的竖条路径。
+ */
+const rankPrefixOf = (line: string): { readonly rank: number; readonly rest: string } | null => {
+  const match = /^#(\d+) · (.*)$/.exec(line);
+  if (match === null) {
+    return null;
+  }
+  return { rank: Number(match[1]), rest: match[2] ?? "" };
+};
 
 /**
  * 亮相名字牌的**块宽**:名字与大字里较宽的那一行。
@@ -894,18 +908,100 @@ export const nameTagWidthOf = (
 ): number => {
   ctx.font = font(TAG_NAME_SIZE);
   let width = ctx.measureText(name).width;
-  ctx.font = font(TAG_NOTE_SIZE);
-  for (const line of lines) {
-    width = Math.max(width, ctx.measureText(line).width);
+  const prefix = lines[0] !== undefined ? rankPrefixOf(lines[0]) : null;
+  if (prefix !== null) {
+    width += ctx.measureText(`#${String(prefix.rank)}`).width + RANK_NAME_GAP;
   }
+  ctx.font = font(TAG_NOTE_SIZE);
+  lines.forEach((line, index) => {
+    const text = index === 0 && prefix !== null ? prefix.rest : line;
+    width = Math.max(width, noteLineWidthOf(ctx, text));
+  });
   return width;
+};
+
+/** 小字分段的角色:标签降亮、数值提亮、第 1 名次数金、第 4 名次数暗红。 */
+type NoteRunKind = "label" | "value" | "gold" | "last";
+
+type NoteRun = { readonly text: string; readonly kind: NoteRunKind };
+
+const NOTE_COLORS: Readonly<Record<NoteRunKind, string>> = {
+  label: "rgba(244,247,222,0.55)",
+  value: "rgb(244,247,222)",
+  gold: "rgb(255,205,77)",
+  last: "rgba(255,138,128,0.9)",
+};
+
+/** 标签与数值之间的间距(不是一个空格——开屏两秒内要能一眼分清「名」和「数」)。 */
+const NOTE_GAP = "  ";
+
+/**
+ * 一行小字切成带角色的段:按 ` · ` 分项,每项再按首个空格切成标签与数值。
+ *
+ * 认得的形状只有战绩小字的两种项:「第N 数」(名次分布)与「标签 数」(总分/吃鸡率),
+ * 外加「数 标签」(局数项,数字在前)。认不出的整项按数值色整段画——普通字符串的
+ * 观感与加分段之前一致,加分段只发生在战绩行上。
+ */
+const noteRunsOf = (line: string): readonly NoteRun[] => {
+  const runs: NoteRun[] = [];
+  line.split(" · ").forEach((segment, index) => {
+    if (index > 0) {
+      runs.push({ text: " · ", kind: "label" });
+    }
+    const rankMatch = /^第([1-4]) (.+)$/.exec(segment);
+    if (rankMatch !== null) {
+      const rank = rankMatch[1];
+      runs.push({ text: `第${rank ?? ""}`, kind: "label" });
+      runs.push({ text: NOTE_GAP, kind: "label" });
+      runs.push({
+        text: rankMatch[2] ?? "",
+        kind: rank === "1" ? "gold" : rank === "4" ? "last" : "value",
+      });
+      return;
+    }
+    const gapAt = segment.indexOf(" ");
+    if (gapAt < 0) {
+      runs.push({ text: segment, kind: "value" });
+      return;
+    }
+    const head = segment.slice(0, gapAt);
+    const tail = segment.slice(gapAt + 1);
+    if (/^[0-9]/.test(head)) {
+      runs.push({ text: head, kind: "value" });
+      runs.push({ text: NOTE_GAP, kind: "label" });
+      runs.push({ text: tail, kind: "label" });
+    } else {
+      runs.push({ text: head, kind: "label" });
+      runs.push({ text: NOTE_GAP, kind: "label" });
+      runs.push({ text: tail, kind: "value" });
+    }
+  });
+  return runs;
+};
+
+/** 一行小字的总宽(与逐段绘制同一处量法,右列对齐不会因为加宽间距而顶出去)。 */
+const noteLineWidthOf = (ctx: SKRSContext2D, line: string): number =>
+  noteRunsOf(line).reduce((sum, run) => sum + ctx.measureText(run.text).width, 0);
+
+/** 一行小字逐段画:影子一遍、着色一遍,段与段之间无重叠,顺序画即可。 */
+const drawNoteLine = (ctx: SKRSContext2D, line: string, x: number, base: number): void => {
+  let cx = x;
+  for (const run of noteRunsOf(line)) {
+    ctx.fillStyle = "rgba(21,30,36,0.86)";
+    ctx.fillText(run.text, cx + 1, base + 2);
+    ctx.fillStyle = NOTE_COLORS[run.kind];
+    ctx.fillText(run.text, cx, base);
+    cx += ctx.measureText(run.text).width;
+  }
 };
 
 /**
  * 亮相时挂在人物内侧的名字牌:阵营色小竖条 + 名字 + 至多两行小字 + 影。
  *
  * 小字是**可选输入的显影**:没有 `lines` 时画出来的东西与加这一栏之前逐像素相同
- * (字型、坐标、颜色均未变),因此不带 `--record` 的渲染仍然与旧片逐字节一致。
+ * (字型、坐标、颜色均未变),因此不带 `--record` 的渲染仍然与旧片逐字节一致。第一行带
+ * `#N` 名次前缀时,名次挪到名字前面占竖条的位置(阵营色,与竖条同色),竖条只在没有名次前缀时画;
+ * 此时两行小字的左缘与名次对齐(竖条的旧位置),不与名字对齐。
  */
 const drawNameTag = (
   ctx: SKRSContext2D,
@@ -921,23 +1017,34 @@ const drawNameTag = (
   ctx.globalAlpha = alpha;
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
-  ctx.fillStyle = color;
-  roundRect(ctx, x, y + TAG_BAR.dy, TAG_BAR.width, TAG_BAR.height, 2);
-  ctx.fill();
-  const textX = x + TAG_TEXT_DX;
+  const prefix = lines[0] !== undefined ? rankPrefixOf(lines[0]) : null;
+  let textX = x + TAG_TEXT_DX;
   ctx.font = font(TAG_NAME_SIZE);
+  if (prefix !== null) {
+    const rankText = `#${String(prefix.rank)}`;
+    const rankWidth = ctx.measureText(rankText).width;
+    ctx.fillStyle = "rgba(21,30,36,0.86)";
+    ctx.fillText(rankText, x + 1, y + TAG_NAME_BASELINE + 2);
+    ctx.fillStyle = color;
+    ctx.fillText(rankText, x, y + TAG_NAME_BASELINE);
+    textX = x + rankWidth + RANK_NAME_GAP;
+  } else {
+    ctx.fillStyle = color;
+    roundRect(ctx, x, y + TAG_BAR.dy, TAG_BAR.width, TAG_BAR.height, 2);
+    ctx.fill();
+  }
   ctx.fillStyle = "rgba(21,30,36,0.86)";
   ctx.fillText(name, textX + 1, y + TAG_NAME_BASELINE + 2);
   ctx.fillStyle = "rgb(244,247,222)";
   ctx.fillText(name, textX, y + TAG_NAME_BASELINE);
-  // 小字逐行往下排:比名字小一号、颜色降到 0.82,让它读起来是注释而不是第二个名字。
+  // 小字逐行往下排:比名字小一号;行内分段着色(标签降亮、数值提亮、第 1 金、第 4 暗红),
+  // 让它读起来是注释而不是第二个名字,同时两秒内分得清「名」与「数」。有名次前缀时
+  // 小字左缘与名次对齐(落在原竖条位置),不与名字(名次之后)对齐。
+  const noteX = prefix !== null ? x : textX;
   ctx.font = font(TAG_NOTE_SIZE);
   lines.forEach((line, index) => {
     const base = y + TAG_NAME_BASELINE + TAG_NOTE_LINE * (index + 1);
-    ctx.fillStyle = "rgba(21,30,36,0.86)";
-    ctx.fillText(line, textX + 1, base + 2);
-    ctx.fillStyle = "rgba(244,247,222,0.82)";
-    ctx.fillText(line, textX, base);
+    drawNoteLine(ctx, index === 0 && prefix !== null ? prefix.rest : line, noteX, base);
   });
   ctx.restore();
 };
