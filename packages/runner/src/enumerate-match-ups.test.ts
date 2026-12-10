@@ -160,7 +160,7 @@ it("同一配置的种子完全确定,且地图/种子序号进入输出", () =>
   expect(first[0]).toMatchObject({ map: MAPS[0], seedIndex: 0, mapIndex: 0 });
   expect(first[SEEDS]).toMatchObject({ map: MAPS[1], mapIndex: 1, seedIndex: 0 });
   // 同组合不同种子的种子值互异
-  const combo0 = first.filter((matchUp) => matchUp.comboId === "c0");
+  const combo0 = first.filter((matchUp) => matchUp.comboId === first[0]?.comboId);
   expect(new Set(combo0.map((matchUp) => matchUp.seed)).size).toBe(combo0.length);
   for (const matchUp of first) {
     expect(Number.isInteger(matchUp.seed)).toBe(true);
@@ -176,6 +176,27 @@ it("种子派生编码被钉住(sha256 前 8 hex → 无符号整数)", () => {
     seeds: 4,
     masterSeed: "master",
   });
-  // sha256("master|c0|0|0").slice(0,8) = "d47d6e71"
-  expect(first?.seed).toBe(0xd47d6e71);
+  // comboId = "c" + sha256("a|b|c|d").slice(0,16) = "cb54856b7a8705958";
+  // sha256("master|cb54856b7a8705958|0|0").slice(0,8) = "d5860209"
+  expect(first?.comboId).toBe("cb54856b7a8705958");
+  expect(first?.seed).toBe(0xd5860209);
+});
+
+it("组合身份只依赖四元组内容:名册中间插入新成员不改变既有组合的 comboId 与种子", () => {
+  // 增量续跑的前提(bug 形态:身份若是枚举序号 `c<k>`,插入点之后全体移位、种子全变)。
+  const before = enumerate({ participants: ["a", "b", "c", "d", "e"] });
+  const target = (list: readonly MatchUp[]) =>
+    list
+      .filter((matchUp) => [...matchUp.seats].sort().join("|") === "a|b|c|d")
+      .map((matchUp) => ({
+        comboId: matchUp.comboId,
+        mapIndex: matchUp.mapIndex,
+        seedIndex: matchUp.seedIndex,
+        seed: matchUp.seed,
+      }))
+      .sort((x, y) => x.mapIndex - y.mapIndex || x.seedIndex - y.seedIndex);
+  expect(target(before)).toHaveLength(12);
+  // `"bb"` 按 slug 排在 `"b"` 与 `"c"` 之间:插在目标组合中间,不是排到末尾的平凡情形。
+  const after = enumerate({ participants: ["a", "bb", "b", "c", "d", "e"] });
+  expect(target(after)).toEqual(target(before));
 });

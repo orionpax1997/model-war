@@ -22,10 +22,12 @@ export type MatchUp = {
   map: string;
   /** 确定性派生的种子(非负 32 位整数),驱动地图变体。 */
   seed: number;
-  /** 组合标识 `c<k>`,`k` = 组合序号(按 slug 升序的名册里 `C(4,N)` 的枚举序)。 */
+  /**
+   * 组合标识 `c<四元组哈希>`:四份存档引用按 slug 升序拼接后 sha256 的前 16 位十六进制
+   * (见 `comboIdOf`)。只依赖这四个成员的内容,不依赖名册里还有谁——往赛季里加模型时
+   * 既有组合的身份、种子与目录名因此不变,同 `outputDir` 续跑只补含新模型的场次。
+   */
   comboId: string;
-  /** 组合序号,与 `comboId` 的 `<k>` 一致。 */
-  comboIndex: number;
   /** 地图在地图池里的下标。 */
   mapIndex: number;
   /** 种子序号(`0..K-1`)。 */
@@ -54,7 +56,9 @@ const SEAT_COUNT = 4;
  *
  * 名册去重后按 **slug 升序**排序,组合因而只依赖名册的内容而不依赖入参顺序——同名输入必
  * 同输出。每个组合内的 4 名为基准序列,座位 = 基准序列按 `(mapIndex + seedIndex) mod 4`
- * 循环左移;种子 = `H(masterSeed, comboId, mapIndex, seedIndex)`(纯确定性,见 `deriveSeed`)。
+ * 循环左移;组合标识 = 四元组内容的哈希(见 `comboIdOf`),种子 =
+ * `H(masterSeed, comboId, mapIndex, seedIndex)`(纯确定性,见 `deriveSeed`)。两者都只吃
+ * 四元组本身:名册增删成员不改变既有组合的标识与种子,赛季可增量续跑(见 `comboIdOf`)。
  *
  * ── 与 hld §8.1 的一处收紧 ────────────────────────────────────────────────
  * hld §8.1 原文说 `M × K ≢ 0 (mod 4)` 时「各座位的对局数最多差 1」,把残差留给 §12 的座位胜率统计。
@@ -74,7 +78,6 @@ export const enumerateMatchUps = (options: EnumerateMatchUpsOptions): readonly M
 
   const roster = [...new Set(participants)].sort(bySlug);
   const matchUps: MatchUp[] = [];
-  let comboIndex = 0;
   for (let a = 0; a + 3 < roster.length; a += 1) {
     for (let b = a + 1; b + 2 < roster.length; b += 1) {
       for (let c = b + 1; c + 1 < roster.length; c += 1) {
@@ -83,7 +86,7 @@ export const enumerateMatchUps = (options: EnumerateMatchUpsOptions): readonly M
           if (base === undefined) {
             continue;
           }
-          const comboId = `c${comboIndex}`;
+          const comboId = comboIdOf(base);
           for (let mapIndex = 0; mapIndex < maps.length; mapIndex += 1) {
             const map = maps[mapIndex];
             if (map === undefined) {
@@ -98,13 +101,11 @@ export const enumerateMatchUps = (options: EnumerateMatchUpsOptions): readonly M
                   options.evaluationSeeds?.[seedIndex] ??
                   deriveSeed(masterSeed, comboId, mapIndex, seedIndex),
                 comboId,
-                comboIndex,
                 mapIndex,
                 seedIndex,
               });
             }
           }
-          comboIndex += 1;
         }
       }
     }
@@ -150,6 +151,23 @@ export const rotateSeats = (
   }
   return seats;
 };
+
+/**
+ * 组合标识:`c` + `sha256("<ref1>|<ref2>|<ref3>|<ref4>")` 的前 16 位十六进制(64 位)。
+ *
+ * 入参是基准序列(slug 升序的四元组),编码写死一种并被测试钉住。身份只由这四个成员决定:
+ * 名册里插入 / 删去其他成员,既有组合的 `comboId` 不变,于是派生种子不变、赛季目录名不变,
+ * `scheduler` 的断点续跑能逐字节对上旧 `input.json` 并跳过该局——这正是「新赛季加模型只补
+ * 跑含新模型的 C(N,3) 个组合」的前提。此前身份是枚举序号 `c<k>`:插入点之后的组合全体
+ * 移位、不但目录对不上,种子也真变了,只能整季重跑。
+ *
+ * **破坏性变更**:旧赛季以 `c<k>` 命名的目录与种子和新身份无关,切到本口径的第一次跑无法
+ * 续旧产物(种子不同,旧回放不可冒充新种子),整季重跑一次后即恢复增量;旧目录留作孤儿,
+ * 建议新口径首跑换一个 `outputDir`。错误面:16 位十六进制碰撞概率对赛季组合量(C(20,4)
+ * 量级)可忽略。
+ */
+const comboIdOf = (base: readonly [string, string, string, string]): string =>
+  `c${createHash("sha256").update(base.join("|")).digest("hex").slice(0, 16)}`;
 
 /**
  * 种子派生 `H(masterSeed, comboId, mapIndex, seedIndex)`。

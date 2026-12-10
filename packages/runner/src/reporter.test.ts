@@ -255,7 +255,7 @@ it("只凭写出的 report.json 的 matches + rankPoints 重算,与 standings �
 
 it("被剔除的失败局不进 matches、不计入分母,重算仍与 standings 一致", async () => {
   // 首发即退 2、重跑仍退 2 → 该局剔除;其余 3 局照常。
-  const report = await runAndReadReport((name) => (name === "c0-arena-s0" ? 2 : 0));
+  const report = await runAndReadReport((name) => (name.endsWith("-arena-s0") ? 2 : 0));
   expect(report.matches).toHaveLength(3);
   expect(report.matchIssues).toHaveLength(1);
   expect(report.matchIssues[0]?.excludedFromRanking).toBe(true);
@@ -655,7 +655,7 @@ it("落盘端到端:每局都有 narrative/<对局>.md,report.md 引用它们并
   expect(reportMd).toContain("alpha");
   // report.md 只引用代表性几篇(不是全部),但仍指向 narrative/ 下的对局文件。
   expect(reportMd).toContain("narrative/");
-  expect(reportMd).toMatch(/\[c0-arena-s\d\]\(narrative\/c0-arena-s\d\.md\)/);
+  expect(reportMd).toMatch(/\[c[0-9a-f]+-arena-s\d\]\(narrative\/c[0-9a-f]+-arena-s\d\.md\)/);
 });
 
 // ── 生成侧统计表（行 = 参赛档，列 = 模型 / 步数 / 墙钟 / 请求 / 沙箱 / token / 命中率 / 起点 / 金额） ──
@@ -936,7 +936,7 @@ it("S2:被剔除的失败局也有一篇 narrative(说明被排除),成功局叙
   // s0 首发退 2、重跑仍退 2 → 该局剔除(桩不写回放,模拟崩溃局没有回放)。
   const code = await scheduleSeason(
     { root, configPath },
-    { spawnMatch: scriptedSpawn((name) => (name === "c0-arena-s0" ? 2 : 0)).spawnMatch },
+    { spawnMatch: scriptedSpawn((name) => (name.endsWith("-arena-s0") ? 2 : 0)).spawnMatch },
   );
   expect(code).toBe(0);
 
@@ -947,7 +947,11 @@ it("S2:被剔除的失败局也有一篇 narrative(说明被排除),成功局叙
   expect(report.matchIssues).toHaveLength(1);
 
   // 被剔除的局也有叙事,内容说明「被排除」与原因,不静默缺文件。
-  const excludedPath = join(root, "runs/fixture/narrative", "c0-arena-s0.md");
+  const excludedPath = join(
+    root,
+    "runs/fixture/narrative",
+    `${report.matchIssues[0]?.matchId ?? ""}.md`,
+  );
   expect(existsSync(excludedPath)).toBe(true);
   const excluded = readFileSync(excludedPath, "utf8");
   expect(excluded).toContain("已排除出排名");
