@@ -710,6 +710,30 @@ describe("链的组成:编辑循环窄,收口宽", () => {
     expect(test).not.toContain("--project vm");
   });
 
+  /**
+   * **真渲染那一族在常跑池子之外,但有独立入口。**
+   *
+   * `render.test.ts` 的 8 条用例每条真出一支片子(22–46s),整族约 190s——它曾经住在 `unit` 上,
+   * 于是编辑循环里的每一次业务改动都替它付账。拆成独立 `render` project 之后要钉住两头:
+   * 它**不在** `unit` / `all` 的池子里(少跑的反方向),且它确实被自己的 project 与命名脚本
+   * 收着(排除过头与没排除是同一种失败)。
+   */
+  it("真渲染那一族不在 unit / all 的池子里,但有 test:render 入口", async () => {
+    const file = "packages/watch/src/render.test.ts";
+    const pickers = (await projectsOf())
+      .filter((project) => picks(project, file))
+      .map((project) => project.name);
+    expect(pickers, "拾取它的 project 变了:它又回到了常跑池子里").toEqual(["render"]);
+    expect(
+      manifest().scripts["test:render"],
+      "真渲染没有落进可手工调用的脚本:拆出去之后没人跑它",
+    ).toContain("--project render");
+    const test = manifest().scripts["test"] ?? "";
+    expect(test, "默认 test 不该跑真渲染").not.toContain("--project render");
+    // 选择器那头:改它自己时指名它自己那一族,而不是回头把 unit 补上。
+    expect(decideOn([file]).scripts).toEqual([...ALWAYS, "test:render"]);
+  });
+
   it("收口的 verify 走单池 test:all,不是默认 test", () => {
     // 三腿的顺序也是判据:便宜的先跑,红了就在两秒内退出,不会先跑完 70s 的测试。
     expect((manifest().scripts["verify"] ?? "").split(" && ")).toEqual([
@@ -753,6 +777,11 @@ describe("链的组成:编辑循环窄,收口宽", () => {
       picked("all"),
       "all 与 unit ∪ e2e ∪ vm 不是同一批文件:收口要么少跑 e2e / vm,要么把同一批文件跑两遍",
     ).toEqual([...new Set(["unit", "e2e", "vm"].flatMap(picked))].sort());
+    // 真渲染是收口之外的第五档(它自己一个 `render` project):收口单池不该把它拾回来。
+    expect(
+      picked("all"),
+      "render.test.ts 被收口单池收进去了:收口跑一次全量又要多付 190s",
+    ).not.toContain("packages/watch/src/render.test.ts");
   });
 
   /**
