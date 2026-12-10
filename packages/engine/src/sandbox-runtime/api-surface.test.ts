@@ -332,13 +332,16 @@ it("真实基准脚本(cell-a)在沙箱里跑完整场:不报未定义名、产�
   // 下一条要的「第 1 场」就是这一场:同脚本同配置,它只比两次跑是否全等,再跑一遍拿第 1 场
   // 买到的是重复而不是证据。
   firstCellA = parsed;
-  // meta + tickLimit 个 tick + result:一场跑到底(没有在 loop() 里抛未捕获异常而中断)。
-  expect(parsed).toHaveLength(1 + RULESET.tickLimit + 1);
+  // meta + tick 行 + result:一场跑到终局收场(没有在 loop() 里抛未捕获异常而中断)。
+  // 不再断言「打满 tickLimit」:cell-a 的对手中途死寂出局(无单位、无在产订单、资源买不起兵),
+  // 对局以捷径条款提前收场——跑到终局与否只看末行是 result,不看行数是否顶满上限。
   expect(parsed[0]?.type).toBe("meta");
   expect(parsed[parsed.length - 1]?.type).toBe("result");
-  // 回放里确实有单位在动(脚本真的下过单并移动过),不是一场空跑。
+  // 回放里确实有单位在动(脚本真的下过单并移动过),不是一场空跑:tick 行成百上千才是真实执行过的形状。
   const ticks = parsed.filter((line) => line.type === "tick");
-  expect(ticks.length).toBe(RULESET.tickLimit);
+  expect(parsed.length).toBe(ticks.length + 2);
+  expect(ticks.length).toBeGreaterThan(100);
+  expect(ticks.length).toBeLessThanOrEqual(RULESET.tickLimit);
 }, 240_000);
 
 it("真实基准脚本(cell-a)可复算:两次跑逐 tick stateHash 全等", async () => {

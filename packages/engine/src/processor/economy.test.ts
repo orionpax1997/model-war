@@ -385,14 +385,17 @@ it("交付(c)在生产(d)之前:这一 tick 交的货能立刻供这一 tick 下
 // ── 经济死亡 ──────────────────────────────────────────────────────────────────
 
 it("经济死亡:无农民且 resources < worker.cost → 发一条 economy-dead;闩让每局每席至多一条", () => {
-  // 座位 0 有一座基地(不满足淘汰条件)、无单位、资金 2 < 4;座位 1 也留基地,避免「只剩一方」的捷径。
+  // 座位 0 有一座基地、一个残兵(非农民)、资金 2 < 4;座位 1 也留基地,避免「只剩一方」的捷径。
+  // 残兵是刻意的:一个单位都不剩时命中步 5 的死寂支直接出局(见 step5-inert-elimination.test.ts),
+  // 而经济死亡的语义场景是「没农民但残兵尚存」——本组测试测的正是后者。
   const sites = [base(5, 2, 2, 0), base(6, 5, 5, 1)];
-  const first = step(makeState([], sites, { resources: { 0: 2 }, alive: { 2: false, 3: false } }), [
-    [],
-    [],
-    [],
-    [],
-  ]);
+  const first = step(
+    makeState([unit(11, 0, "melee", 2, 3)], sites, {
+      resources: { 0: 2 },
+      alive: { 2: false, 3: false },
+    }),
+    [[], [], [], []],
+  );
   expect(first.state.economyDeadAtTick[0]).toBe(0);
   expect(first.events).toEqual([{ kind: "economy-dead", subjectId: 0 }]);
 
@@ -445,8 +448,12 @@ it("经济死亡判定在 d) 之后:同一 tick 刚出兵的农民把玩家从�
 
 it("同一 tick 多个玩家同时经济死亡:事件按座位号升序(收集器按主体数值 id 定序)", () => {
   const sites = [base(5, 2, 2, 0), base(6, 5, 5, 1), base(7, 1, 6, 2), base(8, 6, 1, 3)];
+  // 两席各留一名残兵避开死寂支(理由同上),经济死亡事件本身不受影响。
   const result = step(
-    makeState([], sites, { resources: { 0: 2, 1: 3 }, alive: { 2: false, 3: false } }),
+    makeState([unit(11, 0, "melee", 2, 3), unit(12, 1, "melee", 5, 4)], sites, {
+      resources: { 0: 2, 1: 3 },
+      alive: { 2: false, 3: false },
+    }),
     [[], [], [], []],
   );
   expect(result.events).toEqual([
@@ -457,13 +464,17 @@ it("同一 tick 多个玩家同时经济死亡:事件按座位号升序(收集�
 });
 
 it("经济死亡**不是出局**:它不碰 alive、不写任何玩家字段(判据是纯函数,事件只是记账)", () => {
+  // 座位 0 有残兵:经济死亡不判出局;一个单位都不剩则另有死寂支(step5-inert-elimination.test.ts)。
   const sites = [base(5, 2, 2, 0), base(6, 5, 5, 1)];
   const result = step(
-    makeState([], sites, { resources: { 0: 2 }, alive: { 2: false, 3: false } }),
+    makeState([unit(11, 0, "melee", 2, 3)], sites, {
+      resources: { 0: 2 },
+      alive: { 2: false, 3: false },
+    }),
     [[], [], [], []],
   );
   expect(result.state.players[0]!.alive).toBe(true);
-  // 出局才是步 5 的事;经济死亡只发一条事件 + 记一个「发过了」的 tick。
+  // 出局才是步 5 的事;经济死亡只发一条事件 + 记一个「发过了」的 tick(残兵尚存时,死寂支也不接管)。
   expect(result.state.eliminatedAtTick[0]).toBeNull();
 });
 

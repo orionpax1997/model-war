@@ -26,7 +26,7 @@
  */
 
 import { apply } from "../../driver/apply.js";
-import type { PlayerIndex } from "../../world/state.js";
+import { UNIT_TYPES, type PlayerIndex } from "../../world/state.js";
 import type { Step, TickContext } from "../context.js";
 import { outcomeOf } from "../outcome.js";
 
@@ -35,7 +35,7 @@ type EvaluateStage = (context: TickContext) => TickContext;
 
 /** 段名。中文小标题即 docs/rules-v3/rules.md §7 里那四条,与判据的措辞对齐。 */
 export const EVALUATE_STAGE_NAMES = [
-  "a) 淘汰:无单位且无基地者,或累计未捕获异常达 exceptionTickLimit 者,出局",
+  "a) 淘汰:无单位且无基地者、无单位且资源不足以再造任何兵种又无在产订单的死寂者,或累计未捕获异常达 exceptionTickLimit 者,出局",
   "b) 点位回归中立:被淘汰玩家名下残余点位全部回归中立",
   "c) 全点位归属:全部点位归属单一玩家 → 胜",
   "d) 捷径条款:仅剩一方尚存即胜(兜底)",
@@ -48,8 +48,14 @@ const SEATS: readonly PlayerIndex[] = [0, 1, 2, 3];
  * a) 淘汰:同时**无任何单位且无任何基地**者出局(gdd);或**累计未捕获异常达
  *    `exceptionTickLimit`** 者判负出局(hld §5.2 第一/二/四类的共同后果,docs/rules-v3/rules.md §8)。
  *
- * 条件是「或」的两支:
+ * 条件是「或」的三支:
  * - 「无单位且无基地」是与——部队尚存就仍有翻盘可能——被夺家后靠残兵反夺基地是刻意保留的戏剧空间;
+ * - 「死寂」支:无任何单位、无在产订单、且 `resources` 不足以支付**任何**兵种的造价者出局——哪怕名下还有基地。
+ *   这一支与 §4.2 的「经济死亡」不同:经济死亡说的是没有农民(残兵尚可抢点阻断,不出局),死寂说的是连一个
+ *   单位都不剩。无单位就无从采集(无被动收入),无在产订单就不会有兵凭空出现,资源又买不起最便宜的兵种——
+ *   三条路全断,此人不可能再造兵、占点或阻断任何人,留着他只会让全点位与捷径两条判定空转到 `tickLimit`。
+ *   门槛取规则集里所有兵种造价的最小值,不写死 worker 造价:哪天农民不再是最便宜的兵种,判定自己跟规则集走;
+ *   在产订单已在下单时扣过款,不在「买不起」之列(队列里的兵是已经买了的东西);
  * - 「累计异常达上限」是**独立一支**:它不看在不在场内,判的是脚本自身的失控。
  *
  * **计进 `exceptionTicks` 的只有未捕获异常**(步 0 按轨名分路,见 `step0-dispatch.ts` 头注):
@@ -64,6 +70,10 @@ const SEATS: readonly PlayerIndex[] = [0, 1, 2, 3];
 const eliminateStage: EvaluateStage = (context) => {
   const { ruleset, collector, budget } = context;
   const exceptionTickLimit = budget.exceptionTickLimit;
+  // 死寂支的门槛:规则集里最便宜兵种的造价。每次判定现算——规则集整季不变,这点开销不值得缓存一栏状态。
+  const cheapestUnitCost = Math.min(
+    ...UNIT_TYPES.map((unitType) => ruleset.statsOf(unitType).cost),
+  );
   let state = context.state;
   for (const seat of SEATS) {
     const player = state.players[seat];
@@ -75,7 +85,12 @@ const eliminateStage: EvaluateStage = (context) => {
       exceptionTickLimit !== undefined && player.exceptionTicks >= exceptionTickLimit;
     const hasUnit = state.units.some((unit) => unit.owner === seat);
     const hasBase = state.sites.some((site) => site.kind === "base" && site.owner === seat);
-    if (!caughtByExceptions && (hasUnit || hasBase)) {
+    // 死寂支:无单位、无在产订单(已扣款在途的兵不算)、资源买不起最便宜的兵种——三条复活路径全断。
+    const hasProduction = state.sites.some(
+      (site) => site.owner === seat && site.producing !== null,
+    );
+    const inert = !hasUnit && !hasProduction && player.resources < cheapestUnitCost;
+    if (!caughtByExceptions && (hasUnit || (hasBase && !inert))) {
       continue;
     }
     state = apply(state, ruleset.raw, { kind: "eliminate-player", seat, tick: state.tick });

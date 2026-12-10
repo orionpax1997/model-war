@@ -122,8 +122,8 @@ type CandidateObservers = {
  * 全世界的只读快照（步 0 只建一次），而「只算本座位」的真源是各 tracker 内部的座位比较
  * （`score-source.ts` / `territory-peak.ts` / `resource-curve.ts`，各自都有对应用例）。挑候选
  * 座位那一侧挂只是因为它最省：座位被淘汰后步 0 不再给它的 runner 发快照（`step0-dispatch.ts`），
- * 而常规淘汰的那一刻它已无单位也无基地（`step5-evaluate.ts` 的淘汰条件即此），之后不可能再有
- * 交付、占点或开销——观测到淘汰为止等于观测了整局。例外是异常轨淘汰（`exceptionTickLimit`
+ * 而常规淘汰的那一刻它已无单位（无基地，或资源不足以再造任何兵种且无在产订单的死寂情形；
+ * `step5-evaluate.ts` 的淘汰条件即此），之后不可能再有交付、占点或开销——观测到淘汰为止等于观测了整局。例外是异常轨淘汰（`exceptionTickLimit`
  * 打满）：那时单位还留着，只是收不到 intent 而采不了；这里不追那条边。
  */
 const wrapWithRecorder = (
