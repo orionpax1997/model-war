@@ -1,13 +1,14 @@
 /**
  * 赛季调度器:并发子进程池 + 退出码驱动的异常重跑/剔除(hld §8.1 / §8.3 / §9)
- * + 断点续跑:同 `outputDir` + 同配置再跑,已完成局跳过 spawn。
+ * + 断点续跑:同 `outputDir` 再跑,已完成局跳过 spawn(名册追加新模型同样成立:
+ * 组合身份只依赖四元组内容,未含新模型的局逐字节不变,只补新组合的局)。
  *
  * ── 为什么是「并发池」而不是串行 ────────────────────────────────────────
  *
  * 端到端窄路是串行的(物化 → spawn → 读末行 → 写报告)。这里把那条 `for … await` 换成
  * **信号量池**:并发上限 = `season.concurrency ?? min(cpus().length, 8)`,每局一个
  * `modelwar match <input.json> --root <root>` 子进程,各自写进自己的 `<matchDir>`,互不干扰。
- * 池完成顺序不确定 ⇒ 写盘前**按 `(comboIndex, mapIndex, seedIndex)` 排序**,保证并发度 1 与 N
+ * 池完成顺序不确定 ⇒ 写盘前**按 `(comboId, mapIndex, seedIndex)` 排序**,保证并发度 1 与 N
  * 产出**逐字节相同**的 `report.json`。
  *
  * ── 只认退出码:重跑、剔除、赛季级中止 ──────────────────────────────────
@@ -398,8 +399,8 @@ const runMatchUp = async (
   const { matchDir, inputPath } = matchLocation(outputDir, matchUp);
   const expectedInputBytes = `${JSON.stringify(materializeInput(root, matchUp), null, 2)}\n`;
 
-  // 断点续跑:`season.yaml` 以 `outputDir` pin 住输出目录,同配置再跑一条命令即续跑,
-  // 不新增配置项、不加 CLI 参数。已完成的局不重写 `input.json`(字节本就一致)、不 spawn。
+  // 断点续跑:`season.yaml` 以 `outputDir` pin 住输出目录,同配置(或仅追加名册成员)
+  // 再跑一条命令即续跑,不新增配置项、不加 CLI 参数。已完成的局不重写 `input.json`(字节本就一致)、不 spawn。
   if (isResumable(matchDir, inputPath, expectedInputBytes)) {
     return completedOf(matchDir);
   }
@@ -603,21 +604,24 @@ export const scheduleSeason = async (
     return state.abort.exitCode;
   }
 
-  // ── 确定性重组:按 `(comboIndex, mapIndex, seedIndex)` 升序,与池完成顺序解耦 ──
-  // 这正是 `comboId` / `map` / `seed` 三键的数值形态(`comboId` = `c<comboIndex>`);用数值下标
-  // 而非词法比较,是因为 `c10` 词法上排在 `c2` 之前。
+  // ── 确定性重组:按 `(comboId, mapIndex, seedIndex)` 升序,与池完成顺序解耦 ──
+  // `comboId` 是四元组内容的定长哈希(见 `enumerate.comboIdOf`),词法序即稳定序;且它只依赖
+  // 本组合的四个成员,赛季中途加模型时既有对局的报告位置也不动(新对局按各自哈希插入)。
   const settled = matchUps
     .map((matchUp) => ({ matchUp, outcome: outcomes.get(matchUp) }))
     .filter(
       (entry): entry is { matchUp: MatchUp; outcome: SettledOutcome } =>
         entry.outcome !== undefined,
     )
-    .sort(
-      (left, right) =>
-        left.matchUp.comboIndex - right.matchUp.comboIndex ||
+    .sort((left, right) => {
+      if (left.matchUp.comboId !== right.matchUp.comboId) {
+        return left.matchUp.comboId < right.matchUp.comboId ? -1 : 1;
+      }
+      return (
         left.matchUp.mapIndex - right.matchUp.mapIndex ||
-        left.matchUp.seedIndex - right.matchUp.seedIndex,
-    );
+        left.matchUp.seedIndex - right.matchUp.seedIndex
+      );
+    });
 
   const rankPoints = season.rankPoints ?? DEFAULT_RANK_POINTS;
 

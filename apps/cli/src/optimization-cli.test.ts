@@ -105,7 +105,7 @@ const fixture = (evaluationSeeds: readonly number[], resume = false) => {
   );
   if (resume)
     for (const [index, seed] of evaluationSeeds.entries()) {
-      const directory = join(root, `runs/fixture/matches/c0-arena-s${index}`);
+      const directory = join(root, `runs/fixture/matches/c411b50c0a31f0fd6-arena-s${index}`);
       mkdirSync(directory, { recursive: true });
       const seats = [...roster.slice(index), ...roster.slice(0, index)];
       const input = {
@@ -172,7 +172,7 @@ it.each([
   const result = run(root, "run", ["--config", "season.yaml"]);
   expect(result.status, result.stderr).toBe(1);
   expect(result.stderr).toContain("优化/选拔 seeds 重叠");
-  expect(result.stderr).toContain("c0-arena-s0");
+  expect(result.stderr).toContain("c411b50c0a31f0fd6-arena-s0");
   expect(result.stderr).toContain("masterSeed");
   for (const seed of seeds.filter((seed) => [101, 202, 303].includes(seed)))
     expect(result.stderr).toContain(String(seed));

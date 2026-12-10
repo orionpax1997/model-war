@@ -32,12 +32,13 @@ it(
     const report = JSON.parse(readFileSync(join(root, "runs/season/report.json"), "utf8")) as {
       matches: readonly { inputPath: string; rankings: readonly number[]; reason: string }[];
     };
-    // 1 组合 × 1 图 × 4 种子,目录名 `<comboId>-<map>-s<seedIndex>` 确定。
+    // 1 组合 × 1 图 × 4 种子,目录名 `<comboId>-<map>-s<seedIndex>` 确定;
+    // comboId = "c" + sha256("archive/alpha/r1|archive/beta/r1|archive/delta/r1|archive/gamma/r1") 前 16 位。
     expect(report.matches.map((match) => match.inputPath)).toEqual([
-      "runs/season/matches/c0-open-clash-s0/input.json",
-      "runs/season/matches/c0-open-clash-s1/input.json",
-      "runs/season/matches/c0-open-clash-s2/input.json",
-      "runs/season/matches/c0-open-clash-s3/input.json",
+      "runs/season/matches/c411b50c0a31f0fd6-open-clash-s0/input.json",
+      "runs/season/matches/c411b50c0a31f0fd6-open-clash-s1/input.json",
+      "runs/season/matches/c411b50c0a31f0fd6-open-clash-s2/input.json",
+      "runs/season/matches/c411b50c0a31f0fd6-open-clash-s3/input.json",
     ]);
     for (const match of report.matches) {
       expect(match.rankings).toHaveLength(4);

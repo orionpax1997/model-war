@@ -34,6 +34,15 @@ afterAll(() => {
 
 const MODELS = ["alpha", "beta", "gamma", "delta"] as const;
 
+/**
+ * fixture 四人组合的身份:sha256("archive/alpha/r1|archive/beta/r1|archive/delta/r1|
+ * archive/gamma/r1") 前 16 位(slug 升序基准序列)——钉住 `comboIdOf` 的编码,
+ * 免得各断言里散落着难读的完整目录名。
+ */
+const FIXTURE_COMBO_ID = "c411b50c0a31f0fd6";
+const fixtureMatchId = (seedIndex: number): string =>
+  `${FIXTURE_COMBO_ID}-arena-s${String(seedIndex)}`;
+
 type Fixture = {
   readonly root: string;
   readonly configPath: string;
@@ -52,10 +61,12 @@ const buildFixture = (
     readonly mismatch?: boolean;
     readonly concurrency?: number;
     readonly outputDir?: string;
+    readonly models?: readonly string[];
   } = {},
 ): Fixture => {
+  const models = options.models ?? MODELS;
   const root = mkdtempSync(join(scratch, "root-"));
-  for (const model of MODELS) {
+  for (const model of models) {
     const dir = join(root, "archive", model, "r1");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "script.js"), "function loop(){ return []; }\n");
@@ -85,7 +96,7 @@ const buildFixture = (
     "maps:",
     "  - arena",
     "participants:",
-    ...MODELS.map((model) => `  - archive/${model}/r1`),
+    ...models.map((model) => `  - archive/${model}/r1`),
     "",
   ].join("\n");
   writeFileSync(join(root, "season.yaml"), season);
@@ -309,22 +320,27 @@ it("跑通一整季:退 0,每局物化 input.json(键集恰 5 项)并写出 repo
   expect(report.matchIssues).toHaveLength(0);
   expect(report.validationFailures).toEqual([]);
   expect(report.matches.map((match) => match.inputPath)).toEqual([
-    "runs/fixture/matches/c0-arena-s0/input.json",
-    "runs/fixture/matches/c0-arena-s1/input.json",
-    "runs/fixture/matches/c0-arena-s2/input.json",
-    "runs/fixture/matches/c0-arena-s3/input.json",
+    `runs/fixture/matches/${fixtureMatchId(0)}/input.json`,
+    `runs/fixture/matches/${fixtureMatchId(1)}/input.json`,
+    `runs/fixture/matches/${fixtureMatchId(2)}/input.json`,
+    `runs/fixture/matches/${fixtureMatchId(3)}/input.json`,
   ]);
   expect(report.matches.map((match) => match.matchId)).toEqual([
-    "c0-arena-s0",
-    "c0-arena-s1",
-    "c0-arena-s2",
-    "c0-arena-s3",
+    fixtureMatchId(0),
+    fixtureMatchId(1),
+    fixtureMatchId(2),
+    fixtureMatchId(3),
   ]);
-  expect(report.matches.map((match) => match.comboId)).toEqual(["c0", "c0", "c0", "c0"]);
+  expect(report.matches.map((match) => match.comboId)).toEqual([
+    FIXTURE_COMBO_ID,
+    FIXTURE_COMBO_ID,
+    FIXTURE_COMBO_ID,
+    FIXTURE_COMBO_ID,
+  ]);
   expect(report.matches.map((match) => match.mapIndex)).toEqual([0, 0, 0, 0]);
   expect(report.matches.map((match) => match.seedIndex)).toEqual([0, 1, 2, 3]);
   for (const match of report.matches) {
-    expect(match.comboId).toBe("c0");
+    expect(match.comboId).toBe(FIXTURE_COMBO_ID);
     expect(match.map).toBe("arena");
     expect(match.rankings).toEqual([1, 2, 3, 4]);
     // 名次 [1,2,3,4] 下默认 [3,2,1,0] → 每座位得分就是 rankPoints 本身。
@@ -388,49 +404,51 @@ it("规则版本前置拒绝:任一存档 meta.ruleset 与赛季声明不一致 
   const code = await scheduleSeason({ root, configPath }, { spawnMatch: stub.spawnMatch });
 
   expect(code).toBe(1);
-  expect(stub.attemptsOf("c0-arena-s0")).toBe(0);
+  expect(stub.attemptsOf(fixtureMatchId(0))).toBe(0);
 });
 
 // ── 退出码分流(只认退出码) ────────────────────────────────────────────────
 
 it("退出码 2:首发触发 → 恰好重跑一次,第二次成功则该局入报告、不进问题清单", async () => {
   const { root, configPath } = buildFixture({ concurrency: 1 });
-  const stub = scriptedSpawn((name, attempt) => (name === "c0-arena-s0" && attempt === 1 ? 2 : 0));
+  const stub = scriptedSpawn((name, attempt) =>
+    name === fixtureMatchId(0) && attempt === 1 ? 2 : 0,
+  );
   const code = await scheduleSeason({ root, configPath }, { spawnMatch: stub.spawnMatch });
 
   expect(code).toBe(0);
   const report = readReport(root);
-  expect(stub.attemptsOf("c0-arena-s0")).toBe(2);
+  expect(stub.attemptsOf(fixtureMatchId(0))).toBe(2);
   expect(report.matchIssues).toHaveLength(0);
   expect(report.matches).toHaveLength(4);
   expect(report.matches.map((match) => match.inputPath)).toContain(
-    "runs/fixture/matches/c0-arena-s0/input.json",
+    `runs/fixture/matches/${fixtureMatchId(0)}/input.json`,
   );
 });
 
 it("退出码 2 连续两次 → 入问题清单(engine-crash)、排除出 matches、报告仍含该局", async () => {
   const { root, configPath } = buildFixture({ concurrency: 1 });
-  const stub = scriptedSpawn((name) => (name === "c0-arena-s0" ? 2 : 0));
+  const stub = scriptedSpawn((name) => (name === fixtureMatchId(0) ? 2 : 0));
   const code = await scheduleSeason({ root, configPath }, { spawnMatch: stub.spawnMatch });
 
   expect(code).toBe(0);
   // 只重跑一次:总共两次 spawn,绝不无限重试。
-  expect(stub.attemptsOf("c0-arena-s0")).toBe(2);
+  expect(stub.attemptsOf(fixtureMatchId(0))).toBe(2);
 
   const report = readReport(root);
   expect(report.matches).toHaveLength(3);
   expect(report.matches.map((match) => match.inputPath)).not.toContain(
-    "runs/fixture/matches/c0-arena-s0/input.json",
+    `runs/fixture/matches/${fixtureMatchId(0)}/input.json`,
   );
   expect(report.matchIssues).toHaveLength(1);
   const problem = report.matchIssues[0];
-  expect(problem?.matchId).toBe("c0-arena-s0");
-  expect(problem?.comboId).toBe("c0");
+  expect(problem?.matchId).toBe(fixtureMatchId(0));
+  expect(problem?.comboId).toBe(FIXTURE_COMBO_ID);
   expect(problem?.mapIndex).toBe(0);
   expect(problem?.seedIndex).toBe(0);
   expect(problem?.map).toBe("arena");
   expect(Number.isInteger(problem?.seed)).toBe(true);
-  expect(problem?.inputPath).toBe("runs/fixture/matches/c0-arena-s0/input.json");
+  expect(problem?.inputPath).toBe(`runs/fixture/matches/${fixtureMatchId(0)}/input.json`);
   expect(problem?.reason).toBe("engine-crash");
   expect(problem?.exitCode).toBe(2);
   expect(problem?.rerunCount).toBe(1);
@@ -443,26 +461,30 @@ it("退出码 2 连续两次 → 入问题清单(engine-crash)、排除出 match
 
 it("退出码 3 连续两次 → 入问题清单(nondeterministic-timeout)、排除出 matches", async () => {
   const { root, configPath } = buildFixture({ concurrency: 1 });
-  const stub = scriptedSpawn((name) => (name === "c0-arena-s1" ? 3 : 0));
+  const stub = scriptedSpawn((name) => (name === fixtureMatchId(1) ? 3 : 0));
   const code = await scheduleSeason({ root, configPath }, { spawnMatch: stub.spawnMatch });
 
   expect(code).toBe(0);
-  expect(stub.attemptsOf("c0-arena-s1")).toBe(2);
+  expect(stub.attemptsOf(fixtureMatchId(1))).toBe(2);
   const report = readReport(root);
   expect(report.matches).toHaveLength(3);
   expect(report.matchIssues).toHaveLength(1);
   expect(report.matchIssues[0]?.reason).toBe("nondeterministic-timeout");
   expect(report.matchIssues[0]?.exitCode).toBe(3);
-  expect(report.matchIssues[0]?.inputPath).toBe("runs/fixture/matches/c0-arena-s1/input.json");
+  expect(report.matchIssues[0]?.inputPath).toBe(
+    `runs/fixture/matches/${fixtureMatchId(1)}/input.json`,
+  );
 });
 
 it("退出码 3 首发、重跑成功 → 该局入报告、问题清单空", async () => {
   const { root, configPath } = buildFixture({ concurrency: 1 });
-  const stub = scriptedSpawn((name, attempt) => (name === "c0-arena-s2" && attempt === 1 ? 3 : 0));
+  const stub = scriptedSpawn((name, attempt) =>
+    name === fixtureMatchId(2) && attempt === 1 ? 3 : 0,
+  );
   const code = await scheduleSeason({ root, configPath }, { spawnMatch: stub.spawnMatch });
 
   expect(code).toBe(0);
-  expect(stub.attemptsOf("c0-arena-s2")).toBe(2);
+  expect(stub.attemptsOf(fixtureMatchId(2))).toBe(2);
   expect(readReport(root).matchIssues).toHaveLength(0);
 });
 
@@ -473,11 +495,11 @@ it("退出码 1 / 4 → 赛季级中止并按该码返回(不静默剔除、不�
   ] as const) {
     const { root, configPath } = buildFixture({ concurrency: 1 });
     // 第一局即踩中中止码;后面的局不该再被 spawn(整体中止)。
-    const stub = scriptedSpawn((name) => (name === "c0-arena-s0" ? abortCode : 0));
+    const stub = scriptedSpawn((name) => (name === fixtureMatchId(0) ? abortCode : 0));
     const code = await scheduleSeason({ root, configPath }, { spawnMatch: stub.spawnMatch });
     expect(code, `子进程退 ${abortCode}`).toBe(expected);
     // 中止码不重跑:只调了一次。
-    expect(stub.attemptsOf("c0-arena-s0")).toBe(1);
+    expect(stub.attemptsOf(fixtureMatchId(0))).toBe(1);
   }
 });
 
@@ -487,7 +509,7 @@ it("被信号杀(null)或未知退出码 → 赛季级中止(不静默丢弃、�
     const stub = scriptedSpawn(() => abortCode);
     const code = await scheduleSeason({ root, configPath }, { spawnMatch: stub.spawnMatch });
     expect(code, `子进程回 ${String(abortCode)}`).toBe(1);
-    expect(stub.attemptsOf("c0-arena-s0")).toBe(1);
+    expect(stub.attemptsOf(fixtureMatchId(0))).toBe(1);
   }
 });
 
@@ -531,7 +553,7 @@ it("码 0 的 memory-pressure 披露:入问题清单(excludedFromRanking=false)�
   const deps: SeasonSchedulerDeps = {
     spawnMatch: async (inputPath) => {
       const result = await base.spawnMatch(inputPath);
-      if (basename(dirname(inputPath)) === "c0-arena-s1") {
+      if (basename(dirname(inputPath)) === fixtureMatchId(1)) {
         writeObservations(inputPath, ["wall-clock-soft", "memory-pressure"]);
       }
       return result;
@@ -542,17 +564,17 @@ it("码 0 的 memory-pressure 披露:入问题清单(excludedFromRanking=false)�
 
   const report = readReport(root);
   // 该局仍是正常结果:留在 matches(因而不被剔除)、排名分母不变。
-  expect(report.matches.map((match) => match.matchId)).toContain("c0-arena-s1");
+  expect(report.matches.map((match) => match.matchId)).toContain(fixtureMatchId(1));
   expect(report.standings.every((entry) => entry.countedMatches === 4)).toBe(true);
 
   expect(report.matchIssues).toHaveLength(1);
   const issue = report.matchIssues[0];
-  expect(issue?.matchId).toBe("c0-arena-s1");
+  expect(issue?.matchId).toBe(fixtureMatchId(1));
   expect(issue?.reason).toBe("memory-pressure");
   expect(issue?.exitCode).toBe(0);
   expect(issue?.rerunCount).toBe(0);
   expect(issue?.excludedFromRanking).toBe(false);
-  expect(issue?.inputPath).toBe("runs/fixture/matches/c0-arena-s1/input.json");
+  expect(issue?.inputPath).toBe(`runs/fixture/matches/${fixtureMatchId(1)}/input.json`);
 });
 
 it("码 0 只有 wall-clock-soft 观测时不产生问题条目(只披露内存)", async () => {
@@ -561,7 +583,7 @@ it("码 0 只有 wall-clock-soft 观测时不产生问题条目(只披露内存)
   const deps: SeasonSchedulerDeps = {
     spawnMatch: async (inputPath) => {
       const result = await base.spawnMatch(inputPath);
-      if (basename(dirname(inputPath)) === "c0-arena-s2") {
+      if (basename(dirname(inputPath)) === fixtureMatchId(2)) {
         writeObservations(inputPath, ["wall-clock-soft"]);
       }
       return result;
@@ -661,20 +683,22 @@ it("篡改某局 input.json(模拟配置变更)→ 仅该局重跑,其余跳过"
   expect(firstReport.matches).toHaveLength(4);
 
   // 篡改一局的输入字节:与本次物化逐字节比较必不等,该局须重跑。
-  const tampered = join(root, "runs/fixture/matches/c0-arena-s1/input.json");
+  const tampered = join(root, `runs/fixture/matches/${fixtureMatchId(1)}/input.json`);
   writeFileSync(tampered, `${readFileSync(tampered, "utf8")} `);
 
   // 新回放用另一终局原因:该局报告条目须来自新回放,不只是 spawn 次数对。
   const counts = await resumeWithCounting(root, configPath, "victory");
-  expect(counts.get("c0-arena-s1")).toBe(1);
+  expect(counts.get(fixtureMatchId(1))).toBe(1);
   expect(counts.size).toBe(1);
 
   const report = readReport(root);
   expect(report.matches).toHaveLength(4);
-  expect(report.matches.find((match) => match.matchId === "c0-arena-s1")?.reason).toBe("victory");
+  expect(report.matches.find((match) => match.matchId === fixtureMatchId(1))?.reason).toBe(
+    "victory",
+  );
   expect(
     report.matches
-      .filter((match) => match.matchId !== "c0-arena-s1")
+      .filter((match) => match.matchId !== fixtureMatchId(1))
       .every((match) => match.reason === "timeout"),
   ).toBe(true);
 });
@@ -685,14 +709,14 @@ it("截断某局回放(模拟中断半截)→ 仅该局重跑", async () => {
   expect(firstReport.matches).toHaveLength(4);
 
   // 只留 meta 行:末行不是 result,该局须重跑。
-  const truncated = join(root, "runs/fixture/matches/c0-arena-s2/replay.jsonl");
+  const truncated = join(root, `runs/fixture/matches/${fixtureMatchId(2)}/replay.jsonl`);
   writeFileSync(
     truncated,
     `${JSON.stringify({ type: "meta", schemaVersion: 1, ruleset: RULESET_VERSION })}\n`,
   );
 
   const counts = await resumeWithCounting(root, configPath);
-  expect(counts.get("c0-arena-s2")).toBe(1);
+  expect(counts.get(fixtureMatchId(2))).toBe(1);
   expect(counts.size).toBe(1);
   expect(readReport(root).matches).toHaveLength(4);
 });
@@ -703,7 +727,7 @@ it("续跑跳过的 memory-pressure 局,披露仍从观测文件读出", async (
   const firstDeps: SeasonSchedulerDeps = {
     spawnMatch: async (inputPath) => {
       const result = await base.spawnMatch(inputPath);
-      if (basename(dirname(inputPath)) === "c0-arena-s1") {
+      if (basename(dirname(inputPath)) === fixtureMatchId(1)) {
         writeObservations(inputPath, ["wall-clock-soft", "memory-pressure"]);
       }
       return result;
@@ -717,7 +741,7 @@ it("续跑跳过的 memory-pressure 局,披露仍从观测文件读出", async (
   expect([...counts.values()]).toEqual([]);
 
   const report = readReport(root);
-  expect(report.matches.map((match) => match.matchId)).toContain("c0-arena-s1");
+  expect(report.matches.map((match) => match.matchId)).toContain(fixtureMatchId(1));
   expect(report.standings.every((entry) => entry.countedMatches === 4)).toBe(true);
   expect(report.matchIssues).toHaveLength(1);
   expect(report.matchIssues[0]?.reason).toBe("memory-pressure");
@@ -731,7 +755,7 @@ it("跨配置旧回放不混进新赛季:改配置后崩溃残留旧 result,同�
   const baseA = scriptedSpawn(() => 0);
   await runSeasonGreen(root, configPath, async (inputPath) => {
     const result = await baseA.spawnMatch(inputPath);
-    if (basename(dirname(inputPath)) === "c0-arena-s0") {
+    if (basename(dirname(inputPath)) === fixtureMatchId(0)) {
       writeObservations(inputPath, ["memory-pressure"]);
     }
     return result;
@@ -741,7 +765,7 @@ it("跨配置旧回放不混进新赛季:改配置后崩溃残留旧 result,同�
   appendFileSync(join(root, "archive/alpha/r1/script.js"), "// tweak\n");
 
   // 配置 B 首跑:s0 码 2 两次进问题清单;崩溃的子进程写不出合法回放,只剩 A 的旧 result。
-  const planB = scriptedSpawn((name) => (name === "c0-arena-s0" ? 2 : 0));
+  const planB = scriptedSpawn((name) => (name === fixtureMatchId(0) ? 2 : 0));
   const bCode = await scheduleSeason({ root, configPath }, { spawnMatch: planB.spawnMatch });
   expect(bCode).toBe(0);
   const bReport = readReport(root);
@@ -750,14 +774,81 @@ it("跨配置旧回放不混进新赛季:改配置后崩溃残留旧 result,同�
 
   // 配置 B 再跑:s0 必须被 spawn(A 的旧 result 不可复用);新回放用 victory 证新鲜。
   const counts = await resumeWithCounting(root, configPath, "victory");
-  expect(counts.get("c0-arena-s0")).toBe(1);
+  expect(counts.get(fixtureMatchId(0))).toBe(1);
   expect(counts.size).toBe(1);
 
   const report = readReport(root);
   expect(report.matches).toHaveLength(4);
-  expect(report.matches.find((match) => match.matchId === "c0-arena-s0")?.reason).toBe("victory");
+  expect(report.matches.find((match) => match.matchId === fixtureMatchId(0))?.reason).toBe(
+    "victory",
+  );
   // A 的旧披露未泄漏进 B 的赛季:B 的成功局无观测,问题清单须为空。
   expect(report.matchIssues).toHaveLength(0);
+});
+
+it("赛季中途加模型(名册插入排最前的 slug)只补跑新组合:既有局 0 spawn", async () => {
+  const { root, configPath } = buildFixture({ concurrency: 2 });
+  const firstReport = await runSeasonGreen(root, configPath);
+  expect(firstReport.matches).toHaveLength(4);
+
+  // 新增模型 `aaa`:slug 排在全名册最前——旧枚举序号口径下这会让全部既有组合移位;
+  // 内容哈希口径下既有组合的身份/种子/目录不变,续跑应只补含 `aaa` 的 C(4,3)×4=16 局。
+  const dir = join(root, "archive", "aaa", "r1");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "script.js"), "function loop(){ return []; }\n");
+  writeFileSync(
+    join(dir, "meta.json"),
+    `${JSON.stringify(
+      {
+        model: "aaa",
+        modelVersion: "snapshot-1",
+        generatedAt: "2026-01-01T00:00:00Z",
+        protocolRounds: 1,
+        prompts: ["prompt aaa"],
+        generationLog: [`generated aaa`],
+        ruleset: RULESET_VERSION,
+        validation: { passed: true, errors: [] },
+        tscVersion: "7.0.2",
+        scriptSha256: "a".repeat(64),
+        sandboxRuntimeHash: "b".repeat(64),
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  writeFileSync(
+    join(root, "season.yaml"),
+    [
+      'masterSeed: "seed-1"',
+      `ruleset: ${RULESET_VERSION}`,
+      "seeds: 4",
+      "outputDir: runs/fixture",
+      "concurrency: 2",
+      "maps:",
+      "  - arena",
+      "participants:",
+      "  - archive/aaa/r1",
+      ...MODELS.map((model) => `  - archive/${model}/r1`),
+      "",
+    ].join("\n"),
+  );
+
+  const counts = await resumeWithCounting(root, configPath);
+  expect(counts.size).toBe(16);
+  expect([...counts.values()]).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+  for (const oldMatch of firstReport.matches) {
+    expect(counts.has(oldMatch.matchId)).toBe(false);
+  }
+
+  const report = readReport(root);
+  expect(report.matches).toHaveLength(20);
+  expect(new Set(report.matches.map((match) => match.comboId)).size).toBe(5);
+  for (const oldMatch of firstReport.matches) {
+    expect(report.matches.some((match) => match.matchId === oldMatch.matchId)).toBe(true);
+  }
+  expect(report.matches.filter((match) => match.seats.includes("archive/aaa/r1"))).toHaveLength(16);
+  expect(report.standings).toHaveLength(5);
+  expect(report.standings.every((entry) => entry.countedMatches === 16)).toBe(true);
 });
 
 const addOptimizationMeta = (root: string, model = "alpha"): void => {
