@@ -192,6 +192,7 @@ const stateOf = ({ units, sites, resources }: StateParts): GameState => ({
   firstContactTick: 0,
   economyDeadAtTick: [null, null, null, null],
   truncatedAtTick: [null, null, null, null],
+  captureTracks: [],
 });
 
 /** 一条不变量违规。规则 id 给断言认,细节给人读。 */

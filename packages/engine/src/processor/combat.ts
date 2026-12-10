@@ -30,7 +30,7 @@
  */
 
 import type { RulesetView } from "../ruleset-loader/index.js";
-import type { PlayerIndex, Site, Unit } from "../world/state.js";
+import type { PlayerIndex, Site, Unit, UnitType } from "../world/state.js";
 import type { Intent } from "./intents.js";
 import { attackVerdict, unitById } from "./intent-verdicts.js";
 
@@ -55,10 +55,17 @@ export type AttackView = {
 /**
  * 一条候选「伤害条」。它**不是** `Change`:伤害先算、后扣,扣血那一步才落成 `set-unit-hp`。
  * 把它做成 `Change` 就等于把「算」与「扣」合成一步,同时性从这里漏掉。
+ *
+ * `attacker*` 三栏是**归因事实**:步 3 据此在目标死亡时报 `killer*`。它们随伤害条
+ * 一起算出(攻击者对象当时就在手边),不在扣血那一趟回查——回查时的状态已经是
+ * 半结算的,归因会读到别人的中间态。
  */
 export type AttackDamage = {
   readonly targetId: number;
   readonly damage: number;
+  readonly attackerId: number;
+  readonly attackerSeat: PlayerIndex;
+  readonly attackerType: UnitType;
 };
 
 /**
@@ -93,5 +100,11 @@ export const runAttack = (
   if (attacker === undefined) {
     return null;
   }
-  return { targetId: intent.targetId, damage: ruleset.statsOf(attacker.type).damage };
+  return {
+    targetId: intent.targetId,
+    damage: ruleset.statsOf(attacker.type).damage,
+    attackerId: attacker.id,
+    attackerSeat: attacker.owner,
+    attackerType: attacker.type,
+  };
 };

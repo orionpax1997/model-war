@@ -138,18 +138,27 @@ const writeReplay = (
   return path;
 };
 
-const capture = async (args: readonly string[]): Promise<{ code: number; stderr: string }> => {
+const capture = async (
+  args: readonly string[],
+): Promise<{ code: number; stderr: string; stdout: string }> => {
   const chunks: string[] = [];
+  const outChunks: string[] = [];
   const original = process.stderr.write.bind(process.stderr);
+  const originalOut = process.stdout.write.bind(process.stdout);
   process.stderr.write = ((chunk: string | Uint8Array) => {
     chunks.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
     return true;
   }) as typeof process.stderr.write;
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    outChunks.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+    return true;
+  }) as typeof process.stdout.write;
   try {
     const code = await renderWatchVideo(args);
-    return { code, stderr: chunks.join("") };
+    return { code, stderr: chunks.join(""), stdout: outChunks.join("") };
   } finally {
     process.stderr.write = original;
+    process.stdout.write = originalOut;
   }
 };
 
@@ -275,6 +284,76 @@ it("--record 读不出或形状不对:退出码 1,不出一支「只是没有小
   expect(wrongBatch.code).toBe(1);
   expect(wrongBatch.stderr).toContain("战绩里没有");
 });
+
+it.skipIf(!hasFfmpeg)(
+  "--match-id:与 mp4 同名同目录另落比赛上下文包,且战绩只数本场之前",
+  { timeout: 900_000 },
+  async () => {
+    const replay = writeReplay("ctx.jsonl");
+    const reportPath = join(scratch, "ctx-report.json");
+    const seatRefs = ["alpha", "beta", "gamma", "delta"].map((slug) => `archive/${slug}/r1`);
+    const oneMatch = (matchId: string, rankings: readonly number[], scores: readonly number[]) => ({
+      matchId,
+      map: "fortress-core",
+      seats: seatRefs,
+      rankings: [...rankings],
+      perMatchScores: [...scores],
+    });
+    writeFileSync(
+      reportPath,
+      JSON.stringify({
+        matches: [
+          oneMatch("m0", [1, 2, 3, 4], [3, 2, 1, 0]),
+          oneMatch("m-target", [4, 3, 2, 1], [0, 1, 2, 3]),
+          oneMatch("m-after", [1, 2, 3, 4], [3, 2, 1, 0]),
+        ],
+        strength: {
+          entries: ["alpha", "beta", "gamma", "delta"].map((slug, at) => ({
+            player: `archive/${slug}/r1`,
+            rank: at + 1,
+          })),
+        },
+      }),
+    );
+    const output = join(scratch, "ctx.mp4");
+    const outcome = await capture([
+      replay,
+      "-o",
+      output,
+      "--mode",
+      "skip",
+      "--speed",
+      "1",
+      "--record",
+      reportPath,
+      "--match-id",
+      "m-target",
+    ]);
+    expect(outcome.code).toBe(0);
+    expect(outcome.stdout).toContain("比赛上下文");
+    const contextPath = join(scratch, "ctx.match-context.json");
+    expect(existsSync(contextPath)).toBe(true);
+    const context = JSON.parse(readFileSync(contextPath, "utf8")) as {
+      matchId: string;
+      beforeScope: string;
+      players: readonly {
+        seat: number;
+        model: string;
+        base?: { x: number; y: number };
+        before: { played: number; wins: number; seasonRank: number };
+      }[];
+    };
+    expect(context.matchId).toBe("m-target");
+    expect(context.beforeScope).toBe("report-order");
+    expect(context.players).toHaveLength(4);
+    // 本场之前只有 m0 一局:m-after 的胜场不进赛前战绩(alpha 在 m0 第 1、m-after 第 1,若整季口径会是 2 胜)。
+    expect(context.players[0]).toMatchObject({
+      model: "alpha",
+      before: { played: 1, wins: 1, seasonRank: 1 },
+    });
+    expect(context.players[0]!.base).toBeDefined();
+  },
+);
 
 it("地图对不上:退出码 1 并点名 mapHash(不降级出一支没有地形的片子)", async () => {
   const replay = writeReplay("nomap.jsonl", { mapHash: "0".repeat(64) });

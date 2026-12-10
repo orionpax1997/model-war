@@ -132,6 +132,7 @@ const makeState = (parts: {
   // 四席都还没发过 `economy-dead`(gdd §3.1 的事件闩,与 `firstContactTick` 同性质、不进 `Snapshot`)。
   economyDeadAtTick: [null, null, null, null],
   truncatedAtTick: [null, null, null, null],
+  captureTracks: [],
   // null:让本文件那条多 tick 构造自己触发 first-contact,而不是被夹具预先抹掉。
   firstContactTick: null,
 });
@@ -188,6 +189,7 @@ it("正向钉:对象键书写顺序不同 → 哈希**逐字相同**(键那半�
     eliminatedAtTick: ordered.eliminatedAtTick,
     economyDeadAtTick: ordered.economyDeadAtTick,
     truncatedAtTick: ordered.truncatedAtTick,
+    captureTracks: ordered.captureTracks,
     outcome: ordered.outcome,
     nextId: ordered.nextId,
     sites: ordered.sites.map((site) => ({
@@ -340,9 +342,42 @@ it("同一构造跑两次 → 事件流逐项相同(种类、顺序、主体数�
   const first = runRich(3);
   const second = runRich(3);
   expect(second.events).toEqual(first.events);
-  expect(first.events[0]).toContainEqual({ kind: "site-captured", subjectId: 3 });
-  expect(first.events[0]).toContainEqual({ kind: "site-captured", subjectId: 7 });
-  expect(first.events[0]).toContainEqual({ kind: "unit-destroyed", subjectId: 5 });
+  // 两处易主的归因(夹具轨道中段起测,耗时为 1):点位 3 由 1 号农民占、点位 7 由 2 号农民占。
+  const capture3 = {
+    kind: "site-captured",
+    subjectId: 3,
+    siteId: 3,
+    siteKind: "base",
+    x: 2,
+    y: 2,
+    fromSeat: 1,
+    toSeat: 0,
+    capturerUnitIds: [1],
+    capturerUnitTypes: ["worker"],
+    captureDurationTicks: 1,
+  };
+  const capture7 = {
+    kind: "site-captured",
+    subjectId: 7,
+    siteId: 7,
+    siteKind: "base",
+    x: 5,
+    y: 5,
+    fromSeat: 1,
+    toSeat: 0,
+    capturerUnitIds: [2],
+    capturerUnitTypes: ["worker"],
+    captureDurationTicks: 1,
+  };
+  expect(first.events[0]).toContainEqual(capture3);
+  expect(first.events[0]).toContainEqual(capture7);
+  expect(first.events[0]).toContainEqual({
+    kind: "unit-destroyed",
+    subjectId: 5,
+    killerUnitId: 3,
+    killerSeat: 0,
+    killerUnitType: "melee",
+  });
   expect(first.events[0]).toContainEqual({ kind: "player-eliminated", subjectId: 1 });
 });
 
@@ -354,10 +389,8 @@ it("两处易主同 tick → 事件按点位数值 id 升序(回归护栏;它区
   // 真正能区分两者的用例在收集器那一层(见下一条直接登记)。这里如实标注,不假装它证明了更多。
   const { events } = runRich(1);
   const captures = (events[0] ?? []).filter((event) => event.kind === "site-captured");
-  expect(captures).toEqual([
-    { kind: "site-captured", subjectId: 3 },
-    { kind: "site-captured", subjectId: 7 },
-  ]);
+  // 只钉定序(主体升序):归因字段的内容在上一条用例里逐字钉过,这里不重复第二份值。
+  expect(captures.map((event) => event.subjectId)).toEqual([3, 7]);
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════

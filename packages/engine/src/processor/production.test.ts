@@ -141,6 +141,7 @@ const makeState = (
   // 四席都没有「economy-dead 事件已发」的记录;若有用例需要，单独传。
   economyDeadAtTick: [null, null, null, null],
   truncatedAtTick: [null, null, null, null],
+  captureTracks: [],
 });
 
 /**
@@ -388,7 +389,22 @@ it("基地易主:队列取消,并把订单兵种的全额造价退给原主(不�
   // 座位 0 丢了基地但部队尚存 → 没有被顺手判出局(淘汰条件要「同时」)。
   expect(result.state.players[0]!.alive).toBe(true);
   // 「易主退款改成不退」的反例:座位 0 仍是 10 → 上一条红。
-  expect(result.events).toEqual([{ kind: "site-captured", subjectId: 5 }]);
+  // 归因一次带出(夹具轨道中段起测,耗时为 1,同 capture.test 的说明)。
+  expect(result.events).toEqual([
+    {
+      kind: "site-captured",
+      subjectId: 5,
+      siteId: 5,
+      siteKind: "base",
+      x: 2,
+      y: 2,
+      fromSeat: 0,
+      toSeat: 1,
+      capturerUnitIds: [1],
+      capturerUnitTypes: ["worker"],
+      captureDurationTicks: 1,
+    },
+  ]);
 });
 
 it("易主取消后不会替原主在别人家的基地里出个兵(队列已随易主取消)", () => {

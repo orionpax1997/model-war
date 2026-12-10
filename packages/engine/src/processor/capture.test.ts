@@ -106,6 +106,7 @@ const makeState = (units: readonly Unit[], sites: readonly Site[], tick = 0): Ga
   firstContactTick: null,
   economyDeadAtTick: [null, null, null, null],
   truncatedAtTick: [null, null, null, null],
+  captureTracks: [],
 });
 
 const SINK = { write: () => {} };
@@ -233,7 +234,23 @@ it("达阈值:所有权易主、整条轨道清零,site-captured 在易主那一
   // 清整条轨道:进度归 0、进度属主清成 -1(不是「进度 0 但属主还在」的半截状态)。
   expect(captured.progress).toBe(0);
   expect(captured.progressOwner).toBe(-1);
-  expect(result.events).toEqual([{ kind: "site-captured", subjectId: 11 }]);
+  // 归因一次带出:点位种类/坐标、易主前后、完成 tick 的驱动者。耗时 1 是夹具的直接摆位
+  // (轨道中段起测、`captureTracks` 无起始记录)——完整未中断轨道的耗时见下面「累积到几时算达」与专门用例。
+  expect(result.events).toEqual([
+    {
+      kind: "site-captured",
+      subjectId: 11,
+      siteId: 11,
+      siteKind: "base",
+      x: 1,
+      y: 1,
+      fromSeat: 0,
+      toSeat: 1,
+      capturerUnitIds: [1],
+      capturerUnitTypes: ["worker"],
+      captureDurationTicks: 1,
+    },
+  ]);
 });
 
 it("未达阈值:不发 site-captured,属主不动", () => {
@@ -257,7 +274,22 @@ it("累积到几时算达:驻留第 N tick 进度恰好 N,第 captureTicks tick 
   const captured = step(state, [[], [], [], []], ruleset3);
   expect(captured.state.sites[0]!.owner).toBe(1);
   expect(captured.state.sites[0]!.progress).toBe(0);
-  expect(captured.events).toEqual([{ kind: "site-captured", subjectId: 12 }]);
+  // 连续推进 3 tick 易主:轨道从第一次推进起算,耗时恰好是驻留的 3 个 tick。
+  expect(captured.events).toEqual([
+    {
+      kind: "site-captured",
+      subjectId: 12,
+      siteId: 12,
+      siteKind: "base",
+      x: 2,
+      y: 2,
+      fromSeat: -1,
+      toSeat: 1,
+      capturerUnitIds: [1],
+      capturerUnitTypes: ["worker"],
+      captureDurationTicks: 3,
+    },
+  ]);
 });
 
 it("推进速率取驱动者兵种的速度:骑兵是其余兵种的两倍,其余三个兵种同一序列", () => {
@@ -345,7 +377,68 @@ it("同 tick 多个点位易主:事件按点位 id 升序(与状态的升序一�
   const result = step(makeState([a, b], [low, high]), [[], [], [], []]);
   // 「遍历序不是 id 升序」的反例:两条事件的 subjectId 会颠倒。
   expect(result.events).toEqual([
-    { kind: "site-captured", subjectId: 4 },
-    { kind: "site-captured", subjectId: 9 },
+    {
+      kind: "site-captured",
+      subjectId: 4,
+      siteId: 4,
+      siteKind: "base",
+      x: 1,
+      y: 1,
+      fromSeat: -1,
+      toSeat: 1,
+      capturerUnitIds: [1],
+      capturerUnitTypes: ["worker"],
+      captureDurationTicks: 1,
+    },
+    {
+      kind: "site-captured",
+      subjectId: 9,
+      siteId: 9,
+      siteKind: "base",
+      x: 3,
+      y: 3,
+      fromSeat: -1,
+      toSeat: 1,
+      capturerUnitIds: [2],
+      capturerUnitTypes: ["worker"],
+      captureDurationTicks: 1,
+    },
   ]);
+});
+
+it("占领耗时是墙钟:驱动者中途离开一段 tick 再回来,离开的时间计入耗时", () => {
+  // captureTicks 换成 3:tick0 推 1、tick1 无人(进度保留)、tick2 推 2、tick3 推 3 易主。
+  // 「耗时 = 累计推进 tick 数(3)」的反例会红:口径是墙钟 4(含中断那个 tick)。
+  const ruleset3 = loadRuleset({ ...RULESET, captureTicks: 3 });
+  const driver = unit(1, 1, "worker", 2, 2);
+  let state = makeState([driver], [base(17, 2, 2, -1)]);
+  state = step(state, [[], [], [], []], ruleset3).state;
+  expect(state.sites[0]!.progress).toBe(1);
+  state = { ...state, units: [] };
+  state = step(state, [[], [], [], []], ruleset3).state;
+  expect(state.sites[0]!.progress).toBe(1);
+  expect(state.sites[0]!.progressOwner).toBe(1);
+  state = { ...state, units: [driver] };
+  state = step(state, [[], [], [], []], ruleset3).state;
+  const captured = step(state, [[], [], [], []], ruleset3);
+  const event = captured.events.find((item) => item.kind === "site-captured");
+  expect(event?.captureDurationTicks).toBe(4);
+  expect(event?.capturerUnitIds).toEqual([1]);
+});
+
+it("占领耗时随转轨重新起算:另一方接手后当 tick 完成,耗时是新轨道的 1 而不是从旧轨道起算", () => {
+  // captureTicks 2:座位 1 的农民推 1 进度后离场;座位 2 的骑兵接手(speed 2)
+  // 转轨重计、进度直接到阈值易主。「耗时从第一条轨道起算(2)」的反例会红。
+  const ruleset2 = loadRuleset({ ...RULESET, captureTicks: 2 });
+  let state = makeState([unit(1, 1, "worker", 2, 2)], [base(18, 2, 2, -1)]);
+  state = step(state, [[], [], [], []], ruleset2).state;
+  expect(state.sites[0]!.progress).toBe(1);
+  state = { ...state, units: [unit(2, 2, "cavalry", 2, 2)] };
+  const captured = step(state, [[], [], [], []], ruleset2);
+  const event = captured.events.find((item) => item.kind === "site-captured");
+  expect(event?.fromSeat).toBe(-1);
+  expect(event?.toSeat).toBe(2);
+  expect(event?.capturerUnitIds).toEqual([2]);
+  expect(event?.capturerUnitTypes).toEqual(["cavalry"]);
+  expect(event?.captureDurationTicks).toBe(1);
 });

@@ -7,7 +7,7 @@
 
 import { expect, it } from "vitest";
 
-import type { ReplayTickLine } from "@model-war/replay";
+import type { ReplayEvent, ReplayTickLine } from "@model-war/replay";
 
 import type { SeatView } from "./replay-frame.js";
 import { renderManifestOf } from "./manifest.js";
@@ -20,7 +20,7 @@ const SEATS: readonly SeatView[] = [
 
 const tick = (
   at: number,
-  options: { resources?: number; event?: string } = {},
+  options: { resources?: number; event?: ReplayEvent } = {},
 ): ReplayTickLine => ({
   type: "tick",
   tick: at,
@@ -33,12 +33,16 @@ const tick = (
     { id: 59, owner: 1, type: "worker", x: 2, y: 2, hp: 2, carrying: 0 },
   ],
   sites: [],
-  events: options.event === undefined ? [] : [{ kind: "unit-destroyed" as const, subjectId: 44 }],
+  events: options.event === undefined ? [] : [options.event],
   stateHash: "c".repeat(64),
 });
 
 it("每帧带齐后一段要的六项事实,且键名稳定", () => {
-  const frames = framesOf([tick(0), tick(1, { event: "unit-destroyed" })], "even", 1);
+  const frames = framesOf(
+    [tick(0), tick(1, { event: { kind: "unit-destroyed", subjectId: 44 } })],
+    "even",
+    1,
+  );
   const manifest = renderManifestOf({
     replay: "runs/x/replay.jsonl",
     map: "fortress-core.json",
@@ -83,8 +87,12 @@ it("开场帧带 stage=opening:第二段不能把亮相当第 0 回合战况", (
   expect(manifest.manifest[OPENING_FRAMES]?.timeSec).toBeCloseTo(OPENING_FRAMES / FPS, 6);
 });
 
-it("事件只有 kind + subjectId:不在这里编属主(属主要回查相邻 tick)", () => {
-  const frames = framesOf([tick(0, { event: "unit-destroyed" })], "even", 1);
+it("无归因栏的旧事件原样透传:仍只有 kind + subjectId(向后兼容)", () => {
+  const frames = framesOf(
+    [tick(0, { event: { kind: "unit-destroyed", subjectId: 44 } })],
+    "even",
+    1,
+  );
   const manifest = renderManifestOf({
     replay: "r",
     map: "m",
@@ -95,6 +103,44 @@ it("事件只有 kind + subjectId:不在这里编属主(属主要回查相邻 ti
   });
   const [first] = manifest.manifest;
   expect(Object.keys(first!.events[0]!).sort()).toEqual(["kind", "subjectId"]);
+});
+
+it("带归因栏的事件原样透传:不裁剪、不补造(killer 三栏逐字进帧表)", () => {
+  const attributed: ReplayEvent = {
+    kind: "unit-destroyed",
+    subjectId: 44,
+    killerUnitId: 59,
+    killerSeat: 1,
+    killerUnitType: "ranged",
+  };
+  const captured: ReplayEvent = {
+    kind: "site-captured",
+    subjectId: 7,
+    siteId: 7,
+    siteKind: "resource",
+    x: 3,
+    y: 4,
+    fromSeat: -1,
+    toSeat: 0,
+    capturerUnitIds: [44],
+    capturerUnitTypes: ["cavalry"],
+    captureDurationTicks: 6,
+  };
+  const frames = framesOf(
+    [tick(0, { event: attributed }), tick(1, { event: captured })],
+    "even",
+    1,
+  );
+  const manifest = renderManifestOf({
+    replay: "r",
+    map: "m",
+    mapHash: "h",
+    mode: "even",
+    frames,
+    seats: SEATS,
+  });
+  expect(manifest.manifest[0]!.events).toEqual([attributed]);
+  expect(manifest.manifest[1]!.events).toEqual([captured]);
 });
 
 it("result 进帧表:结算段在成片尾部,第二段不许重新爬回放", () => {

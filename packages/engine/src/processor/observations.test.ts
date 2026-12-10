@@ -89,6 +89,7 @@ const makeState = (): GameState => ({
   firstContactTick: null,
   economyDeadAtTick: [null, null, null, null],
   truncatedAtTick: [null, null, null, null],
+  captureTracks: [],
 });
 
 const SINK = { write: () => {} };

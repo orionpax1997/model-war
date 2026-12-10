@@ -188,3 +188,13 @@ export { loadRenderRules, RulesetLookupError, type RenderRules } from "./rules.j
 export { attachRecordsOf, RecordFormatError, recordKeyOf, recordLinesOf } from "./record.js";
 
 export { renderWatchVideo, USAGE } from "./render.js";
+
+export { clashesOf, CLASH_RADIUS, type ClashManifest, type ClashSeatLosses } from "./clash.js";
+
+export {
+  matchContextOf,
+  RECENT_N,
+  type MatchContext,
+  type MatchContextBefore,
+  type MatchContextPlayer,
+} from "./match-context.js";

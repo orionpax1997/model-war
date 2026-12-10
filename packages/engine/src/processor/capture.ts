@@ -104,6 +104,8 @@ export const captureChangeOf = (
       progress: 0,
       previousOwner: site.owner,
       newOwner: driver,
+      driverUnitId: driverUnit.id,
+      driverType: driverUnit.type,
     };
   }
   return {
@@ -112,6 +114,8 @@ export const captureChangeOf = (
     progressOwner: driver,
     progress,
     previousOwner: site.owner,
+    driverUnitId: driverUnit.id,
+    driverType: driverUnit.type,
   };
 };
 

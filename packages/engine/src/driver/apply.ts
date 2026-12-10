@@ -163,6 +163,13 @@ export type Change =
        */
       readonly previousOwner: Owner;
       readonly newOwner?: PlayerIndex;
+      /**
+       * 这一 tick 的驱动者(站在点位格上的那个单位)。由占领机带上、`apply()` 不落下
+       * (先例同 `previousOwner`):步 4 在易主那一刻把它写进 `site-captured` 的
+       * `capturerUnitIds/capturerUnitTypes`——事后状态里它可能已经离开或死亡。
+       */
+      readonly driverUnitId?: number;
+      readonly driverType?: UnitType;
     }
   /**
    * 在基地产线下单(gdd §5):**同一个变更同时落「占住队列」与「扣款」**。
@@ -373,10 +380,26 @@ export const apply = (state: GameState, ruleset: Ruleset, change: Change): GameS
             : player,
         ),
       };
-    case "advance-capture":
-      // `previousOwner` 只随变更单传递、不由本函数落下(见该变更的注释),故这里不读它。
+    case "advance-capture": {
+      // `previousOwner`/`driver*` 只随变更单传递、不由本函数落进点位(见该变更的注释)。
+      // 本分支另维护 `captureTracks`(占领轨道的墙钟起始,见 state.ts):轨道属主与表里的
+      // 条目不一致 = 转轨重计,重记起始 tick;属主一致 = 同一条轨道续推,起始 tick 不动;
+      // 易主完成 = 整条轨道到头,摘掉条目。无人站立时本分支根本不进,条目保留——
+      // 所以耗时是墙钟口径,含中间没人站的中断。
+      const existing = state.captureTracks.find((track) => track.siteId === change.siteId);
+      const rest = state.captureTracks.filter((track) => track.siteId !== change.siteId);
+      const captureTracks =
+        change.newOwner !== undefined || change.progressOwner === -1
+          ? rest
+          : [
+              ...rest,
+              existing?.owner === change.progressOwner
+                ? existing
+                : { siteId: change.siteId, owner: change.progressOwner, startedTick: state.tick },
+            ].sort((left, right) => left.siteId - right.siteId);
       return {
         ...state,
+        captureTracks,
         sites: replaceById(state.sites, change.siteId, (site) => ({
           ...site,
           progressOwner: change.progressOwner,
@@ -384,6 +407,7 @@ export const apply = (state: GameState, ruleset: Ruleset, change: Change): GameS
           ...(change.newOwner === undefined ? {} : { owner: change.newOwner }),
         })),
       };
+    }
     case "start-production":
       // 占队列与扣款一次落:没有可观察的半截状态(理由见该变更的注释)。
       return {
@@ -438,6 +462,8 @@ export const apply = (state: GameState, ruleset: Ruleset, change: Change): GameS
     case "return-site-to-neutral":
       return {
         ...state,
+        // 轨道随点位一起清回中立:条目留着的话,下一次推进会被误认成同一条轨道续推。
+        captureTracks: state.captureTracks.filter((track) => track.siteId !== change.siteId),
         sites: replaceById(state.sites, change.siteId, (site) => ({
           ...site,
           owner: -1,

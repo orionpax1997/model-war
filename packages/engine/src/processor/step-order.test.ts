@@ -96,6 +96,7 @@ const makeState = (tick = 0): GameState => ({
   firstContactTick: null,
   economyDeadAtTick: [null, null, null, null],
   truncatedAtTick: [null, null, null, null],
+  captureTracks: [],
 });
 
 const idleRunners = () => [

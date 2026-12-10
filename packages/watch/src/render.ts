@@ -31,6 +31,8 @@ import { filmMotionOf, fxPlanOf } from "./battle-fx-layer.js";
 import { cellCenter } from "./battlefield.js";
 import { createSurface, encodePng, paintFrame, registerFont, type Paint } from "./draw.js";
 import { motionPlanOf } from "./motion.js";
+import { clashesOf } from "./clash.js";
+import { matchContextOf } from "./match-context.js";
 import { renderManifestOf } from "./manifest.js";
 import { attachRecordsOf, RecordFormatError, recordLinesOf } from "./record.js";
 import {
@@ -65,7 +67,18 @@ const DEFAULT_FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
 
 /** 命令行用法。缺参时原样打出去,让人照抄。 */
 export const USAGE =
-  "用法:modelwar render <replay.jsonl> -o <output.mp4> [--mode even|skip] [--speed <倍速>] [--record <report.json>] [--no-audio] [--root <仓库根>]";
+  "用法:modelwar render <replay.jsonl> -o <output.mp4> [--mode even|skip] [--speed <倍速>] [--record <report.json>] [--match-id <对局id>] [--no-audio] [--root <仓库根>]";
+
+/**
+ * 比赛上下文包的落点:**与视频同名**,只把扩展名换掉(`c11.mp4` → `c11.match-context.json`)。
+ * 与帧元数据同一条纪律(见 `manifestPathOf`):固定名会在一目录多局渲染时相互覆盖。
+ */
+const matchContextPathOf = (outputPath: string): string => {
+  if (!/\.mp4$/i.test(outputPath)) {
+    return `${outputPath}.match-context.json`;
+  }
+  return outputPath.replace(/\.mp4$/i, ".match-context.json");
+};
 
 type Options = {
   readonly replayPath: string;
@@ -77,6 +90,8 @@ type Options = {
   readonly audio: boolean;
   /** 赛季战绩(`report.json`)的路径。缺省时不画开屏小字。 */
   readonly record?: string;
+  /** 对局 id(report 的 `matches[].matchId`)。给了就另写一份比赛上下文包;须与 `--record` 同给。 */
+  readonly matchId?: string;
   readonly root: string;
 };
 
@@ -104,6 +119,7 @@ const parseOptions = (args: readonly string[]): Options | undefined => {
       arg === "--mode" ||
       arg === "--speed" ||
       arg === "--record" ||
+      arg === "--match-id" ||
       arg === "--root"
     ) {
       // 带值 flag 只吞**下一个位置**:不按 `-` 前缀过滤。
@@ -142,6 +158,12 @@ const parseOptions = (args: readonly string[]): Options | undefined => {
     process.stderr.write("modelwar render: --audio 与 --no-audio 不能同时给\n");
     return undefined;
   }
+  if (flags.get("--match-id") !== undefined && flags.get("--record") === undefined) {
+    process.stderr.write(
+      "modelwar render: --match-id 必须与 --record 同给(上下文包的战绩取自报告)\n",
+    );
+    return undefined;
+  }
   return {
     replayPath,
     outputPath,
@@ -149,6 +171,7 @@ const parseOptions = (args: readonly string[]): Options | undefined => {
     speed: Math.min(240, Math.round(speed)),
     audio: !toggles.has("--no-audio"),
     ...(flags.get("--record") === undefined ? {} : { record: resolve(flags.get("--record")!) }),
+    ...(flags.get("--match-id") === undefined ? {} : { matchId: flags.get("--match-id")! }),
     root: resolve(flags.get("--root") ?? process.cwd()),
   };
 };
@@ -225,7 +248,8 @@ const tickTimesOf = (frames: readonly TimelineFrame[]): ReadonlyMap<number, numb
  * 读盘与解析失败都归 `RecordFormatError`(→ 退出码 1):`--record` 是用户显式给的输入,
  * 给错了要停下来,而不是出一支「看起来正常、只是没小字」的片子。
  */
-const loadRecord = (path: string): ReturnType<typeof recordLinesOf> => {
+/** 读 `--record` 指的报告原文(已 `JSON.parse`)。读盘/解析失败归 `RecordFormatError`(→ 退出码 1)。 */
+const loadRecordSource = (path: string): unknown => {
   let source: string;
   try {
     source = readFileSync(path, "utf8");
@@ -234,15 +258,13 @@ const loadRecord = (path: string): ReturnType<typeof recordLinesOf> => {
       `读不到战绩文件 ${path}:${cause instanceof Error ? cause.message : String(cause)}`,
     );
   }
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(source);
+    return JSON.parse(source) as unknown;
   } catch (cause) {
     throw new RecordFormatError(
       `战绩文件 ${path} 不是合法 JSON:${cause instanceof Error ? cause.message : String(cause)}`,
     );
   }
-  return recordLinesOf(parsed);
 };
 
 const renderNow = (options: Options): number => {
@@ -261,13 +283,21 @@ const renderNow = (options: Options): number => {
   const rules = loadRenderRules(options.root, meta.ruleset);
   registerFont(process.env["MW_FONT_FILE"] ?? DEFAULT_FONT);
 
+  const recordSource = options.record === undefined ? undefined : loadRecordSource(options.record);
   const seats = ((): readonly SeatView[] => {
     const plain = seatsOf(meta);
-    if (options.record === undefined) {
+    if (recordSource === undefined) {
       return plain;
     }
-    return attachRecordsOf(plain, meta.players, loadRecord(options.record));
+    return attachRecordsOf(plain, meta.players, recordLinesOf(recordSource));
   })();
+  // 交战聚合在渲染开头算好(全量 tick,含 skip 丢掉的):算错了在编码前就停,不出一支缺聚合的片子。
+  const clashes = clashesOf(ticks);
+  // 比赛上下文包同理:身份对账不过(指错场)时在编码前停,不先渲几千帧再拒。
+  const matchContext =
+    options.matchId === undefined || recordSource === undefined
+      ? undefined
+      : matchContextOf({ matchId: options.matchId, source: recordSource, meta, map, seats });
   const battle = framesOf(ticks, options.mode, options.speed);
   const result = resultOf(lines);
 
@@ -418,15 +448,20 @@ const renderNow = (options: Options): number => {
           frames: outputFrames,
           seats,
           result,
+          clashes,
         }),
         null,
         2,
       )}\n`,
     );
+    if (matchContext !== undefined) {
+      writeFileSync(matchContextPathOf(outputPath), `${JSON.stringify(matchContext, null, 2)}\n`);
+    }
     process.stdout.write(
       `modelwar render: ${options.mode} ${String(outputFrames.length)} 帧 ` +
         `${durationSecOf(outputFrames).toFixed(1)}s → ${outputPath}\n` +
-        `  帧元数据 → ${manifestPathOf(outputPath)}\n`,
+        `  帧元数据 → ${manifestPathOf(outputPath)}\n` +
+        (matchContext === undefined ? "" : `  比赛上下文 → ${matchContextPathOf(outputPath)}\n`),
     );
     return EXIT_OK;
   } finally {

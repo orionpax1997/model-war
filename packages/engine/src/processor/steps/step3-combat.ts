@@ -20,11 +20,11 @@
  *
  * ── 「聚合」的口径 ──
  *
- * hld §7.5 把 `unit-destroyed` 标成「(聚合)」,而 `Event` 的形状是 `{kind, subjectId}`(一个事件
- * 一个主体,加不了第二个字段)。所以「聚合」在本仓能落成的形态只有一种:**按被消灭的单位聚合**——
- * 同 tick 每个被消灭的单位发一条事件(主体是单位 id),而**不是**按「攻击者-目标对」发一条。
- * 于是两个攻击者打死同一个单位 → **恰好一条** `unit-destroyed`(有用例钉住)。这条形状归
- * `packages/schema`,这里不动它。
+ * hld §7.5 把 `unit-destroyed` 标成「(聚合)」:**按被消灭的单位聚合**——同 tick 每个被消灭的
+ * 单位发一条事件(主体是单位 id),而**不是**按「攻击者-目标对」发一条。于是两个攻击者打死
+ * 同一个单位 → **恰好一条** `unit-destroyed`(有用例钉住)。这条事件另带归因栏
+ * (`killerUnitId/killerSeat/killerUnitType`,约见下方事件段)——归因是**一条攻击者**,
+ * 不是第二条事件。
  *
  * ── hp 取法 ──
  *
@@ -41,6 +41,7 @@
 import { apply } from "../../driver/apply.js";
 import { isAttackIntent, runAttack } from "../combat.js";
 import type { Step } from "../context.js";
+import type { PlayerIndex, UnitType } from "../../world/state.js";
 
 export const step3Combat: Step = (context) => {
   const { ruleset, collector } = context;
@@ -80,8 +81,35 @@ export const step3Combat: Step = (context) => {
   }
 
   // 事件按被消灭的单位一条;主体升序(收集器本就会按主体定序,这里也保持升序,不依赖它兜底)。
+  //
+  // ── 击杀归因的约 ──
+  // 同 tick 全部攻击同时结算,没有「最后一击」。归因取**伤害贡献最大者**
+  // (同一攻击者本 tick 至多一条意图,故按攻击者求和只是在防御重复条目),
+  // 并列时取数值 id 最小者,让归因与遍历序无关。
   for (const unitId of destroyed) {
-    collector.unitDestroyed(unitId);
+    const byAttacker = new Map<number, { damage: number; seat: PlayerIndex; type: UnitType }>();
+    for (const damage of damages) {
+      if (damage.targetId !== unitId) continue;
+      const current = byAttacker.get(damage.attackerId);
+      byAttacker.set(damage.attackerId, {
+        damage: (current?.damage ?? 0) + damage.damage,
+        seat: damage.attackerSeat,
+        type: damage.attackerType,
+      });
+    }
+    const killer = [...byAttacker.entries()].sort(
+      (left, right) => right[1].damage - left[1].damage || left[0] - right[0],
+    )[0];
+    collector.unitDestroyed(
+      unitId,
+      killer === undefined
+        ? {}
+        : {
+            killerUnitId: killer[0],
+            killerSeat: killer[1].seat,
+            killerUnitType: killer[1].type,
+          },
+    );
   }
 
   return { ...context, state };

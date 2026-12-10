@@ -149,10 +149,34 @@ export type ReplayEventKind =
  * `subjectId` 是它的**定序主体**:单位级事件取单位 id、点位级取点位 id、玩家级取座位号。
  * 其余字段随各自的机制票(04–09)回填——那时本类型加栏,引擎侧的 `Event` 跟着加栏,
  * 两侧由 `packages/engine/src/replay-line.test.ts` 那条双向可赋值断言盯着。
+ *
+ * 归因字段(`siteId` 起一排,可选)是发射那一刻就知道的事实,后加:
+ * `site-captured` 带点位种类/坐标/易主前后属主/完成占领的驱动者与耗时,
+ * `unit-destroyed` 带归因击杀者(同时结算下按伤害贡献最大者、并列取最小 id)。
+ * 全部可选,旧回放(只有两栏必填)仍合法。
  */
 export type ReplayEvent = {
   readonly kind: ReplayEventKind;
   readonly subjectId: number;
+  /** 点位 id(`site-captured` 时等于 `subjectId`;冗余一栏是给按名读取的消费者,不必再猜)。 */
+  readonly siteId?: number;
+  readonly siteKind?: "base" | "resource";
+  readonly x?: number;
+  readonly y?: number;
+  /** 易主前属主;-1 为中立。 */
+  readonly fromSeat?: number;
+  /** 易主后的新属主(座位号)。 */
+  readonly toSeat?: number;
+  /** 完成占领那一 tick 的驱动者单位 id 列表(机制上恒单元素)。 */
+  readonly capturerUnitIds?: readonly number[];
+  /** 与 `capturerUnitIds` 同序的兵种列表。 */
+  readonly capturerUnitTypes?: readonly ReplayUnitType[];
+  /** 占领轨道从第一次推进到易主的墙钟 tick 数(含中断)。 */
+  readonly captureDurationTicks?: number;
+  /** 归因击杀者:同 tick 同时结算下伤害贡献最大者(并列取最小 id)。 */
+  readonly killerUnitId?: number;
+  readonly killerSeat?: ReplaySeat;
+  readonly killerUnitType?: ReplayUnitType;
 };
 
 /**
@@ -357,6 +381,45 @@ const REPLAY_EVENT = {
     subjectId: {
       type: "integer",
       description: "定序主体:单位级取单位 id、点位级取点位 id、玩家级取座位号。",
+    },
+    siteId: {
+      type: "integer",
+      description: "点位 id(site-captured;与 subjectId 同值,给按名读取的消费者)。",
+    },
+    siteKind: {
+      enum: ["base", "resource"],
+      description: "点位种类(site-captured)。",
+    },
+    x: { type: "integer", description: "点位坐标 x(site-captured)。" },
+    y: { type: "integer", description: "点位坐标 y(site-captured)。" },
+    fromSeat: {
+      ...OWNER,
+      description: "易主前属主(site-captured);-1 为中立。",
+    },
+    toSeat: { ...SEAT, description: "易主后的新属主座位号(site-captured)。" },
+    capturerUnitIds: {
+      type: "array",
+      items: { type: "integer" },
+      description: "完成占领那一 tick 的驱动者单位 id(机制上恒单元素)。",
+    },
+    capturerUnitTypes: {
+      type: "array",
+      items: { enum: ["worker", "melee", "ranged", "cavalry"] },
+      description: "与 capturerUnitIds 同序的兵种。",
+    },
+    captureDurationTicks: {
+      type: "integer",
+      minimum: 1,
+      description: "占领轨道第一次推进到易主的墙钟 tick 数(含中断;轨道易主顶替则重新起算)。",
+    },
+    killerUnitId: {
+      type: "integer",
+      description: "归因击杀者单位 id(unit-destroyed);同时结算下伤害贡献最大者,并列取最小 id。",
+    },
+    killerSeat: { ...SEAT, description: "归因击杀者所属座位(unit-destroyed)。" },
+    killerUnitType: {
+      enum: ["worker", "melee", "ranged", "cavalry"],
+      description: "归因击杀者的兵种(unit-destroyed)。",
     },
   },
 } as const;

@@ -40,6 +40,7 @@ import {
   rulesValueTable,
 } from "./rules-value-table.ts";
 import { scriptSurfaceNames } from "./script-surface.ts";
+import { unitCatalogV3 } from "./unit-catalog.ts";
 
 /**
  * 注册表。**新增生成物是往这个数组里加一行**,外加一份生产函数——骨架(本文件 + `artifact.ts`
@@ -75,4 +76,5 @@ export const GENERATED_ARTIFACTS: readonly GeneratedArtifact[] = [
   apiV3ValueTable,
   ...apiSurfaceTables,
   ...apiOutcomeTable,
+  unitCatalogV3,
 ];

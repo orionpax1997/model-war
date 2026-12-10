@@ -335,6 +335,7 @@ const makeProbeState = (): GameState => ({
   firstContactTick: null,
   economyDeadAtTick: [null, null, null, null],
   truncatedAtTick: [null, null, null, null],
+  captureTracks: [],
 });
 
 // ── 两个量测探针 ──────────────────────────────────────────────────────────

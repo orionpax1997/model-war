@@ -30,7 +30,7 @@
  * 规则先立、事件后填,这样每一个机制都不必各自决定顺序。
  */
 
-import type { PlayerIndex } from "../world/state.js";
+import type { PlayerIndex, SiteKind, UnitType } from "../world/state.js";
 
 /** 七种事件(hld §7.5)。名字是回放与叙事战报共同读的,所以一个都不能改写。 */
 export type EventKind =
@@ -48,11 +48,47 @@ export type EventKind =
  * `subjectId` 是它的**定序主体**,同时也是事件携带的那一个对象号:单位级事件取单位 id、
  * 点位级取点位 id、玩家级取座位号。其余字段随各自的机制回填,回放行的形状归
  * `packages/schema`,本模块不替它声明。
+ *
+ * ── 归因字段(可选)──
+ *
+ * 发射点当时就知道、事后要跨 tick 猜的事实,在这里一次带出(与 schema 的
+ * `ReplayEvent` 逐字同名同形,由双向可赋值断言盯着):
+ * `site-captured` 带 `siteId/siteKind/x/y/fromSeat/toSeat/capturerUnitIds/
+ * capturerUnitTypes/captureDurationTicks`;`unit-destroyed` 带
+ * `killerUnitId/killerSeat/killerUnitType`(同时结算下按伤害贡献最大者归因,
+ * 并列取最小 attackerId,约见步 3)。
  */
 export type Event = {
   readonly kind: EventKind;
   readonly subjectId: number;
+  readonly siteId?: number;
+  readonly siteKind?: SiteKind;
+  readonly x?: number;
+  readonly y?: number;
+  /** 易主前属主;-1 为中立。 */
+  readonly fromSeat?: number;
+  readonly toSeat?: number;
+  /** 完成占领那一 tick 的驱动者(机制上每 tick 只有一个,故恒单元素)。 */
+  readonly capturerUnitIds?: readonly number[];
+  readonly capturerUnitTypes?: readonly UnitType[];
+  /** 占领轨道第一次推进到易主的墙钟 tick 数(含中断)。 */
+  readonly captureDurationTicks?: number;
+  readonly killerUnitId?: number;
+  readonly killerSeat?: PlayerIndex;
+  readonly killerUnitType?: UnitType;
 };
+
+/** `site-captured` 的归因栏(收集器入参;`subjectId` 即点位 id,不在这里重列)。 */
+export type SiteCapturedAttribution = Omit<
+  Event,
+  "kind" | "subjectId" | "killerUnitId" | "killerSeat" | "killerUnitType"
+>;
+
+/** `unit-destroyed` 的归因栏(收集器入参)。 */
+export type UnitDestroyedAttribution = Pick<
+  Event,
+  "killerUnitId" | "killerSeat" | "killerUnitType"
+>;
 
 /** 步号(hld §4.3 的编号)。收集器用它定第一步序,所以它比事件本身更早确定。 */
 export type StepNo = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -75,8 +111,8 @@ const STEP_OF: { readonly [kind in EventKind]: StepNo } = {
 export type EventCollector = {
   readonly exception: (player: PlayerIndex) => void;
   readonly firstContact: (unitId: number) => void;
-  readonly unitDestroyed: (unitId: number) => void;
-  readonly siteCaptured: (siteId: number) => void;
+  readonly unitDestroyed: (unitId: number, attribution?: UnitDestroyedAttribution) => void;
+  readonly siteCaptured: (siteId: number, attribution?: SiteCapturedAttribution) => void;
   readonly economyDead: (player: PlayerIndex) => void;
   readonly playerEliminated: (player: PlayerIndex) => void;
   readonly victory: (player: PlayerIndex) => void;
@@ -104,18 +140,42 @@ const byOrder = (
   left.seq - right.seq;
 
 export const createEventCollector = (): EventCollector => {
-  const recorded: { step: StepNo; subjectId: number; kind: EventKind; seq: number }[] = [];
-  const record = (kind: EventKind, subjectId: number): void => {
-    recorded.push({ step: STEP_OF[kind], subjectId, kind, seq: recorded.length });
+  const recorded: {
+    step: StepNo;
+    event: Event;
+    seq: number;
+  }[] = [];
+  const record = (event: Event): void => {
+    recorded.push({ step: STEP_OF[event.kind], event, seq: recorded.length });
   };
   return {
-    exception: (player) => record("exception", player),
-    firstContact: (unitId) => record("first-contact", unitId),
-    unitDestroyed: (unitId) => record("unit-destroyed", unitId),
-    siteCaptured: (siteId) => record("site-captured", siteId),
-    economyDead: (player) => record("economy-dead", player),
-    playerEliminated: (player) => record("player-eliminated", player),
-    victory: (player) => record("victory", player),
-    events: () => [...recorded].sort(byOrder).map(({ kind, subjectId }) => ({ kind, subjectId })),
+    exception: (player) => record({ kind: "exception", subjectId: player }),
+    firstContact: (unitId) => record({ kind: "first-contact", subjectId: unitId }),
+    unitDestroyed: (unitId, attribution) =>
+      record({ kind: "unit-destroyed", subjectId: unitId, ...attribution }),
+    siteCaptured: (siteId, attribution) =>
+      record({ kind: "site-captured", subjectId: siteId, ...attribution }),
+    economyDead: (player) => record({ kind: "economy-dead", subjectId: player }),
+    playerEliminated: (player) => record({ kind: "player-eliminated", subjectId: player }),
+    victory: (player) => record({ kind: "victory", subjectId: player }),
+    events: () =>
+      [...recorded]
+        .sort((left, right) =>
+          byOrder(
+            {
+              step: left.step,
+              subjectId: left.event.subjectId,
+              kind: left.event.kind,
+              seq: left.seq,
+            },
+            {
+              step: right.step,
+              subjectId: right.event.subjectId,
+              kind: right.event.kind,
+              seq: right.seq,
+            },
+          ),
+        )
+        .map(({ event }) => event),
   };
 };

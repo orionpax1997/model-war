@@ -102,7 +102,26 @@ export const step4ObjectTick: Step = (context) => {
     context.actionEffects?.record(
       Object.freeze({ seat: change.newOwner, kind: "captureEvents", amount: 1 }),
     );
-    collector.siteCaptured(site.id);
+    // 归因在发射点一次带出:点位本身(`site` 是步首快照对象,坐标/种类不随本步变)、
+    // 易主前后属主(变更单的 previousOwner/newOwner)、完成 tick 的驱动者(变更单的
+    // driver*)、轨道耗时(`captureTracks` 里这条轨道的起始 tick——apply 到这一步
+    // 已经把条目摘掉了,所以读**变更前**的 `sites` 那一份状态需在 apply 前取;这里
+    // 从步首 `context.state` 的轨道表读同一条,轨道属主不符(本 tick 转轨即完成)
+    // 时耗时就是 1。
+    const track = context.state.captureTracks.find(
+      (entry) => entry.siteId === site.id && entry.owner === change.newOwner,
+    );
+    collector.siteCaptured(site.id, {
+      siteId: site.id,
+      siteKind: site.kind,
+      x: site.x,
+      y: site.y,
+      fromSeat: change.previousOwner,
+      toSeat: change.newOwner,
+      ...(change.driverUnitId === undefined ? {} : { capturerUnitIds: [change.driverUnitId] }),
+      ...(change.driverType === undefined ? {} : { capturerUnitTypes: [change.driverType] }),
+      captureDurationTicks: track === undefined ? 1 : state.tick - track.startedTick + 1,
+    });
     // 接缝:原主从变更单上来的 `previousOwner` 读(显式,不靠「易主前的状态还能读到」)。
     // 订单从步首快照里那个点位对象读——`state` 已被本步 a) 换过,但那一次 apply 只改属主与进度,
     // 不改 `producing`;用步首对象更直白:它就是易主前的订单。

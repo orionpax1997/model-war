@@ -123,6 +123,8 @@ export const createInitialState = (ruleset: Ruleset, map: MapDefinition): GameSt
     economyDeadAtTick: [null, null, null, null],
     // 开局四席都还没被预算截断过:四个 `null` 即「从未发生」。
     truncatedAtTick: [null, null, null, null],
+    // 开局无任何占领轨道:进度全为 0、progressOwner 全中立。
+    captureTracks: [],
   };
   for (const site of map.sites) {
     state = apply(state, ruleset, {

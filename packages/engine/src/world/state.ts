@@ -214,6 +214,25 @@ export type GameState = {
    * `firstContactTick` / `economyDeadAtTick` 同形。长度恒为四(下标即座位号)。
    */
   readonly truncatedAtTick: readonly (number | null)[];
+  /**
+   * 每个点位**当前占领轨道**的起始 tick 与轨道归属;按点位 id 升序,无轨道的点位不在表里。
+   *
+   * ── 为什么需要它 ──
+   * `site-captured` 事件要带占领耗时(从这条轨道第一次推进到易主的墙钟 tick 数),
+   * 而轨道的起始时刻只在「第一次推进」那一 tick 存在,之后 `Site` 上只剩累积的
+   * `progress`(它混着不同兵种的速度,反推不出 tick 数)。跨 tick 记忆只能放状态,
+   * 收集器每 tick 新建——与 `firstContactTick` 同性质。它**不进快照、不进 tick 行**:
+   * 耗时在易主那一刻被算进事件的 `captureDurationTicks`,之后就不再需要。
+   *
+   * 维护点在 `driver/apply.ts` 的 `advance-capture` 分支:轨道属主变化(转轨重计)
+   * 就重记起始 tick,易主完成/回归中立就摘掉该点位的条目。无人站立时轨道保留
+   * (进度不衰减),条目也保留——所以耗时是**墙钟**口径,含中间中断。
+   */
+  readonly captureTracks: readonly {
+    readonly siteId: number;
+    readonly owner: Owner;
+    readonly startedTick: number;
+  }[];
 };
 
 /**

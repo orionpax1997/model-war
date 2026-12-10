@@ -15,16 +15,19 @@
  * 所以第一段把「每帧是哪一 tick、成片里第几秒、这一帧有哪些事件、四座资源与存活」写进一份
  * 与画面同源的 JSON。第二段只读它 + 回放原文(查事件属主)。
  *
- * ── 事件不在这里补属主 ──
+ * ── 事件归因原样透传 ──
  *
- * `kind` + `subjectId` 是回放**原生**的两栏。属主(尤其死者属主)要回查相邻 tick,那一步在
- * `subjectOwnerOf` 里,由消费者按需调用。这里补一份就等于给「同一条事实」建第二个家,
- * 而它会被 `craft` 出来的值悄悄改写。
+ * 回放事件自带归因栏时(`site-captured` 的点位/属主/驱动者/耗时、`unit-destroyed`
+ * 的 `killer*`,见 schema 的 `ReplayEvent`),本文件**原样带出**,不裁剪也不补:
+ * 它们是发射那一刻的事实,不是在这里推导的第二份家。旧回放没有这些栏,透传后
+ * 就只有 `kind` + `subjectId` 两栏——与从前逐字相同。属主回查(`subjectOwnerOf`)
+ * 仍是给**没有归因栏的旧事件**的兜底,不是主路。
  */
 
-import type { ReplayResultLine, ReplayTickLine } from "@model-war/replay";
+import type { ReplayEvent, ReplayResultLine, ReplayTickLine } from "@model-war/replay";
 
 import type { SeatView } from "./replay-frame.js";
+import type { ClashManifest } from "./clash.js";
 import { FPS } from "./timeline.js";
 import type { TimelineFrame } from "./timeline.js";
 
@@ -49,10 +52,7 @@ export type FrameManifest = {
   readonly stage: "opening" | "battle" | "result";
   /** 该帧在成片里的起点(秒)。跳段之后**不是** `tick / FPS`(理由见 `timeline.ts`)。 */
   readonly timeSec: number;
-  readonly events: readonly {
-    readonly kind: string;
-    readonly subjectId: number;
-  }[];
+  readonly events: readonly ReplayEvent[];
   readonly unitsCount: number;
   readonly resources: readonly number[];
   readonly alive: readonly boolean[];
@@ -70,6 +70,11 @@ export type RenderManifest = {
   /** 回放末行 `result`(去掉 `type`)。缺 `result` 行的回放不出结算段,所以这一栏可选。 */
   readonly result?: ResultManifest;
   readonly manifest: readonly FrameManifest[];
+  /**
+   * 交战聚合(见 `./clash.js`):从 tick 行派生的一次交战窗。渲染时恒有(无交战即空数组);
+   * 缺这一栏的 manifest 是未派生过的旧形状,消费者按「没有交战聚合」读即可。
+   */
+  readonly clashes?: readonly ClashManifest[];
 };
 
 const manifestOf = (frame: TimelineFrame, seats: readonly SeatView[]): FrameManifest => {
@@ -79,12 +84,7 @@ const manifestOf = (frame: TimelineFrame, seats: readonly SeatView[]): FrameMani
     tick: tick.tick,
     stage: frame.stage ?? "battle",
     timeSec: frame.timeSec,
-    events: frame.hold
-      ? []
-      : tick.events.map((event) => ({
-          kind: event.kind,
-          subjectId: event.subjectId,
-        })),
+    events: frame.hold ? [] : tick.events.map((event) => ({ ...event })),
     unitsCount: tick.units.length,
     resources: tick.players.map((player) => player.resources),
     alive: tick.players.map((player) => player.alive),
@@ -101,6 +101,8 @@ export const renderManifestOf = (input: {
   readonly frames: readonly TimelineFrame[];
   readonly seats: readonly SeatView[];
   readonly result?: ReplayResultLine | undefined;
+  /** 交战聚合;由渲染路径用 `clashesOf(ticks)` 算好传入。缺省即不出这一栏(旧形状)。 */
+  readonly clashes?: readonly ClashManifest[] | undefined;
 }): RenderManifest => ({
   replay: input.replay,
   map: input.map,
@@ -118,4 +120,5 @@ export const renderManifestOf = (input: {
         },
       }),
   manifest: input.frames.map((frame) => manifestOf(frame, input.seats)),
+  ...(input.clashes === undefined ? {} : { clashes: input.clashes }),
 });

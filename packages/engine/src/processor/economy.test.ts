@@ -116,6 +116,7 @@ const makeState = (
   firstContactTick: 0,
   economyDeadAtTick: options.economyDeadAtTick ?? [null, null, null, null],
   truncatedAtTick: [null, null, null, null],
+  captureTracks: [],
 });
 
 /** 一个**不产生终局**的底座:中立副点位 + 座位 3 的占位部队(见头注)。 */

@@ -1,0 +1,62 @@
+{
+  "ruleset": "v3",
+  "captureTicks": 10,
+  "units": [
+    {
+      "unitType": "worker",
+      "nameZh": "农民",
+      "nameEn": "Worker",
+      "role": "无攻击能力,全图最脆弱的高价值目标。",
+      "cost": 4,
+      "hp": 2,
+      "damage": 0,
+      "range": 1,
+      "speed": 1,
+      "spawnTicks": 2,
+      "canHarvest": true,
+      "captureRate": 1
+    },
+    {
+      "unitType": "melee",
+      "nameZh": "近战",
+      "nameEn": "Melee",
+      "role": "血量/造价全兵种最高,正面抗线的基准。",
+      "cost": 8,
+      "hp": 14,
+      "damage": 2,
+      "range": 1,
+      "speed": 1,
+      "spawnTicks": 4,
+      "canHarvest": false,
+      "captureRate": 1
+    },
+    {
+      "unitType": "ranged",
+      "nameZh": "远程",
+      "nameEn": "Ranged",
+      "role": "伤害/造价全兵种最高,射程超出相邻一格;贴身即溃,必须靠前排掩护。",
+      "cost": 8,
+      "hp": 4,
+      "damage": 3,
+      "range": 3,
+      "speed": 1,
+      "spawnTicks": 4,
+      "canHarvest": false,
+      "captureRate": 1
+    },
+    {
+      "unitType": "cavalry",
+      "nameZh": "骑兵",
+      "nameEn": "Cavalry",
+      "role": "速度是其余兵种的两倍且占领推进同样加倍;单体最强但同造价打不过近战。",
+      "cost": 12,
+      "hp": 10,
+      "damage": 4,
+      "range": 1,
+      "speed": 2,
+      "spawnTicks": 6,
+      "canHarvest": false,
+      "captureRate": 2
+    }
+  ]
+}

@@ -99,6 +99,7 @@ const makeState = (
     firstContactTick: options.firstContactTick ?? 0,
     economyDeadAtTick: [null, null, null, null],
     truncatedAtTick: [null, null, null, null],
+    captureTracks: [],
   };
 };
 
@@ -152,8 +153,21 @@ it("同归于尽:双方互相攻击致死,双方伤害都生效(同时性)", () 
   // 「结算顺序化」的反例:逐个算伤害并就地扣血会让先手方(座位 0 的 1 号)幸存 → 这里红。
   expect(result.state.units).toEqual([]);
   expect(result.events).toEqual([
-    { kind: "unit-destroyed", subjectId: 1 },
-    { kind: "unit-destroyed", subjectId: 2 },
+    // 归因:同时结算下的击杀者即本 tick 对它打出伤害的对手(互殴时各归一).
+    {
+      kind: "unit-destroyed",
+      subjectId: 1,
+      killerUnitId: 2,
+      killerSeat: 1,
+      killerUnitType: "melee",
+    },
+    {
+      kind: "unit-destroyed",
+      subjectId: 2,
+      killerUnitId: 1,
+      killerSeat: 0,
+      killerUnitType: "melee",
+    },
   ]);
 });
 
@@ -176,7 +190,16 @@ it("单一血池:两个攻击者打死同一单位,伤害求和一次扣,事件�
   // 3 + 3 = 6 > hp 4:若每个攻击者各对**基线**扣一次(4−3、4−3),目标会以 1 血幸存 → 这里红。
   expect(result.state.units.map((item) => item.id)).toEqual([1, 2]);
   // 「聚合」口径:按被消灭的单位聚合,不按「攻击者-目标对」聚合。若按对发事件会是两条 → 这里红。
-  expect(result.events).toEqual([{ kind: "unit-destroyed", subjectId: 3 }]);
+  // 归因:两人各打 3 点并列 → 取数值 id 最小者(1 号)为 killer(约见步 3)。
+  expect(result.events).toEqual([
+    {
+      kind: "unit-destroyed",
+      subjectId: 3,
+      killerUnitId: 1,
+      killerSeat: 0,
+      killerUnitType: "melee",
+    },
+  ]);
 });
 
 it("基础命中:扣血但不致死", () => {
@@ -295,8 +318,44 @@ it("同 tick 多个被消灭单位:事件按对象数值 id 升序(与移除序�
   ]);
   // 移除按数值 id 升序:7 先于 20。若按意图序 / 插入序移除,这里会反 → 红。
   expect(result.events).toEqual([
-    { kind: "unit-destroyed", subjectId: 7 },
-    { kind: "unit-destroyed", subjectId: 20 },
+    {
+      kind: "unit-destroyed",
+      subjectId: 7,
+      killerUnitId: 5,
+      killerSeat: 0,
+      killerUnitType: "melee",
+    },
+    {
+      kind: "unit-destroyed",
+      subjectId: 20,
+      killerUnitId: 10,
+      killerSeat: 0,
+      killerUnitType: "melee",
+    },
   ]);
   expect(result.state.units.map((item) => item.id)).toEqual([5, 10]);
+});
+
+it("击杀归因取伤害贡献最大者:远程(id 更小)与近战同击一目标,近战伤害更高则近战是 killer", () => {
+  // 本文件规则集:ranged damage 2、melee damage 3。1 号远程与 2 号近战同 tick
+  // 打 hp 5 的目标:2+3=5 致死。「并列取最小 id」若误用作唯一约会报 1 号 → 红;
+  // 约是「最大贡献优先」,并列才轮到最小 id。
+  const ranged = unit(1, 0, "ranged", 0, 0, 12);
+  const melee = unit(2, 0, "melee", 2, 0, 12);
+  const target = unit(3, 1, "melee", 1, 0, 5);
+  const result = run(makeState([ranged, melee, target]), [
+    [attack(1, 3), attack(2, 3)],
+    [],
+    [],
+    [],
+  ]);
+  expect(result.events).toEqual([
+    {
+      kind: "unit-destroyed",
+      subjectId: 3,
+      killerUnitId: 2,
+      killerSeat: 0,
+      killerUnitType: "melee",
+    },
+  ]);
 });
