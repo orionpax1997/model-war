@@ -149,8 +149,9 @@ const fallen = (at: number, x: number): ReplayTickLine => {
 const pixelsOf = (surface: ReturnType<typeof createSurface>): Uint8ClampedArray =>
   surface.frameCtx.getImageData(0, 0, FRAME_WIDTH, FRAME_HEIGHT).data;
 
-/** 座位 0 的展位包围盒(成片坐标):石台 + 立绘 + 数据牌都落在里面,留一圈余量。 */
-const BOOTH_BOX = { left: 0, top: 20, right: 180, bottom: 400 } as const;
+/** 座位 0 的展位包围盒(成片坐标):石台 + 立绘 + 数据牌都落在里面,留一圈余量。
+ * 数据牌底边在牌高 136 时是 414,盒子下界 440 = 牌底 + 余量,随牌高一起定。 */
+const BOOTH_BOX = { left: 0, top: 20, right: 180, bottom: 440 } as const;
 
 it("出局只改自己的展位:其余像素逐字节相同,展位内真的变了", () => {
   // 判据是「原位谢幕」:被淘汰的人在原展位换姿态与文案,旁边的战场不该跟着动。

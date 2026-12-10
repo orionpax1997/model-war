@@ -53,7 +53,7 @@ import {
   type TimelineFrame,
   type TimelineMode,
 } from "./timeline.js";
-import { eliminationPlanOf, loadStage, type Portrait } from "./watch-screen.js";
+import { combatPlanOf, eliminationPlanOf, loadStage, type Portrait } from "./watch-screen.js";
 
 /** 退出码。与 hld §9 那张表同源,这里只列本命令会用到的三个。 */
 const EXIT_OK = 0;
@@ -314,6 +314,12 @@ const renderNow = (options: Options): number => {
     portraits,
     stage,
     eliminationPlanOf({ frames: outputFrames }),
+    combatPlanOf({
+      ticks,
+      rangeOf: rules.rangeOf,
+      speedOf: rules.speedOf,
+      damageOf: rules.damageOf,
+    }),
   );
 
   // 动效与音效读同一份事实:推导一次,两个消费者各挑自己那份。

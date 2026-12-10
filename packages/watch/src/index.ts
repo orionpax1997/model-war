@@ -148,8 +148,9 @@ export {
 
 export {
   boardCallOf,
+  boardStatsOf,
   boothsOf,
-  countsOf,
+  combatPlanOf,
   drawOpening,
   drawSettled,
   ELIMINATION_FADE,
@@ -161,6 +162,7 @@ export {
   settledStateOf,
   STANDING,
   type Booth,
+  type CombatPlan,
   type EliminationPlan,
   type Portrait,
   type SettledState,
