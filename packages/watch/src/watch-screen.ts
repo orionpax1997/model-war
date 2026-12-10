@@ -691,10 +691,53 @@ const blend = (a: Canvas, b: Canvas, t: number): Canvas => {
   return out;
 };
 
-/** 亮相时挂在人物内侧的名字牌:阵营色小竖条 + 字 + 影。 */
+/** 亮相名字牌下两行小字的字号与行高(成片像素)。 */
+/**
+ * 亮相名字牌的排版(成片像素):名字字号与基线、小字字号与行高、竖条、横向内缩。
+ *
+ * 名字与小字必须**同一处调**:只改一个,块的宽度与行距就不成一个比例了(名字很大、小字
+ * 挤成两条细线)。因数写成常量、下面全部引用它,调一处就整块跟着变。
+ *
+ * `TAG_DY` 单独一层:整块上移靠它,与行距无关。
+ */
+const TAG_NAME_SIZE = 34;
+const TAG_NAME_BASELINE = 26;
+const TAG_NOTE_SIZE = 24;
+const TAG_NOTE_LINE = 34;
+const TAG_BAR = { dy: 8, width: 6, height: 22 } as const;
+const TAG_TEXT_DX = 18;
+const TAG_DY = -198;
+
+/**
+ * 亮相名字牌的**块宽**:名字与大字里较宽的那一行。
+ *
+ * 右列座位(U 1 / 2)以块右缘对齐,只量名字就会让下面长长的小字探出立绘:所以宽度由
+ * 整块最宽一行决定,对齐与绘图用同一个数(第二个家会在某次调字号时错开)。
+ */
+export const nameTagWidthOf = (
+  ctx: SKRSContext2D,
+  name: string,
+  lines: readonly string[],
+): number => {
+  ctx.font = font(TAG_NAME_SIZE);
+  let width = ctx.measureText(name).width;
+  ctx.font = font(TAG_NOTE_SIZE);
+  for (const line of lines) {
+    width = Math.max(width, ctx.measureText(line).width);
+  }
+  return width;
+};
+
+/**
+ * 亮相时挂在人物内侧的名字牌:阵营色小竖条 + 名字 + 至多两行小字 + 影。
+ *
+ * 小字是**可选输入的显影**:没有 `lines` 时画出来的东西与加这一栏之前逐像素相同
+ * (字型、坐标、颜色均未变),因此不带 `--record` 的渲染仍然与旧片逐字节一致。
+ */
 const drawNameTag = (
   ctx: SKRSContext2D,
   name: string,
+  lines: readonly string[],
   color: string,
   x: number,
   y: number,
@@ -703,16 +746,26 @@ const drawNameTag = (
   void NOTE_SIZE;
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.font = font(32);
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = color;
-  roundRect(ctx, x, y + 6, 6, 20, 2);
+  roundRect(ctx, x, y + TAG_BAR.dy, TAG_BAR.width, TAG_BAR.height, 2);
   ctx.fill();
+  const textX = x + TAG_TEXT_DX;
+  ctx.font = font(TAG_NAME_SIZE);
   ctx.fillStyle = "rgba(21,30,36,0.86)";
-  ctx.fillText(name, x + 18 + 1, y + 24 + 2);
+  ctx.fillText(name, textX + 1, y + TAG_NAME_BASELINE + 2);
   ctx.fillStyle = "rgb(244,247,222)";
-  ctx.fillText(name, x + 18, y + 24);
+  ctx.fillText(name, textX, y + TAG_NAME_BASELINE);
+  // 小字逐行往下排:比名字小一号、颜色降到 0.82,让它读起来是注释而不是第二个名字。
+  ctx.font = font(TAG_NOTE_SIZE);
+  lines.forEach((line, index) => {
+    const base = y + TAG_NAME_BASELINE + TAG_NOTE_LINE * (index + 1);
+    ctx.fillStyle = "rgba(21,30,36,0.86)";
+    ctx.fillText(line, textX + 1, base + 2);
+    ctx.fillStyle = "rgba(244,247,222,0.82)";
+    ctx.fillText(line, textX, base);
+  });
   ctx.restore();
 };
 
@@ -787,13 +840,13 @@ export const drawOpening = (
       drawStandIn(ctx, seat, x, y, scale);
     }
 
-    // 亮相名字牌:从亮相位置淡出。
+    // 亮相名字牌:从亮相位置淡出。宽度取整块最宽一行,右列以块右缘对齐。
     if (tagOff < 1) {
       const tag = labelOf(seat);
-      ctx.font = font(32);
-      const width = ctx.measureText(tag).width;
+      const lines = seat.record ?? [];
+      const width = nameTagWidthOf(ctx, tag, lines);
       const tagX = seat.seat === 0 || seat.seat === 3 ? start[0]! + 162 : start[0]! - 157 - width;
-      drawNameTag(ctx, tag, seat.color, tagX, start[1]! - 172, 1 - tagOff);
+      drawNameTag(ctx, tag, lines, seat.color, tagX, start[1]! + TAG_DY, 1 - tagOff);
     }
 
     // 数据牌:在最后 34% 位移里淡入。开场不表现任何出局态——还没有人出局,文案恒为三组数字。
