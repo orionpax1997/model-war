@@ -9,7 +9,7 @@
  *
  * ── 为什么展位住在这里,不住在 `battlefield.ts` ──
  *
- * 战场只画**回放事实**:格子、点位、单位。展位画的是选手身份(立绘、名字、三项计数)和
+ * 战场只画**回放事实**:格子、点位、单位。展位画的是选手身份(立绘、名字、三项数据)和
  * 转场动画,它们不属于战场数据。分开之后,战场可以在没有任何立绘的机器上照常出片。
  *
  * ── 立绘缺席时不阻塞渲染 ──
@@ -53,17 +53,20 @@ export const boothsOf = (seats: readonly SeatView[]): readonly Booth[] =>
     };
   });
 
-/** 石台与数据牌的落位(成片坐标),来自原型 C2。 */
+/** 石台与数据牌的落位(成片坐标),来自原型 C2。牌高 136:下半要放两行(计数行+战绩行),
+ * 加高只能往下长——牌顶离石台底只有 10px,往上长会撞石台。 */
 const PLATFORM = { width: 156, height: 64, dy: 32 } as const;
-const BOARD = { width: 150, height: 102, dx: 75, dy: 42 } as const;
+const BOARD = { width: 150, height: 136, dx: 75, dy: 42 } as const;
 /** 数据牌内部:表头底边(分隔线)与牌面底边,相对牌顶。 */
 const HEADER_BOTTOM = 36;
-const FACE_BOTTOM = 92;
+const FACE_BOTTOM = 126;
 
 /** 字号(成片像素)。原型:名字 21 自适应缩小,标签 13,数字 23 等宽,出局文案 27。 */
 const NAME_SIZE = 21;
 const LABEL_SIZE = 13;
 const NUMBER_SIZE = 23;
+/** 战绩行(下行)的 `K/D` 字号:独占一行,比上行计数略大一号——它是全牌最有戏的数字。 */
+const RECORD_SIZE = 25;
 const NOTE_SIZE = 32;
 const CALL_SIZE = 27;
 
@@ -92,7 +95,7 @@ export const eliminatedOf = (tick: ReplayTickLine, seat: number): boolean =>
   tick.players.find((player) => player.index === seat)?.alive === false;
 
 /**
- * 数据牌下半画什么。`undefined` = 单位/基地/资源点三组数字(在场时唯一画法),
+ * 数据牌下半画什么。`undefined` = 兵力/基地/资源点+战绩数字(在场时唯一画法),
  * 返回文案 = 整块换成居中一行。文案是判据,不随素材缺席变化。
  */
 export const boardCallOf = (eliminated: boolean): string | undefined =>
@@ -119,23 +122,117 @@ const roundRect = (
   ctx.closePath();
 };
 
-/** 三项计数:单位 / 基地 / 资源点。全部由本帧 tick 算出,不读累计或排名。 */
-export const countsOf = (
+/**
+ * 战绩计划:装配期对整局回放预计算的累计击杀/阵亡,按 tick 号查表(见 `combatPlanOf`)。
+ * `[击杀, 阵亡]`,座位级口径,全部单位(含工人)对称计入。
+ */
+export type CombatPlan = {
+  readonly recordOf: (tick: number, seat: number) => readonly [number, number];
+};
+
+/**
+ * 数据牌四项:**兵力 / 基地 / 资源点**(上行三列,本帧计数)**+ 战绩**(下行 `K/D`)。
+ *
+ * - **兵力**就是本帧单位数(数什么就写什么,不按造价加权——加权和就是自创的战力公式了)。
+ * - **基地/资源点**是本帧自方点位计数,分开报:基地是并行产线数(也是淘汰判据的一半),
+ *   资源点是采集源归属数(采空点仍是自方的点,照计)——两件事的形状不同,不合并。
+ * - **战绩**=`K/D`(累计击杀/阵亡),读装配期预计算的 `combatPlan`(本帧 tick 里没有这份事实,
+ *   它是扫完整局才数出来的)。计划缺席(单帧调用)时退化成 `0/0`。
+ */
+export const boardStatsOf = (
   tick: ReplayTickLine,
-): ReadonlyMap<number, readonly [number, number, number]> => {
-  const counts = new Map<number, [number, number, number]>();
-  for (const player of tick.players) counts.set(player.index, [0, 0, 0]);
+  combat?: CombatPlan,
+): ReadonlyMap<number, readonly [number, number, number, string]> => {
+  const stats = new Map<number, [number, number, number, string]>();
+  for (const player of tick.players) {
+    const [kills, deaths] = combat?.recordOf(tick.tick, player.index) ?? [0, 0];
+    stats.set(player.index, [0, 0, 0, `${String(kills)}/${String(deaths)}`]);
+  }
   for (const unit of tick.units) {
-    const row = counts.get(unit.owner);
+    const row = stats.get(unit.owner);
     if (row !== undefined) row[0] += 1;
   }
   for (const site of tick.sites) {
-    const row = counts.get(site.owner);
+    const row = stats.get(site.owner);
     if (row === undefined) continue;
     if (site.kind === "base") row[1] += 1;
     else row[2] += 1;
   }
-  return counts;
+  return stats;
+};
+
+/**
+ * 累计战绩计划:扫一遍整局 ticks,逐 tick 结算死亡、按 tick 号存累计快照。
+ *
+ * 为什么必须在装配期算、不能在绘图时数帧:同一 tick 会被重复画 6 帧(`--speed`)、skip 模式
+ * 会丢 tick、开场反复复用 tick 0——绘图层数事件必被放大或漏计。按 tick 号查表则同 tick 的
+ * 所有帧读到同一份累计值,重复与丢弃都不影响计数(先例同 `eliminationPlanOf`/`fxPlanOf`)。
+ *
+ * - **D(阵亡)**数自方 `unit-destroyed` 事件:subjectId 是单位 id、id 终身唯一不复用,
+ *   取上一 tick 同 id 的行定归属。纯事实,零推断。
+ * - **K(击杀)**是座位级演绎,不是猜测:引擎是「移动步→战斗步」且一个单位一 tick 只留一条
+ *   意图,所以真凶手在上一 tick 已存活、位置没动(本 tick 战死者同理)、且与受害者上一 tick
+ *   的距离 ≤ 射程+受害者速度(受害者可能先走后死)。候选座位集合只含一个时它是必然凶手;
+ *   多座位时留空不计,绝不挑一个。单位级归因(具体哪只单位)回放里不可知,也不做。
+ *   worker 的 damage 为 0,不可能是凶手,直接排除。
+ * - 基地不可摧毁、易主走占领步,不计击杀。A(助攻)不做:FFA 里基本是两座位成对交战,
+ *   助攻数会恒为 0,报出来只会误导。
+ */
+export const combatPlanOf = (input: {
+  readonly ticks: readonly ReplayTickLine[];
+  readonly rangeOf: (type: string) => number;
+  readonly speedOf: (type: string) => number;
+  readonly damageOf: (type: string) => number;
+}): CombatPlan => {
+  const cumulative = new Map<number, [number, number]>();
+  const rowOf = (seat: number): [number, number] => {
+    const row = cumulative.get(seat);
+    if (row !== undefined) return row;
+    const created: [number, number] = [0, 0];
+    cumulative.set(seat, created);
+    return created;
+  };
+  const snapshots = new Map<number, ReadonlyMap<number, readonly [number, number]>>();
+  let previous: ReplayTickLine | undefined;
+  for (const tick of input.ticks) {
+    if (previous !== undefined) {
+      const previousById = new Map(previous.units.map((unit) => [unit.id, unit]));
+      const currentById = new Map(tick.units.map((unit) => [unit.id, unit]));
+      for (const event of tick.events) {
+        if (event.kind !== "unit-destroyed") continue;
+        const victim = previousById.get(event.subjectId);
+        if (victim === undefined) continue;
+        rowOf(victim.owner)[1] += 1;
+        const reach = (type: string): number => input.rangeOf(type) + input.speedOf(victim.type);
+        const candidateSeats = new Set<number>();
+        for (const attacker of previous.units) {
+          if (attacker.owner === victim.owner) continue;
+          if (input.damageOf(attacker.type) <= 0) continue;
+          const distance = Math.max(
+            Math.abs(attacker.x - victim.x),
+            Math.abs(attacker.y - victim.y),
+          );
+          if (distance > reach(attacker.type)) continue;
+          // 本 tick 还活着且挪了位置的单位执行的是移动意图,不是攻击,剔除;
+          // 本 tick 战死者不在当前行里,但它的攻击在死亡前已经结算,留在候选里。
+          const now = currentById.get(attacker.id);
+          if (now !== undefined && (now.x !== attacker.x || now.y !== attacker.y)) continue;
+          candidateSeats.add(attacker.owner);
+        }
+        if (candidateSeats.size === 1) {
+          rowOf([...candidateSeats][0]!)[0] += 1;
+        }
+      }
+    }
+    snapshots.set(
+      tick.tick,
+      new Map([...cumulative].map(([seat, row]) => [seat, [...row] as const])),
+    );
+    previous = tick;
+  }
+  return {
+    recordOf: (tick, seat) => snapshots.get(tick)?.get(seat) ?? [0, 0],
+  };
 };
 
 /** 立绘 + 像素脚锚。素材缺席时返回 undefined,由调用方画印记。 */
@@ -312,51 +409,122 @@ const drawName = (
   ctx.fillText(name, header.left + bar + gap, textY + ascent);
 };
 
-/** 下半:三项计数整块垂直居中;数字与标签以包围盒对齐。 */
+/**
+ * 下半两行:上行三列等宽计数(兵力/基地/资源点,数字在上、标签在下),下行战绩 `K/D`
+ * 独占一行(小标签「战绩」+ 大数字整组居中)。两行拆开是因为三列同排时 `K/D` 五字符串
+ * 必然溢出邻列、把全牌字号拖到 12px 在手机上看不清;牌面加高后它独占整宽,25px 都装得下。
+ */
 const drawStats = (
   ctx: SKRSContext2D,
   cx: number,
   top: number,
   bottom: number,
-  values: readonly [number, number, number],
+  values: readonly [number, number, number, string],
   ink: string,
   dim: string,
 ): void => {
-  const numbers = values.map((value) => String(value));
-  const labels = ["单位", "基地", "资源点"] as const;
+  const counts = values.slice(0, 3).map((value) => String(value));
+  const record = values[3];
+  const countLabels = ["兵力", "基地", "资源点"] as const;
+  const recordLabel = "战绩";
+  // 上行列心等距 ±41/0,每列占宽 41(最右列的标签「资源点」39px 宽,正好贴着这条界,不再放宽)。
+  const centers = [-41, 0, 41] as const;
 
-  ctx.font = numberFont(NUMBER_SIZE);
-  const numberMetrics = numbers.map((text) => ctx.measureText(text));
+  // 每列按自己占宽独立缩字:兵力三位数时只缩兵力那列,不连坐另两列。
+  const fitSize = (text: string, maxWidth: number, start: number): number => {
+    let size = start;
+    ctx.font = numberFont(size);
+    while (ctx.measureText(text).width > maxWidth && size > 12) {
+      size -= 1;
+      ctx.font = numberFont(size);
+    }
+    return size;
+  };
+  const countSizes = counts.map((text) => fitSize(text, 39, NUMBER_SIZE));
+  const countMetrics = counts.map((text, index) => {
+    ctx.font = numberFont(countSizes[index] ?? NUMBER_SIZE);
+    return ctx.measureText(text);
+  });
   ctx.font = font(LABEL_SIZE);
-  const labelMetrics = labels.map((text) => ctx.measureText(text));
+  const labelWidth = ctx.measureText(recordLabel).width;
+  const labelMetrics = countLabels.map((text) => ctx.measureText(text));
 
-  const numberAscent = Math.max(
-    ...numberMetrics.map((m) => m.actualBoundingBoxAscent || NUMBER_SIZE * 0.72),
-  );
-  const numberDescent = Math.max(
-    ...numberMetrics.map((m) => m.actualBoundingBoxDescent || NUMBER_SIZE * 0.2),
-  );
+  // 下行:「战绩」小标签 + `K/D` 大数字整组居中;组宽超过分隔线内宽(124)时只缩数字。
+  const recordGap = 8;
+  const recordSize = ((): number => {
+    let size = RECORD_SIZE;
+    ctx.font = numberFont(size);
+    while (labelWidth + recordGap + ctx.measureText(record).width > 124 && size > 12) {
+      size -= 1;
+      ctx.font = numberFont(size);
+    }
+    return size;
+  })();
+  ctx.font = numberFont(recordSize);
+  const recordMetrics = ctx.measureText(record);
+  const recordWidth = recordMetrics.width;
+
+  const maxAscent = (
+    metrics: readonly { readonly actualBoundingBoxAscent?: number }[],
+    sizes: readonly number[],
+    fallback: number,
+  ): number =>
+    Math.max(...metrics.map((m, i) => m.actualBoundingBoxAscent || (sizes[i] ?? fallback) * 0.72));
+  const maxDescent = (
+    metrics: readonly { readonly actualBoundingBoxDescent?: number }[],
+    sizes: readonly number[],
+    fallback: number,
+  ): number =>
+    Math.max(...metrics.map((m, i) => m.actualBoundingBoxDescent || (sizes[i] ?? fallback) * 0.2));
+
+  const countAscent = maxAscent(countMetrics, countSizes, NUMBER_SIZE);
+  const countDescent = maxDescent(countMetrics, countSizes, NUMBER_SIZE);
   const labelAscent = Math.max(
     ...labelMetrics.map((m) => m.actualBoundingBoxAscent || LABEL_SIZE * 0.74),
   );
   const labelDescent = Math.max(
     ...labelMetrics.map((m) => m.actualBoundingBoxDescent || LABEL_SIZE * 0.2),
   );
-  const gap = 5;
-  const blockHeight = numberAscent + numberDescent + gap + labelAscent + labelDescent;
+  const recordAscent = Math.max(
+    recordMetrics.actualBoundingBoxAscent || recordSize * 0.72,
+    labelAscent,
+  );
+  const recordDescent = Math.max(
+    recordMetrics.actualBoundingBoxDescent || recordSize * 0.2,
+    labelDescent,
+  );
+
+  const gapCounts = 5;
+  const rowGap = 10;
+  const countsBlock = countAscent + countDescent + gapCounts + labelAscent + labelDescent;
+  const recordBlock = recordAscent + recordDescent;
+  const blockHeight = countsBlock + rowGap + recordBlock;
   const rowTop = top + Math.floor((bottom - top - blockHeight) / 2);
 
-  numbers.forEach((number, index) => {
-    const x = cx + 41 * (index - 1);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "alphabetic";
-    ctx.font = numberFont(NUMBER_SIZE);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  counts.forEach((count, index) => {
+    const x = cx + (centers[index] ?? 0);
+    ctx.font = numberFont(countSizes[index] ?? NUMBER_SIZE);
     ctx.fillStyle = ink;
-    ctx.fillText(number, x, rowTop + numberAscent);
+    ctx.fillText(count, x, rowTop + countAscent);
     ctx.font = font(LABEL_SIZE);
     ctx.fillStyle = dim;
-    ctx.fillText(labels[index] ?? "", x, rowTop + numberAscent + numberDescent + gap + labelAscent);
+    ctx.fillText(
+      countLabels[index] ?? "",
+      x,
+      rowTop + countAscent + countDescent + gapCounts + labelAscent,
+    );
   });
+
+  const recordBaseline = rowTop + countsBlock + rowGap + recordAscent;
+  const recordTotal = labelWidth + recordGap + recordWidth;
+  ctx.font = font(LABEL_SIZE);
+  ctx.fillStyle = dim;
+  ctx.fillText(recordLabel, cx - recordTotal / 2 + labelWidth / 2, recordBaseline);
+  ctx.font = numberFont(recordSize);
+  ctx.fillStyle = ink;
+  ctx.fillText(record, cx + recordTotal / 2 - recordWidth / 2, recordBaseline);
   ctx.textAlign = "left";
 };
 
@@ -424,6 +592,7 @@ const drawBoard = (
   booth: Booth,
   tick: ReplayTickLine,
   call: string | undefined,
+  combat?: CombatPlan,
 ): void => {
   const palette = paletteOf(stage);
   const cx = Math.round(booth.cx);
@@ -431,7 +600,8 @@ const drawBoard = (
   const left = cx - BOARD.dx;
 
   if (stage !== undefined) {
-    ctx.drawImage(stage.board.image as unknown as Canvas, left, top);
+    // 牌高已高于底图素材(150×102)的自然高:纵向拉伸到牌高,木纹拉长而不是露底。
+    ctx.drawImage(stage.board.image as unknown as Canvas, left, top, BOARD.width, BOARD.height);
   } else {
     ctx.fillStyle = mixCss(palette.ramp[1]!, palette.ramp[3]!, 0.4);
     roundRect(ctx, left, top, BOARD.width, BOARD.height, 4);
@@ -453,7 +623,7 @@ const drawBoard = (
       cx,
       divider + 1,
       top + FACE_BOTTOM,
-      countsOf(tick).get(seat.seat) ?? [0, 0, 0],
+      boardStatsOf(tick, combat).get(seat.seat) ?? [0, 0, 0, "0/0"],
       palette.ink,
       palette.dim,
     );
@@ -575,6 +745,7 @@ const paintBooth = (
   tick: ReplayTickLine,
   portrait: Portrait | undefined,
   call: string | undefined,
+  combat?: CombatPlan,
 ): void => {
   const cx = Math.round(booth.cx);
   const top = Math.round(booth.cy) - PLATFORM.dy;
@@ -601,7 +772,7 @@ const paintBooth = (
     drawStandIn(ctx, seat, cx, footY);
   }
 
-  drawBoard(ctx, stage, seat, booth, tick, call);
+  drawBoard(ctx, stage, seat, booth, tick, call, combat);
 };
 
 /**
@@ -619,14 +790,15 @@ export const drawSettled = (
   tick: ReplayTickLine,
   portrait: Portrait | undefined,
   state: SettledState = STANDING,
+  combat?: CombatPlan,
 ): void => {
   if (!state.eliminated) {
-    paintBooth(ctx, stage, seat, booth, tick, portrait, boardCallOf(false));
+    paintBooth(ctx, stage, seat, booth, tick, portrait, boardCallOf(false), combat);
     return;
   }
   const fade = Math.max(0, Math.min(1, state.fade));
   if (fade < 1) {
-    paintBooth(ctx, stage, seat, booth, tick, portrait, boardCallOf(false));
+    paintBooth(ctx, stage, seat, booth, tick, portrait, boardCallOf(false), combat);
   }
   // 出局姿态缺席时退回在场态的图,但文案照改——文案是判据,不能因为缺图就不显示。
   ctx.save();
@@ -639,6 +811,7 @@ export const drawSettled = (
     tick,
     eliminatedArtOf(stage, seat) ?? portrait,
     boardCallOf(true),
+    combat,
   );
   ctx.restore();
 };
@@ -781,12 +954,14 @@ export const drawOpening = (
   tick: ReplayTickLine,
   portraits: ReadonlyMap<number, Portrait>,
   timeSec: number,
+  combat?: CombatPlan,
 ): void => {
   const booths = boothsOf(seats);
   if (timeSec >= OPENING_END) {
     for (const seat of seats) {
       const booth = booths.find((candidate) => candidate.seat === seat.seat);
-      if (booth !== undefined) drawSettled(ctx, stage, seat, booth, tick, portraits.get(seat.seat));
+      if (booth !== undefined)
+        drawSettled(ctx, stage, seat, booth, tick, portraits.get(seat.seat), STANDING, combat);
     }
     return;
   }
@@ -853,7 +1028,7 @@ export const drawOpening = (
     if (plateIn > 0) {
       ctx.save();
       ctx.globalAlpha = plateIn;
-      drawBoard(ctx, stage, seat, booth, tick, boardCallOf(false));
+      drawBoard(ctx, stage, seat, booth, tick, boardCallOf(false), combat);
       ctx.restore();
     }
   }

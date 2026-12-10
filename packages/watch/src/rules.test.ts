@@ -29,6 +29,10 @@ it("仓库里的 v2 规则集:四条兵种线都取到 hp,占领满格是 captur
   expect(rules.maxHpOf("worker")).toBeGreaterThan(0);
   expect(rules.maxHpOf("melee")).toBeGreaterThan(rules.maxHpOf("worker"));
   expect(rules.maxHpOf("unknown-type")).toBe(1);
+  // 战绩归因要的两个数同路读出:worker 恒 0 伤(不可能是凶手),远程射程大于近战。
+  expect(rules.damageOf("worker")).toBe(0);
+  expect(rules.damageOf("melee")).toBeGreaterThan(0);
+  expect(rules.rangeOf("ranged")).toBeGreaterThan(rules.rangeOf("melee"));
   expect(rules.captureTicks).toBeGreaterThan(0);
 });
 
@@ -48,14 +52,27 @@ it("缺兵种线 / 缺 captureTicks / 非法 JSON:三种都拒跑并点名路径
   writeFileSync(
     join(scratch, "rulesets", "v4.json"),
     JSON.stringify({
-      worker: { hp: 2 },
-      melee: { hp: 12 },
-      ranged: { hp: 4 },
-      cavalry: { hp: 6 },
+      worker: { hp: 2, range: 1, damage: 0 },
+      melee: { hp: 12, range: 1, damage: 3 },
+      ranged: { hp: 4, range: 2, damage: 2 },
+      cavalry: { hp: 6, range: 1, damage: 2 },
     }),
   );
   expect(() => loadRenderRules(scratch, "v4")).toThrowError(/captureTicks/);
 
   writeFileSync(join(scratch, "rulesets", "v5.json"), "{ 不是 JSON");
   expect(() => loadRenderRules(scratch, "v5")).toThrowError(/不是合法 JSON/);
+
+  // range/damage 与 hp 同级:缺数即拒跑(射程读错会把真凶手排除、归错 K,比拒跑坏)。
+  writeFileSync(
+    join(scratch, "rulesets", "v6.json"),
+    JSON.stringify({
+      worker: { hp: 2, damage: 0 },
+      melee: { hp: 12, range: 1, damage: 3 },
+      ranged: { hp: 4, range: 2, damage: 2 },
+      cavalry: { hp: 6, range: 1, damage: 2 },
+      captureTicks: 10,
+    }),
+  );
+  expect(() => loadRenderRules(scratch, "v6")).toThrowError(/v6\.json.*worker\.range/);
 });

@@ -1,8 +1,8 @@
 /**
- * 对战板:三项计数、展位几何、开场动作。
+ * 对战板:数据牌四项、展位几何、开场动作。
  *
  * 断言只打**能从回放算出来、且画面上说得清**的三件事:
- * ① 计数与 tick 一致(单位/基地/资源点分开,不合并成「据点」);
+ * ① 数据与 tick 一致(兵力=单位数,基地/资源点=自方点位计数分开报,战绩 K/D 由累计计划预计算);
  * ② 展位在四角且不压进战场(边界由 LAYOUT 决定,不是手写的坐标表);
  * ③ 开场动作是单调的:进度越大脚越靠近石台,且石板/数据牌晚于立绘出现。
  */
@@ -19,8 +19,9 @@ import { familyOf, type SeatView } from "./replay-frame.js";
 import type { TimelineFrame } from "./timeline.js";
 import {
   boardCallOf,
+  boardStatsOf,
   boothsOf,
-  countsOf,
+  combatPlanOf,
   drawOpening,
   drawSettled,
   ELIMINATION_FADE,
@@ -82,18 +83,141 @@ const tick = (): ReplayTickLine => ({
       producing: null,
       remaining: 100,
     },
+    // 座位 1 的采空矿:资源点按归属计数,采空仍是自方的点,照样算进资源点计数。
+    {
+      id: 14,
+      kind: "resource",
+      x: 7,
+      y: 7,
+      owner: 1,
+      progressOwner: -1,
+      progress: 0,
+      producing: null,
+      remaining: 0,
+    },
   ],
   events: [],
   stateHash: "c".repeat(64),
 });
 
-it("计数:单位/基地/资源点分别算,中立资源点不计给任何座位", () => {
-  const counts = countsOf(tick());
-  expect(counts.get(0)).toEqual([2, 1, 1]);
-  expect(counts.get(1)).toEqual([1, 1, 0]);
-  expect(counts.get(2)).toEqual([0, 0, 0]);
+it("数据牌四项:兵力=单位数,基地/资源点分开计数;无战绩计划时战绩退化为 0/0", () => {
+  const stats = boardStatsOf(tick());
+  // 座位 0:2 个单位、1 基地、1 资源点;座位 1 的采空矿仍是自方资源点,照计。
+  expect(stats.get(0)).toEqual([2, 1, 1, "0/0"]);
+  expect(stats.get(1)).toEqual([1, 1, 1, "0/0"]);
+  expect(stats.get(2)).toEqual([0, 0, 0, "0/0"]);
+  expect(stats.get(3)).toEqual([0, 0, 0, "0/0"]);
   // 中立点的 owner 是 -1,不该在四个座位里冒出第五行。
-  expect(counts.size).toBe(4);
+  expect(stats.size).toBe(4);
+});
+
+/** 战绩测试用的最小 tick:只带玩家行、单位与死亡事件,点位无关紧要。 */
+const combatTick = (
+  at: number,
+  units: ReplayTickLine["units"],
+  events: ReplayTickLine["events"],
+): ReplayTickLine => ({
+  type: "tick",
+  tick: at,
+  players: SEATS.map((seat) => ({
+    index: seat.seat as 0 | 1 | 2 | 3,
+    resources: 0,
+    alive: true,
+    exceptionTicks: 0,
+  })),
+  units,
+  sites: [],
+  events,
+  stateHash: "c".repeat(64),
+});
+
+const unit = (
+  id: number,
+  owner: number,
+  type: ReplayTickLine["units"][number]["type"],
+  x: number,
+  y: number,
+): ReplayTickLine["units"][number] => ({
+  id,
+  owner: owner as 0 | 1 | 2 | 3,
+  type,
+  x,
+  y,
+  hp: 10,
+  carrying: 0,
+});
+
+it("战绩归因:唯一候选座位得 K,自方阵亡得 D;移动者与工人不入候选", () => {
+  // t0→t1:座位1 的 id10 被座位0 的 id1(melee,相邻未动)杀死。
+  // 座位2 的工人 id4 同样相邻但 damage=0;座位3 的 id5 在上一 tick 也相邻,但本 tick 移动了——
+  // 执行移动意图的单位不可能同时攻击,两个都要被剔除,否则候选多座位、K 就归不了。
+  const t0 = combatTick(
+    0,
+    [
+      unit(1, 0, "melee", 5, 6),
+      unit(10, 1, "melee", 5, 5),
+      unit(4, 2, "worker", 4, 5),
+      unit(5, 3, "melee", 6, 5),
+    ],
+    [],
+  );
+  // t1 里座位1 补出 id6 贴住 id1,为下一步互杀备好上一 tick 的存活池。
+  const t1 = combatTick(
+    1,
+    [
+      unit(1, 0, "melee", 5, 6),
+      unit(4, 2, "worker", 4, 5),
+      unit(5, 3, "melee", 0, 0),
+      unit(6, 1, "melee", 5, 7),
+    ],
+    [{ kind: "unit-destroyed", subjectId: 10 }],
+  );
+  // t1→t2:互杀。id1 与 id6 同 tick 结算死亡——凶手池必须用上一 tick,
+  // 用死亡 tick 的存活池会把两个战死者都漏掉。同时第 8/9/7 号单位在这一帧已到位待战。
+  const t2 = combatTick(
+    2,
+    [
+      unit(4, 2, "worker", 4, 5),
+      unit(5, 3, "melee", 0, 0),
+      unit(8, 0, "melee", 9, 9),
+      unit(9, 1, "melee", 11, 9),
+      unit(7, 2, "melee", 10, 9),
+    ],
+    [
+      { kind: "unit-destroyed", subjectId: 1 },
+      { kind: "unit-destroyed", subjectId: 6 },
+    ],
+  );
+  // t2→t3:座位2 的 id7 同时落入座位0、座位1 的射程——候选多座位,留空不计 K,但 D 照记。
+  const t3 = combatTick(
+    3,
+    [
+      unit(4, 2, "worker", 4, 5),
+      unit(5, 3, "melee", 0, 0),
+      unit(8, 0, "melee", 9, 9),
+      unit(9, 1, "melee", 11, 9),
+    ],
+    [{ kind: "unit-destroyed", subjectId: 7 }],
+  );
+  const plan = combatPlanOf({
+    ticks: [t0, t1, t2, t3],
+    rangeOf: (type) => (type === "ranged" ? 3 : 1),
+    speedOf: () => 1,
+    damageOf: (type) => (type === "worker" ? 0 : 2),
+  });
+  expect(plan.recordOf(0, 0)).toEqual([0, 0]);
+  expect(plan.recordOf(1, 0)).toEqual([1, 0]);
+  expect(plan.recordOf(1, 1)).toEqual([0, 1]);
+  expect(plan.recordOf(1, 2)).toEqual([0, 0]);
+  // 互杀后:座位0 再得一 K(共 2)、自家 id1 阵亡;座位1 得一 K、自家 id6 阵亡(D 共 2:含 t1 的 id10)。
+  expect(plan.recordOf(2, 0)).toEqual([2, 1]);
+  expect(plan.recordOf(2, 1)).toEqual([1, 2]);
+  // 多座位候选不归因:座位2 只加 D,无人加 K。
+  expect(plan.recordOf(3, 2)).toEqual([0, 1]);
+  expect(plan.recordOf(3, 0)).toEqual([2, 1]);
+  // 牌面第四项把同一份计划渲染成 `K/D` 串。
+  expect(boardStatsOf(t3, plan).get(0)?.[3]).toBe("2/1");
+  expect(boardStatsOf(t3, plan).get(2)?.[3]).toBe("0/1");
 });
 
 it("展位几何:四人分居四角,中线落在各自的外沿里,不压进战场", () => {

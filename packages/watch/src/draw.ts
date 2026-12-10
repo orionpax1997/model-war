@@ -42,6 +42,7 @@ import {
   openingVeil,
   settledStateOf,
   type Booth,
+  type CombatPlan,
   type EliminationPlan,
   type Portrait,
   type StageAssets,
@@ -80,6 +81,11 @@ export type Surface = Battlefield & {
    * 没传时每个座位都按在场画——单帧绘图与截图对比因此仍然只吃「战场 + 展位」。
    */
   readonly eliminations?: EliminationPlan;
+  /**
+   * 累计战绩计划(K/D):装载一局时预计算(它读整局 ticks 的死亡事件)。
+   * 没传时数据牌战绩退化成 `0/0`——单帧绘图与截图对比因此仍然只吃「战场 + 展位」。
+   */
+  readonly combat?: CombatPlan;
   veil?: Canvas;
 };
 
@@ -91,6 +97,7 @@ export const createSurface = (
   portraits: ReadonlyMap<number, Portrait> = new Map(),
   stage?: StageAssets,
   eliminations?: EliminationPlan,
+  combat?: CombatPlan,
 ): Surface => {
   const loaded = pack ?? loadPack();
   const canvas = createCanvas(LOGIC_W, LOGIC_H);
@@ -119,6 +126,7 @@ export const createSurface = (
     portraits,
     stage,
     ...(eliminations === undefined ? {} : { eliminations }),
+    ...(combat === undefined ? {} : { combat }),
   };
 };
 
@@ -277,6 +285,7 @@ export const paintFrame = (
       paint.view.tick,
       surface.portraits,
       paint.view.timeSec,
+      surface.combat,
     );
   } else {
     for (const booth of surface.booths) {
@@ -296,6 +305,7 @@ export const paintFrame = (
           booth.seat,
           surface.eliminations?.ageOf(paint.view.index, booth.seat) ?? 0,
         ),
+        surface.combat,
       );
     }
   }

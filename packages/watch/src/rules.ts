@@ -39,6 +39,16 @@ export type RenderRules = {
    * 一格判,骑兵(speed 2)的每一步都会被当成传送丢掉。取不到时按 1,即退回「一 tick 一格」。
    */
   readonly speedOf: (type: string) => number;
+  /**
+   * 兵种 → 攻击射程(`range`,切比雪夫格数)。数据牌战绩的击杀归因要用它:
+   * 没有射程就划不出「谁可能打中了谁」的候选范围,归因只能靠猜。
+   */
+  readonly rangeOf: (type: string) => number;
+  /**
+   * 兵种 → 每击伤害(`damage`)。击杀归因的候选必须能伤人——worker 的 damage 是 0,
+   * 它站在旁边不构成可能凶手。未登记的兵种按 0(不可能是凶手)。
+   */
+  readonly damageOf: (type: string) => number;
   /** 占领进度的满格 tick 数(`captureTicks`)。进度弧的比例基准。 */
   readonly captureTicks: number;
 };
@@ -90,6 +100,8 @@ export const loadRenderRules = (root: string, version: string): RenderRules => {
   }
   const table = new Map<ReplayUnitType, number>();
   const speeds = new Map<ReplayUnitType, number>();
+  const ranges = new Map<ReplayUnitType, number>();
+  const damages = new Map<ReplayUnitType, number>();
   for (const line of UNIT_LINES) {
     const stats = Reflect.get(parsed, line);
     const hp = typeof stats === "object" && stats !== null ? Reflect.get(stats, "hp") : undefined;
@@ -101,6 +113,20 @@ export const loadRenderRules = (root: string, version: string): RenderRules => {
     const speed =
       typeof stats === "object" && stats !== null ? Reflect.get(stats, "speed") : undefined;
     speeds.set(line, typeof speed === "number" && speed > 0 ? Math.trunc(speed) : 1);
+    // range/damage 不给缺省:射程读错会把真凶手排除出候选集,归因就变成错杀,
+    // 比「读不到拒跑」坏得多。所以与 hp 同级,缺数即拒跑(0 是合法值,如 worker 的 damage)。
+    const range =
+      typeof stats === "object" && stats !== null ? Reflect.get(stats, "range") : undefined;
+    if (typeof range !== "number" || range < 0) {
+      throw new RulesetLookupError(`${path} 的 ${line}.range 不是非负数,击杀归因画不出来`);
+    }
+    ranges.set(line, range);
+    const damage =
+      typeof stats === "object" && stats !== null ? Reflect.get(stats, "damage") : undefined;
+    if (typeof damage !== "number" || damage < 0) {
+      throw new RulesetLookupError(`${path} 的 ${line}.damage 不是非负数,击杀归因画不出来`);
+    }
+    damages.set(line, damage);
   }
   const captureTicks = Reflect.get(parsed, "captureTicks");
   if (typeof captureTicks !== "number" || captureTicks <= 0) {
@@ -109,6 +135,8 @@ export const loadRenderRules = (root: string, version: string): RenderRules => {
   return {
     maxHpOf: (type) => (isUnitLine(type) ? (table.get(type) ?? 1) : 1),
     speedOf: (type) => (isUnitLine(type) ? (speeds.get(type) ?? 1) : 1),
+    rangeOf: (type) => (isUnitLine(type) ? (ranges.get(type) ?? 0) : 0),
+    damageOf: (type) => (isUnitLine(type) ? (damages.get(type) ?? 0) : 0),
     captureTicks,
   };
 };
