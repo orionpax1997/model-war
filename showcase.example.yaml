@@ -6,7 +6,7 @@
 #
 # 一期 ≈ 24 局 ≈ 2 分钟。想多要素材就换 `masterSeed` 再跑一批(同目录重跑即续跑)。
 # 想把某一局剪成视频:`modelwar render runs/<dir>/matches/<对局>/replay.jsonl -o renders/<名>.mp4`。
-# 挑值得剪的局:`python3 scripts/rank-matches.py runs/<dir>`。
+# 挑值得剪的局:用本地自备脚本对 runs/<dir> 的回放按事件密度与领先易主排序(挑局脚本不入库,按需自备)。
 
 # 本期种子。换一期就换这个名字——它决定全部对局的地图与座位。
 masterSeed: "2026-12-07-ep01"

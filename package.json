@@ -25,7 +25,7 @@
     "fmt": "oxfmt --check apps packages package.json tsconfig.base.json tsconfig.scripts.json tsconfig.json vitest.config.ts vitest.global-setup.ts vitest.kernel-guard.setup.ts pnpm-workspace.yaml .oxfmtrc.json .oxlintrc.json .dependency-cruiser.js",
     "lint": "oxlint apps packages",
     "setup:hooks": "git config core.hooksPath .githooks",
-    "setup:sandbox": "bash scripts/setup-sandbox.sh",
+    "setup:sandbox": "bash packages/tools/src/sandbox-setup/setup-sandbox.sh",
     "gate:toolchain": "node packages/tools/src/toolchain-coupling.ts",
     "gate:toolchain:quickjs": "node packages/tools/src/gate/run-quickjs-coupling-gate.ts",
     "gate:types": "tsc -b --pretty false && oxlint --type-aware apps packages",

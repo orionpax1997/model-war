@@ -67,3 +67,8 @@ render/**
 # 模型出站请求的旁录（`MODELWAR_DUMP_REQUESTS`，见 packages/gen/src/http/request-dump.ts）：
 # 含完整提示词与工具声明，只服务本机排查，不入库
 .requests/
+
+# 非业务的本地脚本（不入库，文件只在本机保留）：showcase 挑局脚本是娱乐条线剪辑辅助，
+# 凭证 wizard 是节点 J 的一次性人工前置（办完即可删）——都不进仓库。
+/scripts/rank-matches.py
+/scripts/setup-model-credentials.sh

@@ -91,7 +91,7 @@ jobs:
 
       # 沙箱前置只对真跑 bwrap 的那条腿做:bubblewrap 不在 runner 镜像的预装清单里,而
       # Ubuntu 24.04 起默认限制非特权 user namespace。仍然只调命名脚本——apt-get / sysctl
-      # 都在 `scripts/setup-sandbox.sh` 里,workflow 里一个裸命令都没有(ADR-0033、hld §2.2.7)。
+      # 都在 `packages/tools/src/sandbox-setup/setup-sandbox.sh` 里,workflow 里一个裸命令都没有(ADR-0033、hld §2.2.7)。
       # 放在 install 之前:环境准备好之前不装依赖,失败点更靠前。
       - name: Setup sandbox
         if: matrix.script == 'verify:kernel'
