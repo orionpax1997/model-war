@@ -137,16 +137,16 @@ export type GenerationOptions = {
   readonly preflight?: () => void;
 };
 
-/** 旁录的默认目录(`MODELWAR_DUMP_REQUESTS=1` 时的取值),与 `archive/` 同层、不入库。 */
+/** 旁录的默认目录(缺省开时落这里,`MODELWAR_DUMP_REQUESTS=1` 亦然),与 `archive/` 同层、不入库。 */
 const REQUESTS_DIR = ".requests";
 
 const messageOf = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
 
 /**
- * 出站请求旁录的开关。返回 `undefined` 即关(默认)。
+ * 出站请求旁录的开关。返回 `undefined` 即关(仅环境变量显式关时;缺省见 `dumpDirFrom`)。
  *
- * 开关的取值与目录解析归 `request-dump.ts`(那里也是「为什么默认关」的论证);这里只回答
+ * 开关的取值与目录解析归 `request-dump.ts`(那里也是「缺省开」的裁决与论证);这里只回答
  * 「这一跑的默认目录在哪」。
  */
 const dumperOf = (options: {

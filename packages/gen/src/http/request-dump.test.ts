@@ -1,5 +1,6 @@
 /**
- * 旁录开关的解析:一个环境变量三种写法(目录 / `1` / 关闭),而「默认关」是它最重要的一条性质。
+ * 旁录开关的解析:一个环境变量三种写法(目录 / `1` / 关闭),而「缺省开」是它现在的性质
+ * (2026-12-11 carbon 脚本随失败整份丢失、旁录当时默认关,由关翻开)。
  */
 
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -23,8 +24,8 @@ afterEach(() => {
   }
 });
 
-it("未设置 → 关(默认)", () => {
-  expect(dumpDirFrom({ value: undefined, defaultDir: DEFAULT_DIR })).toBeUndefined();
+it("未设置 → 开,用默认目录(缺省开)", () => {
+  expect(dumpDirFrom({ value: undefined, defaultDir: DEFAULT_DIR })).toBe(DEFAULT_DIR);
 });
 
 it("空串 / 0 / false(不分大小写)→ 关", () => {

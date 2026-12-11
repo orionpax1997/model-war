@@ -21,10 +21,15 @@
  *
  * ── 为什么是环境变量面,而不是 `models.yaml` 或 CLI 旗标 ──
  *
- * 它不开一种能力、不改任何策略,只多写一个文件;关着时行为逐字节不变(调用点包在「开关开了」
- * 的分支里)。挂到 `models.yaml` 是给每季配置面加一个与赛季无关的旋钮;挂到 CLI 是给
- * `modelwar gen` 加一个选项。`MODELWAR_DUMP_REQUESTS` 是「这台机器的取证开关」,与
+ * 它不开一种能力、不改任何策略,只多写文件;开着与关着时请求行为逐字节不变(调用点包在
+ * 「开关开了」的分支里)。挂到 `models.yaml` 是给每季配置面加一个与赛季无关的旋钮;挂到 CLI
+ * 是给 `modelwar gen` 加一个选项。`MODELWAR_DUMP_REQUESTS` 是「这台机器的取证开关」,与
  * `packages/tools` 的测法面同一形态。
+ *
+ * **缺省开**(未设置即用默认目录):取证的价值只在事故发生的当下兑现,事后补开什么都录不到。
+ * 2026-12-11 carbon 的整份参赛脚本随墙钟失败丢失——失败档只存了 write 步的 kind,旁录当时
+ * 默认关,发出去过的字节在本机任何地方都不存在。裁决由此翻转:缺省开,要关显式
+ * `MODELWAR_DUMP_REQUESTS=0`(或空串 / `false`)。
  *
  * ── 目录与命名 ──
  *
@@ -41,21 +46,25 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-/** 视为关闭的取值。未设置也算关闭(见 `dumpDirFrom` 的 `undefined` 分支)。 */
+/** 视为关闭的取值(显式关)。未设置不再算关闭:缺省开,用默认目录。 */
 const OFF_VALUES = new Set(["", "0", "false"]);
 
 /**
  * 读开关:返回目录即开启,返回 `undefined` 即关闭。
  *
- * `1` / `true` 是「开,用默认目录」;其余非空、非 `false` 的值一律当目录用——路径直接写进环境
- * 变量是最省事的形态,再拆一个 `MODELWAR_DUMP_DIR` 只会让两个变量互相解释。
+ * 未设置 → 开,用默认目录(缺省开,见文件头);`1` / `true` 同义;空串 / `0` / `false`
+ * (不分大小写)→ 关;其余非空值一律当目录用——路径直接写进环境变量是最省事的形态,
+ * 再拆一个 `MODELWAR_DUMP_DIR` 只会让两个变量互相解释。
  */
 export const dumpDirFrom = (options: {
   readonly value: string | undefined;
   readonly defaultDir: string;
 }): string | undefined => {
   const value = options.value?.trim();
-  if (value === undefined || OFF_VALUES.has(value.toLowerCase())) {
+  if (value === undefined) {
+    return options.defaultDir;
+  }
+  if (OFF_VALUES.has(value.toLowerCase())) {
     return undefined;
   }
   return value === "1" || value.toLowerCase() === "true" ? options.defaultDir : value;
