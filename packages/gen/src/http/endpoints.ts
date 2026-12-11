@@ -37,8 +37,11 @@ import type { EndpointFamily, ModelConfig } from "../config.js";
 import { isRecord } from "../record.js";
 import {
   chatReasoningStream,
+  generateContentReasoningStream,
+  generateContentSignaturesOf,
   messagesReasoningStream,
   readChatReasoning,
+  readGenerateContentReasoning,
   readMessagesReasoning,
   readResponsesReasoning,
   writeChatReasoning,
@@ -287,13 +290,20 @@ const RESPONSES_REASONING: ReasoningCapability = {
 };
 
 /**
- * generate-content 族:显式丢弃。
+ * generate-content 族:签名回传(`thoughtSignature`)。
  *
- *  只裁了三族(签名回传 / 加密回传 / 普通推理丢弃),这一族的思考段(`part.thought`)
- * 既没有签名也没有加密块,所以不发明一种回传:声明成 `drop`,让「这一族不回传」成为一条
- * 写下来的事实,而不是一处省略。
+ * 与 messages 族同属**签名回传**,不同在签名挂在段上而非单独的块上:读时按「第几个
+ * `functionCall` 段」关联,写时逐段贴回对应段(carbon 上游缺了它整请求 400)。
+ * `thought` 正文照旧不回喂。
  */
-const GENERATE_CONTENT_REASONING: ReasoningCapability = { carry: "drop", read: () => undefined };
+const GENERATE_CONTENT_REASONING: ReasoningCapability = {
+  carry: "signed",
+  read: (root) =>
+    echoWith(
+      GENERATE_CONTENT_REASONING,
+      readGenerateContentReasoning(asRecord(asArray(root.candidates)[0])),
+    ),
+};
 
 // ── chat-completions(OpenAI 系)─────────────────────────────────────────────
 
@@ -1022,19 +1032,57 @@ const generateContentConfig = (params: ModelParams): Record<string, unknown> => 
 };
 
 /**
+ * 工具参数的 Google 化清洗:递归剔除 `additionalProperties` 键。
+ *
+ * Google 的 Schema 子集没有这个字段,带上它上游整请求 400(2026-12-11 carbon 经 zen
+ * 实测:`Unknown name "additionalProperties" at 'tools[0].function_declarations[0].parameters...'`,
+ * 同形状请求在 flash-lite 上游却被容忍——容忍与否随上游实现变,翻译层不赌)。剔掉它只少一层
+ * 「禁止额外字段」的约束,参数形状本身不变。其余键原样透传,不预判上游词表。
+ */
+const googleParametersOf = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map((item) => googleParametersOf(item));
+  }
+  if (!isRecord(value)) {
+    return value;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (key === "additionalProperties") {
+      continue;
+    }
+    out[key] = googleParametersOf(item);
+  }
+  return out;
+};
+
+/**
  * 一条 assistant 消息的 `parts`:正文段(空串不发) → 每个 `toolCalls[i]` 一段 `functionCall`。
  *
  * 与 `messages` 族同一条纪律:`args` 是**对象**,历史里的 `argumentsJson` 须解析后才发得出去,
  * 解析不出的坏参数兜底 `{}`(那一步已被拒绝档挡下,兜底只影响下一轮读到的历史,不炸整场)。
  */
 const generateContentAssistantParts = (message: ChatMessage): Record<string, unknown>[] => {
+  // thoughtSignature 逐段贴回:第 i 个 functionCall 段带第 i 份签名(carbon 上游缺了整请求
+  // 400);正文段那份挂在 text 段上。签名按调用序号关联由 reasoning.ts 解释。
+  const signatures = generateContentSignaturesOf(
+    message.reasoning,
+    GENERATE_CONTENT_REASONING.carry,
+  );
   const parts: Record<string, unknown>[] = [];
   if (message.content.length > 0) {
-    parts.push({ text: message.content });
+    parts.push({
+      text: message.content,
+      ...(signatures.text === undefined ? {} : { thoughtSignature: signatures.text }),
+    });
   }
-  for (const call of message.toolCalls ?? []) {
-    parts.push({ functionCall: { name: call.name, args: toolInputOf(call) } });
-  }
+  (message.toolCalls ?? []).forEach((call, index) => {
+    const signature = signatures.byCall.get(index);
+    parts.push({
+      ...(signature === undefined ? {} : { thoughtSignature: signature }),
+      functionCall: { name: call.name, args: toolInputOf(call) },
+    });
+  });
   return parts;
 };
 
@@ -1171,7 +1219,7 @@ const generateContentBody: EndpointSpec["buildBody"] = (_config, messages, param
               functionDeclarations: tools.map((tool) => ({
                 name: tool.name,
                 description: tool.description,
-                parameters: tool.parameters,
+                parameters: googleParametersOf(tool.parameters),
               })),
             },
           ],
@@ -1192,11 +1240,13 @@ const createGenerateContentAccumulator = (): StreamAccumulator => {
   let rawStop: string | undefined;
   let usage: unknown;
   const calls: { name: string; args: Record<string, unknown> }[] = [];
+  const reasoning = generateContentReasoningStream(GENERATE_CONTENT_REASONING.carry);
   return {
     push: (frame) => {
       const root = asRecord(frame);
       const candidate = asRecord(asArray(root.candidates)[0]);
       text += generateContentText(candidate);
+      reasoning.push(candidate);
 
       // functionCall 段跨帧收:同一帧内出现多次 = 多次调用(逐条记);跨帧紧随的同名段 =
       // 同一调用的续写(args 浅合并、后写覆盖)。分界用「本帧已追加过的下标」而不是名字——
@@ -1229,11 +1279,13 @@ const createGenerateContentAccumulator = (): StreamAccumulator => {
         name: call.name,
         argumentsJson: JSON.stringify(call.args),
       }));
+      const echo = reasoning.result();
       return {
         text,
         finishReason: normalizeGenerateContentStop(rawStop),
         usage,
         ...(toolCalls.length === 0 ? {} : { toolCalls }),
+        ...(echo === undefined ? {} : { reasoning: echo }),
         stopDetails: generateContentStopDetails(rawStop),
       };
     },
@@ -1248,11 +1300,13 @@ const parseGenerateContent: EndpointSpec["parseResponse"] = (json) => {
     name: call.name,
     argumentsJson: JSON.stringify(call.args),
   }));
+  const echo = GENERATE_CONTENT_REASONING.read(root);
   return {
     text: generateContentText(candidate),
     finishReason: normalizeGenerateContentStop(rawStop),
     usage: root.usageMetadata,
     ...(toolCalls.length === 0 ? {} : { toolCalls }),
+    ...(echo === undefined ? {} : { reasoning: echo }),
     stopDetails: generateContentStopDetails(rawStop),
   };
 };

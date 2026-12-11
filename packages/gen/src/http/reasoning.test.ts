@@ -163,13 +163,29 @@ it("四条端点族的能力声明各自钉死", () => {
   expect(endpointSpec("messages").reasoning.carry).toBe("signed");
   expect(endpointSpec("chat-completions").reasoning.carry).toBe("encrypted");
   expect(endpointSpec("responses").reasoning.carry).toBe("encrypted");
-  // 推理控制只裁了三族:google 的思考段没有签名也没有加密块,显式声明为丢弃。
-  expect(endpointSpec("generate-content").reasoning.carry).toBe("drop");
+  // generate-content 是签名回传:段上的 thoughtSignature 须随历史带回(functionCall 段缺了
+  // 它上游整请求 400),没有签名的思考段正文仍不回喂。
+  expect(endpointSpec("generate-content").reasoning.carry).toBe("signed");
   expect(
     endpointSpec("generate-content").reasoning.read({
       candidates: [{ content: { parts: [{ thought: true, text: "思维链" }] } }],
     }),
   ).toBeUndefined();
+  expect(
+    endpointSpec("generate-content").reasoning.read({
+      candidates: [
+        {
+          content: {
+            parts: [{ thoughtSignature: "sig", functionCall: { name: "bash", args: {} } }],
+          },
+        },
+      ],
+    }),
+  ).toEqual({
+    carry: "signed",
+    blocks: [{ signature: "sig", callIndex: 0 }],
+    dropped: 0,
+  });
 });
 
 it("跨族复用推理回传当场响,而不是变成一次静默 400", () => {

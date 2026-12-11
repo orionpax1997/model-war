@@ -14,7 +14,7 @@
  * | `messages` | `content` 里 `type:"thinking"` 的块 + 它的 `signature` | **签名回传**:连签名原样送回;缺签名的块送回时不带它,并记一条丢块计数 |
  * | `responses` | `output` 里 `type:"reasoning"` 的条目(含 `encrypted_content`) | **加密回传**:条目原样送回 |
  * | `chat-completions` | `message.reasoning_details` 数组 | 普通推理内容(含 `reasoning_content`、`reasoning.text`)**丢弃**;`{type:"reasoning.encrypted"}` 原样回传 |
- * | `generate-content` | `parts[].thought` 的思维链 | 显式 `drop`: 只裁了三族,这一族的思考段没有签名也没有加密块,不发明一种回传 |
+ * | `generate-content` | `parts[].thoughtSignature`(段上的思维签名) | **签名回传**:签名按段带回,主要是 `functionCall` 段——缺了它上游整请求 400(carbon 实测);`thought` 正文仍不回喂 |
  *
  * `glyph-cluster` 的 `{type:"reasoning.encrypted", data:"gwst1.…", format:"stealth-v1"}` 属于
  * chat 族那一格:它是该族里**唯一有东西可回传**的形态,丢掉等于主动放弃跨步连续性。
@@ -282,4 +282,101 @@ export const writeResponsesReasoning = (
     assertCarry(declared, echo, "responses");
   }
   return [...(echo === undefined ? [] : echo.blocks), message];
+};
+
+// ── generate-content(Google Gemini 系)──────────────────────────────────────
+
+/**
+ * 读一个候选的推理签名:逐段收 `thoughtSignature`,并记下它挂在第几个 `functionCall` 段上
+ * (`callIndex`,非调用段记 `-1`)。
+ *
+ * 与 messages 族的 thinking 签名同属**签名回传**:签名是不透明字节,只有产出它的那一族
+ * 知道该贴回哪个段。Google 的规矩是逐段的——历史里每个 `functionCall` 段都须带回它自己的
+ * `thoughtSignature`,缺一段整请求 400(2026-12-11 carbon 经 zen 实测)。`<error>...` 同段
+ * 的签名与调用在同一 part 上到达,关联天然逐段,不需要猜。
+ * `thought` 正文照旧不收(半截思维链不进历史)。
+ */
+export const readGenerateContentReasoning = (
+  candidate: Record<string, unknown>,
+): ReasoningPayload | undefined => {
+  const blocks: Record<string, unknown>[] = [];
+  let callIndex = 0;
+  const content = isRecord(candidate.content) ? candidate.content : {};
+  for (const partValue of asArray(content.parts)) {
+    if (!isRecord(partValue)) {
+      continue;
+    }
+    const hasCall = isRecord(partValue.functionCall);
+    const signature = stringField(partValue, "thoughtSignature");
+    if (signature !== undefined) {
+      blocks.push({ signature, callIndex: hasCall ? callIndex : -1 });
+    }
+    if (hasCall) {
+      callIndex += 1;
+    }
+  }
+  return payloadOf(blocks, 0);
+};
+
+/** 一条 assistant 消息要贴回的签名:按调用序号一份,另有一份留给正文段(若有)。 */
+export type GenerateContentSignatures = {
+  readonly byCall: ReadonlyMap<number, string>;
+  readonly text: string | undefined;
+};
+
+/**
+ * 把回传条目解成「贴哪段」的索引。跨族条目在这里当场点名拒绝(assertCarry),而不是拼出一个
+ * 上游 400、还与「模型写错了」同形的请求体。
+ */
+export const generateContentSignaturesOf = (
+  echo: ReasoningEcho | undefined,
+  declared: ReasoningCarry,
+): GenerateContentSignatures => {
+  if (echo !== undefined) {
+    assertCarry(declared, echo, "generate-content");
+  }
+  const byCall = new Map<number, string>();
+  let text: string | undefined;
+  for (const block of echo?.blocks ?? []) {
+    if (!isRecord(block)) {
+      continue;
+    }
+    const signature = stringField(block, "signature");
+    if (signature === undefined) {
+      continue;
+    }
+    const callIndex = block.callIndex;
+    if (typeof callIndex === "number" && callIndex >= 0) {
+      if (!byCall.has(callIndex)) {
+        byCall.set(callIndex, signature);
+      }
+    } else if (text === undefined) {
+      text = signature;
+    }
+  }
+  return { byCall, text };
+};
+
+/** generate-content 流的签名累积:逐帧收段签名(增量帧里签名只在它那一段出现一次)。 */
+export const generateContentReasoningStream = (
+  carry: ReasoningCarry,
+): {
+  readonly push: (candidate: Record<string, unknown>) => void;
+  readonly result: () => ReasoningEcho | undefined;
+} => {
+  const blocks: unknown[] = [];
+  let dropped = 0;
+  return {
+    push: (candidate) => {
+      const payload = readGenerateContentReasoning(candidate);
+      if (payload !== undefined) {
+        blocks.push(...payload.blocks);
+        dropped += payload.dropped;
+      }
+    },
+    result: () => {
+      const payload = payloadOf(blocks, dropped);
+      return payload === undefined ? undefined : { carry, ...payload };
+    },
+  };
 };

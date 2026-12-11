@@ -347,13 +347,23 @@ it("generate-content 请求体:带工具声明时挂 functionDeclarations 与 AN
           description: "run a command",
           parameters: {
             type: "object",
-            properties: { command: { type: "string" } },
+            properties: {
+              command: { type: "string" },
+              env: {
+                type: "object",
+                properties: { k: { type: "string" } },
+                additionalProperties: false,
+              },
+            },
             required: ["command"],
+            additionalProperties: false,
           },
         },
       ],
     },
   );
+  // additionalProperties 不在 Google Schema 子集里(顶层与嵌套都须在翻译层剔除,否则整请求
+  // 被上游 400,2026-12-11 carbon 实测);其余参数形状原样透传。
   expect(body.tools).toEqual([
     {
       functionDeclarations: [
@@ -362,7 +372,10 @@ it("generate-content 请求体:带工具声明时挂 functionDeclarations 与 AN
           description: "run a command",
           parameters: {
             type: "object",
-            properties: { command: { type: "string" } },
+            properties: {
+              command: { type: "string" },
+              env: { type: "object", properties: { k: { type: "string" } } },
+            },
             required: ["command"],
           },
         },
@@ -476,6 +489,78 @@ it("generate-content 流式:跨帧同名段浅合并 args,同帧两段记为两�
     { name: "bash", argumentsJson: '{"command":"a","cwd":"/tmp"}' },
     { name: "bash", argumentsJson: '{"command":"b"}' },
   ]);
+});
+
+it("generate-content 响应:thoughtSignature 按调用序号读回签名回传条目", () => {
+  const response = endpointSpec("generate-content").parseResponse({
+    candidates: [
+      {
+        content: {
+          parts: [
+            { thought: true, text: "思考", thoughtSignature: "sig-text" },
+            { thoughtSignature: "sig-1", functionCall: { name: "bash", args: { command: "ls" } } },
+          ],
+        },
+        finishReason: "STOP",
+      },
+    ],
+  });
+  expect(response.toolCalls).toEqual([{ name: "bash", argumentsJson: '{"command":"ls"}' }]);
+  expect(response.reasoning).toEqual({
+    carry: "signed",
+    blocks: [
+      { signature: "sig-text", callIndex: -1 },
+      { signature: "sig-1", callIndex: 0 },
+    ],
+    dropped: 0,
+  });
+});
+
+it("generate-content 历史:functionCall 段带回其 thoughtSignature", () => {
+  // 缺签名时上游整请求 400(carbon 实测),所以回放必须逐段贴回:第 i 个调用段带第 i 份签名。
+  const body = endpointSpec("generate-content").buildBody(
+    geminiConfig,
+    [
+      {
+        role: "assistant",
+        content: "",
+        toolCallId: "call-1",
+        reasoning: {
+          carry: "signed",
+          blocks: [{ signature: "sig-1", callIndex: 0 }],
+          dropped: 0,
+        },
+        toolCalls: [{ name: "bash", argumentsJson: '{"command":"ls"}' }],
+      },
+      { role: "tool", toolCallId: "call-1", content: "ok" },
+    ],
+    {},
+  );
+  const contents = body.contents as { role: string; parts: Record<string, unknown>[] }[];
+  expect(contents[0]?.parts).toEqual([
+    { thoughtSignature: "sig-1", functionCall: { name: "bash", args: { command: "ls" } } },
+  ]);
+});
+
+it("generate-content 流式:thoughtSignature 随帧累积进 reasoning 回传", () => {
+  const accumulator = requireStreaming("generate-content").createAccumulator();
+  accumulator.push({
+    candidates: [
+      {
+        content: {
+          parts: [
+            { thoughtSignature: "sig-9", functionCall: { name: "bash", args: { command: "ls" } } },
+          ],
+        },
+        finishReason: "STOP",
+      },
+    ],
+  });
+  expect(accumulator.result().reasoning).toEqual({
+    carry: "signed",
+    blocks: [{ signature: "sig-9", callIndex: 0 }],
+    dropped: 0,
+  });
 });
 
 it("messages 请求体:system 抽到顶层,不进 messages;max_tokens 缺省由工程常量兜底", () => {
