@@ -287,29 +287,41 @@ it("chat-completions 请求消息:缺 `toolCallId` 时也写 id(漏掉这个键�
   expect(calls?.[0]?.id).toBe("call-0");
 });
 
-it("两族声明了工具能力且形状不同;responses / generate-content 仍未声明", () => {
-  // 形状是「这一族怎么把工具翻译」的名字,不是端点名:两族的 wire 形状不同,所以值不同。
+it("三族声明了工具能力且形状互不相同;responses 仍未声明", () => {
+  // 形状是「这一族怎么把工具翻译」的名字,不是端点名:三族的 wire 形状不同,所以值不同。
   expect(endpointSpec("chat-completions").tools).toEqual({ shape: "function-json-schema" });
   expect(endpointSpec("messages").tools).toEqual({ shape: "anthropic-input-schema" });
-  // `responses` / `generate-content` 连协议事实都还没有,仍不声明(席位在起跑前拒跑)。
+  expect(endpointSpec("generate-content").tools).toEqual({
+    shape: "google-function-declaration",
+  });
+  // `responses` 连协议事实都还没有,仍不声明(席位在起跑前拒跑)。generate-content 的翻译按
+  // Google API 形状新写、声明在案,但 zen 网关的真实接受度待 roundtrip 探测回填(见 endpoints.ts)。
   expect(endpointSpec("responses").tools).toBeUndefined();
-  expect(endpointSpec("generate-content").tools).toBeUndefined();
 });
 
-it.each(["responses", "generate-content"] as const)(
-  "%s 族遇到 `tool` 角色观测消息时当场抬错,不发一个上游认不出的 body",
-  (family) => {
-    // 这道防线是「上层忘了起跑前拒跑」的最后一层:一个能发出去但意思错了的 body,在报告里
-    // 与「模型写错了」同形。
-    expect(() =>
-      endpointSpec(family).buildBody(
-        config(family),
-        [{ role: "tool", toolCallId: "call-1", content: "x" }],
-        {},
-      ),
-    ).toThrow(/不支持工具调用/);
-  },
-);
+it("responses 族遇到 `tool` 角色观测消息时当场抬错,不发一个上游认不出的 body", () => {
+  // 这道防线是「上层忘了起跑前拒跑」的最后一层:一个能发出去但意思错了的 body,在报告里
+  // 与「模型写错了」同形。
+  expect(() =>
+    endpointSpec("responses").buildBody(
+      config("responses"),
+      [{ role: "tool", toolCallId: "call-1", content: "x" }],
+      {},
+    ),
+  ).toThrow(/不支持工具调用/);
+});
+
+it("generate-content 族:没有配对 assistant 的 `tool` 观测消息仍当场抬错(历史构造应成对)", () => {
+  // 翻译之后 `tool` 不再一律抬错(零调用那一步的观测是普通 user 文本),但孤儿观测仍是
+  // 接线错误:functionResponse 没有 functionCall 可配对,上游只能 400。
+  expect(() =>
+    endpointSpec("generate-content").buildBody(
+      geminiConfig,
+      [{ role: "tool", toolCallId: "call-1", content: "x" }],
+      {},
+    ),
+  ).toThrow(/没有配对 assistant/);
+});
 
 it("messages 族:没有配对 assistant 的 `tool` 观测消息仍当场抬错(历史构造应成对)", () => {
   // 翻译之后 `tool` 不再一律抛错(零调用的那一步,观测是普通 user 文本),但「孤儿 tool 消息」
@@ -321,6 +333,149 @@ it("messages 族:没有配对 assistant 的 `tool` 观测消息仍当场抬错(�
       {},
     ),
   ).toThrow(/没有配对 assistant/);
+});
+
+it("generate-content 请求体:带工具声明时挂 functionDeclarations 与 ANY 的 toolConfig", () => {
+  const body = endpointSpec("generate-content").buildBody(
+    geminiConfig,
+    [{ role: "user", content: "x" }],
+    {},
+    {
+      tools: [
+        {
+          name: "bash",
+          description: "run a command",
+          parameters: {
+            type: "object",
+            properties: { command: { type: "string" } },
+            required: ["command"],
+          },
+        },
+      ],
+    },
+  );
+  expect(body.tools).toEqual([
+    {
+      functionDeclarations: [
+        {
+          name: "bash",
+          description: "run a command",
+          parameters: {
+            type: "object",
+            properties: { command: { type: "string" } },
+            required: ["command"],
+          },
+        },
+      ],
+    },
+  ]);
+  // ANY 与 chat 族的 tool_choice:"required" 同义:会话循环每步等一条调用。
+  expect(body.toolConfig).toEqual({ functionCallingConfig: { mode: "ANY" } });
+});
+
+it("generate-content 历史:assistant 的调用翻成 functionCall 段,观测按配对翻成 functionResponse", () => {
+  const body = endpointSpec("generate-content").buildBody(
+    geminiConfig,
+    [
+      { role: "user", content: "hi" },
+      {
+        role: "assistant",
+        content: "",
+        toolCallId: "call-1",
+        toolCalls: [{ name: "bash", argumentsJson: '{"command":"ls"}' }],
+      },
+      { role: "tool", toolCallId: "call-1", content: "exit 0" },
+      { role: "user", content: "next" },
+    ],
+    {},
+  );
+  expect(body.contents).toEqual([
+    { role: "user", parts: [{ text: "hi" }] },
+    { role: "model", parts: [{ functionCall: { name: "bash", args: { command: "ls" } } }] },
+    {
+      role: "user",
+      parts: [
+        { functionResponse: { name: "bash", response: { result: "exit 0" } } },
+        { text: "next" },
+      ],
+    },
+  ]);
+});
+
+it("generate-content 历史:多调用被拒步逐段补齐 functionResponse,坏参数兜底空对象", () => {
+  const body = endpointSpec("generate-content").buildBody(
+    geminiConfig,
+    [
+      {
+        role: "assistant",
+        content: "",
+        toolCallId: "call-1",
+        toolCalls: [
+          { name: "bash", argumentsJson: '{"command":"a"}' },
+          { name: "bash", argumentsJson: "not json" },
+        ],
+      },
+      { role: "tool", toolCallId: "call-1", content: "真实观测" },
+    ],
+    {},
+  );
+  const contents = body.contents as { role: string; parts: Record<string, unknown>[] }[];
+  expect(contents[0]?.parts).toEqual([
+    { functionCall: { name: "bash", args: { command: "a" } } },
+    { functionCall: { name: "bash", args: {} } },
+  ]);
+  const responses = contents[1]?.parts as { functionResponse: { response: { result: string } } }[];
+  expect(responses[0]?.functionResponse.response.result).toBe("真实观测");
+  expect(responses[1]?.functionResponse.response.result).toContain("没有为本次调用执行");
+});
+
+it("generate-content 历史:零调用那一步的观测当普通 user 文本,不发孤儿 functionResponse", () => {
+  const body = endpointSpec("generate-content").buildBody(
+    geminiConfig,
+    [
+      { role: "assistant", content: "你好" },
+      { role: "tool", toolCallId: "call-1", content: "纠正说明" },
+    ],
+    {},
+  );
+  expect(body.contents).toEqual([
+    { role: "model", parts: [{ text: "你好" }] },
+    { role: "user", parts: [{ text: "纠正说明" }] },
+  ]);
+});
+
+it("generate-content 响应:functionCall 段读回 toolCalls,缺 name 的段丢掉", () => {
+  const response = endpointSpec("generate-content").parseResponse({
+    candidates: [
+      {
+        content: {
+          parts: [
+            { functionCall: { name: "bash", args: { command: "ls" } } },
+            { functionCall: { args: { command: "x" } } },
+          ],
+        },
+        finishReason: "STOP",
+      },
+    ],
+  });
+  expect(response.toolCalls).toEqual([{ name: "bash", argumentsJson: '{"command":"ls"}' }]);
+});
+
+it("generate-content 流式:跨帧同名段浅合并 args,同帧两段记为两次调用", () => {
+  const accumulator = requireStreaming("generate-content").createAccumulator();
+  const frame = (parts: unknown[]) => ({ candidates: [{ content: { parts } }] });
+  accumulator.push(frame([{ functionCall: { name: "bash", args: { command: "ls" } } }]));
+  accumulator.push(frame([{ functionCall: { name: "bash", args: { cwd: "/tmp" } } }]));
+  accumulator.push(
+    frame([
+      { functionCall: { name: "bash", args: { command: "a" } } },
+      { functionCall: { name: "bash", args: { command: "b" } } },
+    ]),
+  );
+  expect(accumulator.result().toolCalls).toEqual([
+    { name: "bash", argumentsJson: '{"command":"a","cwd":"/tmp"}' },
+    { name: "bash", argumentsJson: '{"command":"b"}' },
+  ]);
 });
 
 it("messages 请求体:system 抽到顶层,不进 messages;max_tokens 缺省由工程常量兜底", () => {

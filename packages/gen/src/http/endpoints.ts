@@ -88,8 +88,12 @@ export type ToolCapability = {
    *   观测用 `role:"tool"` + `tool_call_id`;
    * - `anthropic-input-schema`(messages):声明 `{name, description, input_schema}`,结果在
    *   `content[]` 的 `tool_use` 块里且 `input` 是**对象**,观测用 `role:"user"` + `tool_result` 块。
+   * - `google-function-declaration`(generate-content):声明挂请求顶层 `tools[].functionDeclarations[]`
+   *   (`{name, description, parameters}`)+ `toolConfig.functionCallingConfig.mode`,结果在
+   *   `candidates[].content.parts[]` 的 `functionCall` 里且 `args` 是**对象**,观测用 role `user`
+   *   + `functionResponse` 段。翻译按 Google API 形状写;zen 网关是否原样接受待真实 roundtrip 探测回填。
    */
-  readonly shape: "function-json-schema" | "anthropic-input-schema";
+  readonly shape: "function-json-schema" | "anthropic-input-schema" | "google-function-declaration";
 };
 
 /**
@@ -1018,38 +1022,138 @@ const generateContentConfig = (params: ModelParams): Record<string, unknown> => 
 };
 
 /**
+ * 一条 assistant 消息的 `parts`:正文段(空串不发) → 每个 `toolCalls[i]` 一段 `functionCall`。
+ *
+ * 与 `messages` 族同一条纪律:`args` 是**对象**,历史里的 `argumentsJson` 须解析后才发得出去,
+ * 解析不出的坏参数兜底 `{}`(那一步已被拒绝档挡下,兜底只影响下一轮读到的历史,不炸整场)。
+ */
+const generateContentAssistantParts = (message: ChatMessage): Record<string, unknown>[] => {
+  const parts: Record<string, unknown>[] = [];
+  if (message.content.length > 0) {
+    parts.push({ text: message.content });
+  }
+  for (const call of message.toolCalls ?? []) {
+    parts.push({ functionCall: { name: call.name, args: toolInputOf(call) } });
+  }
+  return parts;
+};
+
+/**
+ * 一条观测消息的 `parts`:按调用逐段补 `functionResponse`,与 `messagesObservationBlocks` 同构
+ * (历史里一步只有一条观测,`multiple-tool-calls` 被拒步的其余调用用未执行说明补齐)。
+ *
+ * `response` 是 Google 要求的 Struct(任意 JSON 对象):观测正文放在 `result` 键下。
+ * 返回空数组 = 这条 assistant 一条调用都没有,观测由调用方当普通 user 文本发(见 `generateContentBody`)。
+ */
+const generateContentObservationParts = (
+  toolUseIds: readonly string[],
+  calls: readonly ToolCall[],
+  observation: ChatMessage,
+): Record<string, unknown>[] => {
+  if (calls.length === 0) {
+    return [];
+  }
+  const matched =
+    observation.toolCallId !== undefined && toolUseIds.includes(observation.toolCallId);
+  return calls.map((call, index) => {
+    const result =
+      toolUseIds[index] === observation.toolCallId || (!matched && index === 0)
+        ? observation.content
+        : UNEXECUTED_CALL_RESULT;
+    return { functionResponse: { name: call.name, response: { result } } };
+  });
+};
+
+/**
+ * 一个候选里的全部 `functionCall` 段:`args` 对象原样交出,`name` 缺失的段丢掉(不凑空名字,
+ * 与 chat 族 `toolCallsOf` 同一条纪律)。
+ */
+const generateContentCalls = (
+  candidate: Record<string, unknown>,
+): { name: string; args: Record<string, unknown> }[] => {
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  for (const partValue of asArray(asRecord(candidate.content).parts)) {
+    const part = asRecord(partValue);
+    if (part.thought === true) {
+      continue;
+    }
+    const fn = asRecord(part.functionCall);
+    const name = stringField(fn, "name");
+    if (name === undefined) {
+      continue;
+    }
+    const args = fn.args;
+    calls.push({ name, args: isRecord(args) ? args : {} });
+  }
+  return calls;
+};
+
+/**
  * Google 的请求体形状:system 抽到顶层 `systemInstruction`,对话进 `contents`,角色只有
  * `user` / `model`(没有 `assistant` / `system`),生成参数进 `generationConfig`。
  *
  * 同一角色的连续轮次合并成一条 `content` 的**多段**:协议要求 user/model 交替,而多轮回喂
  * 可能连着发两条同角色消息——合并同义于顺序拼接,比让上游回 400 更接近本意。
  */
-const generateContentBody: EndpointSpec["buildBody"] = (_config, messages, params) => {
+const generateContentBody: EndpointSpec["buildBody"] = (_config, messages, params, request) => {
   const systemParts: string[] = [];
-  const contents: { role: string; parts: { text: string }[] }[] = [];
-  for (const message of messages) {
-    // 本族不声明工具能力（今日零证据）。`tool` 角色在这里会被下面的 `?? "user"` 静默折成
-    // 一条 user 消息——那是**发得出去但意思错了**的 body，比 400 更难查。所以当场抬错。
-    if (message.role === "tool") {
-      throw new Error(
-        'generate-content 族不支持工具调用（未声明工具能力）:收到 role:"tool" 的观测消息，' +
-          "这是 agent 会话的接线错误。",
-      );
+  const contents: { role: string; parts: Record<string, unknown>[] }[] = [];
+  const pushParts = (role: string, parts: readonly Record<string, unknown>[]): void => {
+    if (parts.length === 0) {
+      return;
+    }
+    const last = contents[contents.length - 1];
+    if (last !== undefined && last.role === role) {
+      last.parts.push(...parts);
+    } else {
+      contents.push({ role, parts: [...parts] });
+    }
+  };
+  let index = 0;
+  while (index < messages.length) {
+    const message = messages[index];
+    if (message === undefined) {
+      break;
     }
     if (message.role === "system") {
       systemParts.push(message.content);
+      index += 1;
       continue;
     }
-    const role = message.role === "assistant" ? "model" : "user";
-    const last = contents[contents.length - 1];
-    if (last !== undefined && last.role === role) {
-      last.parts.push({ text: message.content });
-    } else {
-      contents.push({ role, parts: [{ text: message.content }] });
+    if (message.role === "tool") {
+      // 观测只在紧跟一条 assistant 时被成对消费(下方);落到这里的是没有配对 assistant 的
+      // 孤儿观测——发成 functionResponse 上游找不到要配对的 functionCall,发成文本意思又错。
+      // 与 messages 族同一条防线:当场抬错,不发一个意思错了的 body。
+      throw new Error(
+        'generate-content 族收到没有配对 assistant 的观测消息(role:"tool"),这是 agent 会话的接线错误。',
+      );
     }
+    if (message.role === "assistant") {
+      const parts = generateContentAssistantParts(message);
+      // 空正文无调用时保住旧形状发一段空 text,不让整条消息蒸发(既有非工具用例钉着它)。
+      pushParts("model", parts.length === 0 ? [{ text: message.content }] : parts);
+      const observation = messages[index + 1];
+      if (observation?.role === "tool") {
+        const results = generateContentObservationParts(
+          toolUseIdsOf(message),
+          message.toolCalls ?? [],
+          observation,
+        );
+        // 这条 assistant 没发过调用(零调用被拒那一步)时观测当普通 user 文本;发
+        // functionResponse 会成孤儿段——与 messages 族同一裁决。
+        pushParts("user", results.length === 0 ? [{ text: observation.content }] : results);
+        index += 2;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
+    pushParts("user", [{ text: message.content }]);
+    index += 1;
   }
 
   const generationConfig = generateContentConfig(params);
+  const tools = request?.tools;
   return {
     ...(systemParts.length === 0
       ? {}
@@ -1057,6 +1161,22 @@ const generateContentBody: EndpointSpec["buildBody"] = (_config, messages, param
     contents,
     // 无参数时不发空对象:没有预算/采样意图就不该在请求里留下一个空壳。
     ...(Object.keys(generationConfig).length === 0 ? {} : { generationConfig }),
+    // 工具声明挂顶层 `tools`:Google 形状是 `functionDeclarations`;`mode:"ANY"` = 每轮必须
+    // 发一次调用,与 chat 族 `tool_choice:"required"` 同一份语义(会话循环每步等一条调用)。
+    ...(tools === undefined || tools.length === 0
+      ? {}
+      : {
+          tools: [
+            {
+              functionDeclarations: tools.map((tool) => ({
+                name: tool.name,
+                description: tool.description,
+                parameters: tool.parameters,
+              })),
+            },
+          ],
+          toolConfig: { functionCallingConfig: { mode: "ANY" } },
+        }),
   };
 };
 
@@ -1071,10 +1191,28 @@ const createGenerateContentAccumulator = (): StreamAccumulator => {
   let text = "";
   let rawStop: string | undefined;
   let usage: unknown;
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
   return {
     push: (frame) => {
       const root = asRecord(frame);
-      text += generateContentText(asRecord(asArray(root.candidates)[0]));
+      const candidate = asRecord(asArray(root.candidates)[0]);
+      text += generateContentText(candidate);
+
+      // functionCall 段跨帧收:同一帧内出现多次 = 多次调用(逐条记);跨帧紧随的同名段 =
+      // 同一调用的续写(args 浅合并、后写覆盖)。分界用「本帧已追加过的下标」而不是名字——
+      // 本 harness 只有一个工具,同名续写与同名并行长得一模一样,只能靠帧边界分。
+      const appendedThisFrame = new Set<number>();
+      for (const call of generateContentCalls(candidate)) {
+        const lastIndex = calls.length - 1;
+        const last = calls[lastIndex];
+        if (last !== undefined && last.name === call.name && !appendedThisFrame.has(lastIndex)) {
+          last.args = { ...last.args, ...call.args };
+          appendedThisFrame.add(lastIndex);
+        } else {
+          calls.push({ name: call.name, args: { ...call.args } });
+          appendedThisFrame.add(calls.length - 1);
+        }
+      }
 
       // 与 chat 一样只被「最后一个非空值」覆盖:上游可能在收尾前重发同一个停止原因。
       const frameStop = generateContentRawStop(root);
@@ -1086,22 +1224,35 @@ const createGenerateContentAccumulator = (): StreamAccumulator => {
         usage = root.usageMetadata;
       }
     },
-    result: () => ({
-      text,
-      finishReason: normalizeGenerateContentStop(rawStop),
-      usage,
-      stopDetails: generateContentStopDetails(rawStop),
-    }),
+    result: () => {
+      const toolCalls: ToolCall[] = calls.map((call) => ({
+        name: call.name,
+        argumentsJson: JSON.stringify(call.args),
+      }));
+      return {
+        text,
+        finishReason: normalizeGenerateContentStop(rawStop),
+        usage,
+        ...(toolCalls.length === 0 ? {} : { toolCalls }),
+        stopDetails: generateContentStopDetails(rawStop),
+      };
+    },
   };
 };
 
 const parseGenerateContent: EndpointSpec["parseResponse"] = (json) => {
   const root = asRecord(json);
   const rawStop = generateContentRawStop(root);
+  const candidate = asRecord(asArray(root.candidates)[0]);
+  const toolCalls: ToolCall[] = generateContentCalls(candidate).map((call) => ({
+    name: call.name,
+    argumentsJson: JSON.stringify(call.args),
+  }));
   return {
-    text: generateContentText(asRecord(asArray(root.candidates)[0])),
+    text: generateContentText(candidate),
     finishReason: normalizeGenerateContentStop(rawStop),
     usage: root.usageMetadata,
+    ...(toolCalls.length === 0 ? {} : { toolCalls }),
     stopDetails: generateContentStopDetails(rawStop),
   };
 };
@@ -1151,6 +1302,10 @@ export const endpointSpec = (family: EndpointFamily): EndpointSpec => {
         buildBody: generateContentBody,
         parseResponse: parseGenerateContent,
         reasoning: GENERATE_CONTENT_REASONING,
+        // 工具翻译按 Google API 形状新写(functionDeclarations 声明 / functionCall 读回 /
+        // functionResponse 观测),但尚无真实响应验证过 zen 网关原样接受这套形状——待最小
+        // roundtrip 探测后回填证据。在那之前本声明只表示「翻译已接线」,不表示「已被上游验证」。
+        tools: { shape: "google-function-declaration" },
         streaming: {
           // Google 把「流式」写进路径而不是 body;`alt=sse` 才把分块响应当 SSE 返回。
           path: (config) => `/models/${config.modelId}:streamGenerateContent?alt=sse`,
