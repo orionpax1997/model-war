@@ -787,12 +787,16 @@ it("流式能力是可选字段:chat-completions / messages / generate-content �
   expect(endpointSpec("responses").streaming).toBeUndefined();
 });
 
-it("generate-content 流式路径换动词并带 alt=sse;非流式路径不带", () => {
+it("generate-content 不拼流式路径:请求走 :generateContent,累积器仅在上游回 SSE 时兜底", () => {
   const streaming = requireStreaming("generate-content");
-  expect(streaming.path?.(geminiConfig)).toBe(
-    "/models/gemini-4-argon:streamGenerateContent?alt=sse",
+  // zen 的 streamGenerateContent?alt=sse 实测每步约 2 分钟(carbon,输出才几十 token),
+  // 整场撞 30 分钟墙钟;同一端点非流式路径同形状请求 11 秒级返回。故声明里不带 path,
+  // 客户端回退 spec.path 的非流式路径。
+  expect(streaming.path).toBeUndefined();
+  expect(endpointSpec("generate-content").path(geminiConfig)).toBe(
+    "/models/gemini-4-argon:generateContent",
   );
-  // 无哨兵:上游最后一条数据帧后直接关连接。
+  // 无哨兵:万一上游回帧,最后一条数据帧后直接关连接仍能收尾。
   expect(streaming.endsOnStreamClose).toBe(true);
 });
 

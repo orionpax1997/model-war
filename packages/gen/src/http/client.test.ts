@@ -823,7 +823,7 @@ it("规范客户端先诊断非法参数或能力组合，不读取凭证、不�
   expect(fetchStub).not.toHaveBeenCalled();
 });
 
-it("generate-content:POST /models/<id>:streamGenerateContent?alt=sse,无 [DONE] 也按正常收尾", async () => {
+it("generate-content:POST /models/<id>:generateContent(非流式路径),上游回 SSE 帧时仍按无哨兵收尾", async () => {
   const ep = await endpoint((_captured, res) => {
     openSse(res);
     sseFrame(res, {
@@ -858,7 +858,9 @@ it("generate-content:POST /models/<id>:streamGenerateContent?alt=sse,无 [DONE] 
 
   const request = ep.requests[0];
   expect(request?.method).toBe("POST");
-  expect(request?.path).toBe("/models/gemini-4-argon:streamGenerateContent?alt=sse");
+  // 请求走非流式路径(声明不再拼 streamGenerateContent?alt=sse:zen 上实测每步约 2 分钟);
+  // 上游若仍回 SSE 帧,靠 content-type 分派进累积器,无 [DONE] 靠停止标记收尾。
+  expect(request?.path).toBe("/models/gemini-4-argon:generateContent");
   expect(request?.authorization).toBe(`Bearer ${TEST_KEY_VALUE}`);
   expect(request?.userAgent).toBe("modelwar-gen");
   expect(request?.apiKey).toBeUndefined();

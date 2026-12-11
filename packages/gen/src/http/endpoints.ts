@@ -1361,8 +1361,10 @@ export const endpointSpec = (family: EndpointFamily): EndpointSpec => {
         // roundtrip 探测后回填证据。在那之前本声明只表示「翻译已接线」,不表示「已被上游验证」。
         tools: { shape: "google-function-declaration" },
         streaming: {
-          // Google 把「流式」写进路径而不是 body;`alt=sse` 才把分块响应当 SSE 返回。
-          path: (config) => `/models/${config.modelId}:streamGenerateContent?alt=sse`,
+          // 不声明流式专用路径(2026-12-11 carbon 经 zen 实测:`streamGenerateContent?alt=sse`
+          // 每步要等约 2 分钟、输出才几十 token,整场撞 30 分钟墙钟;同一端点非流式
+          // `:generateContent` 同形状请求 11 秒级返回)。请求走非流式路径;若上游仍回 SSE
+          // 帧,客户端按 content-type 分派到下面的累积器。
           buildBody: generateContentBody,
           createAccumulator: createGenerateContentAccumulator,
           endsOnStreamClose: true,
