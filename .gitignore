@@ -68,7 +68,9 @@ render/**
 # 含完整提示词与工具声明，只服务本机排查，不入库
 .requests/
 
-# 非业务的本地脚本（不入库，文件只在本机保留）：showcase 挑局脚本是娱乐条线剪辑辅助，
-# 凭证 wizard 是节点 J 的一次性人工前置（办完即可删）——都不进仓库。
-/scripts/rank-matches.py
-/scripts/setup-model-credentials.sh
+# 本机一次性脚本目录（不入库）：showcase 挑局脚本是娱乐条线剪辑辅助，
+# 凭证 wizard 是节点 J 的一次性人工前置（办完即可删）。业务脚本的家是
+# packages/tools/src/（见 3912008 迁移），这里只剩本机件，故整目录忽略——
+# test-layers 的 RADIUS 表按目录判存在（与 archive 同一先例），逐文件列行
+# 在干净克隆上不算覆盖，CI 会红。
+/scripts/
