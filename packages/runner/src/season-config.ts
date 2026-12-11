@@ -51,6 +51,12 @@ export type SeasonConfig = {
   readonly evaluationSeeds?: readonly number[];
   /** 参赛存档引用(`archive/<slug>/<runId>`),**下标即 playerIndex**,至少 4 条。 */
   readonly participants: readonly string[];
+  /**
+   * 冻结锚阵容(存档引用,必须是 `participants` 的子集,至少 4 条):锚定强度的拟合只用
+   * 四人全在锚内的对局,并对锚均值中心化;非锚成员按对阵锚的对局单独估。加新模型时
+   * 本名单**不动**——动它等于换一版指数,须连同理由一起改。缺席则不产锚定强度段。
+   */
+  readonly anchorRoster?: readonly string[];
   /** 并发上限;缺省由调用方取 `min(cpus, 8)`。 */
   readonly concurrency?: number;
   /** 名次积分表;缺省由调用方取 `DEFAULT_RANK_POINTS`(`[3,2,1,0]`)。不进 `rulesets/`。 */
@@ -109,6 +115,7 @@ const seasonSchema = z
     seeds: z.number().int().min(1),
     evaluationSeeds: z.array(z.number().int().min(0).max(0xffffffff)).optional(),
     participants: z.array(z.string().min(1)).min(MIN_PARTICIPANTS),
+    anchorRoster: z.array(z.string().min(1)).min(SEAT_COUNT).optional(),
     concurrency: z.number().int().min(1).optional(),
     rankPoints: z.array(z.number()).optional(),
     maps: z.array(z.string().min(1)).min(1).optional(),
@@ -121,6 +128,27 @@ const seasonSchema = z
         path: ["evaluationSeeds"],
         message: "evaluationSeeds 长度须等于 seeds，不改变比赛规模",
       });
+    }
+    // 锚阵容必须是参赛名单的子集且不重复:锚外成员没有锚内对局可拟,重复条目只会把中心化带偏。
+    if (value.anchorRoster !== undefined) {
+      const seen = new Set<string>();
+      for (const anchor of value.anchorRoster) {
+        if (seen.has(anchor)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["anchorRoster"],
+            message: `锚阵容有重复条目 "${anchor}"`,
+          });
+        }
+        seen.add(anchor);
+        if (!value.participants.includes(anchor)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["anchorRoster"],
+            message: `锚阵容成员 "${anchor}" 不在 participants 里`,
+          });
+        }
+      }
     }
     // ruleset 必须与当前版本一致(写错版本在此拦下,不静默降级)。
     if (value.ruleset !== RULESET_VERSION) {
@@ -186,6 +214,10 @@ const issueMessageOf = (issue: z.core.$ZodIssue, data: Record<string, unknown>):
         : '可选字段 "evaluationSeeds" 必须是整数数组';
     case "concurrency":
       return '可选字段 "concurrency" 必须是 ≥1 的整数';
+    case "anchorRoster":
+      return typeof child === "number"
+        ? `可选字段 "anchorRoster" 第 ${child} 项必须是非空字符串(形如 archive/<slug>/<runId>)`
+        : `可选字段 "anchorRoster" 至少要有 ${SEAT_COUNT} 条(锚内四人局的下限)`;
     case "outputDir":
       return '可选字段 "outputDir" 必须是非空字符串';
     case "rankPoints":
@@ -239,6 +271,7 @@ export const loadSeasonConfig = (filePath: string): SeasonConfig => {
     seeds: config.seeds,
     ...(config.evaluationSeeds === undefined ? {} : { evaluationSeeds: config.evaluationSeeds }),
     participants: config.participants,
+    ...(config.anchorRoster !== undefined ? { anchorRoster: config.anchorRoster } : {}),
     ...(config.concurrency !== undefined ? { concurrency: config.concurrency } : {}),
     ...(config.rankPoints !== undefined
       ? { rankPoints: config.rankPoints as unknown as RankPoints }

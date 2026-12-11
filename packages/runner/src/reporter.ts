@@ -63,7 +63,12 @@ import {
   type RulesetVersion,
 } from "@model-war/schema";
 import type { RankedEntry, RankPoints } from "./ranker.js";
-import type { StrengthBoard, StrengthEntry, StrengthInterval } from "./strength.js";
+import type {
+  AnchoredStrengthBoard,
+  StrengthBoard,
+  StrengthEntry,
+  StrengthInterval,
+} from "./strength.js";
 import type { PricingTable } from "./cost-estimate.js";
 import {
   percent,
@@ -219,6 +224,13 @@ export type SeasonReport = {
    * 相邻名次标成「分不出来」),对局均分是名次积分记账。两个口径冲突时都留在报告里,不调和。
    */
   readonly strength: StrengthBoard;
+  /**
+   * 锚定强度段(`anchoredStrengthBoardOf` 的输出):锚阵容冻结后,加新模型不改锚内成员读数。
+   *
+   * **赛季配置给了 `anchorRoster` 时才有这一段**(同 `pricing` 的纪律:缺席即不落键),
+   * 与 `strength` 并列、互不校准:一个是整季相对强弱,一个是锚在冻结阵容上的可比指数。
+   */
+  readonly anchoredStrength?: AnchoredStrengthBoard;
   /**
    * 参赛模型的生成侧统计，行序沿 `standings`（便于与排名对照）。
    *
@@ -702,6 +714,35 @@ export const renderReportMarkdown = (input: ReportMarkdownInput): string => {
         "",
       );
     }
+  }
+
+  // ── 战力指数(锚定强度,仅赛季配置钉了冻结锚阵容时才有这一节):与强度主榜同一套拟合,锚内子集 + 冻结中心 ──
+  if (report.anchoredStrength !== undefined) {
+    const board = report.anchoredStrength;
+    out.push("## 战力指数（锚定强度，冻结锚阵容）", "");
+    out.push(
+      `> 锚阵容 ${board.anchors.length} 名:` +
+        board.anchors.map((player) => `\`${modelLabelOf(player)}\``).join("、") +
+        "。锚内成员只用四人全在锚内的对局拟合并按锚均值中心化,锚外成员只用对阵锚的对局单独估、锚参数钉死;" +
+        "新增模型不改变锚内成员的读数。战力指数 = 锚定期望名次积分 × 1000 取整,区间同尺度。" +
+        `(方法标识 \`${board.method}\`,按局重抽样 ${board.bootstrapSamples} 次)。`,
+      "",
+      `| 战力名次 | 模型 | 战力指数 | ${intervalLabel} | 拟合局数 |`,
+      "| ---: | --- | ---: | --- | ---: |",
+    );
+    for (const entry of board.entries) {
+      // 与主榜同一条纪律:拟合局数 0 = 没有证据,名次与指数留白,不冒充场平均。
+      const evidenced = entry.matchesPlayed > 0;
+      const powerInterval =
+        entry.interval.lower === null || entry.interval.upper === null
+          ? "—"
+          : `[${Math.round(entry.interval.lower * 1000)}, ${Math.round(entry.interval.upper * 1000)}]`;
+      out.push(
+        `| ${evidenced ? entry.rank : "—"} | ${tableCell(modelLabelOf(entry.player))} | ` +
+          `${evidenced ? Math.round(entry.strength * 1000) : "—"} | ${powerInterval} | ${entry.matchesPlayed} |`,
+      );
+    }
+    out.push("");
   }
 
   // ── 生成侧统计(逐档:步数 / 耗时 / token / 命中率 / 生成起点 / 金额) ──

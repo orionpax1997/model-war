@@ -81,7 +81,7 @@ import { readPricingTable } from "./cost-estimate.js";
 import { selectionSeedsOf } from "./selection.js";
 import { enumerateMatchUps, slugOf, type MatchUp } from "./enumerate.js";
 import { DEFAULT_RANK_POINTS, perMatchScores, rankSeason, type MatchStanding } from "./ranker.js";
-import { strengthBoardOf } from "./strength.js";
+import { anchoredStrengthBoardOf, strengthBoardOf } from "./strength.js";
 import type { MatchIssue, MatchIssueReason, SeasonMatchReport, SeasonReport } from "./reporter.js";
 import {
   readFailureRecords,
@@ -691,6 +691,15 @@ export const scheduleSeason = async (
   }));
   const standings = rankSeason(rankedMatches, { players: season.participants, rankPoints });
   const strength = strengthBoardOf(rankedMatches, { players: season.participants, rankPoints });
+  // 锚定强度段只在配置钉了冻结锚阵容时产出:锚内拟合与中心化都不看非锚新成员。
+  const anchoredStrength =
+    season.anchorRoster === undefined
+      ? undefined
+      : anchoredStrengthBoardOf(rankedMatches, {
+          players: season.participants,
+          rankPoints,
+          anchors: season.anchorRoster,
+        });
 
   const report: SeasonReport = {
     runId,
@@ -700,6 +709,7 @@ export const scheduleSeason = async (
     matches,
     standings,
     strength,
+    ...(anchoredStrength === undefined ? {} : { anchoredStrength }),
     // 生成侧统计:行序沿排名表(便于与排名对照)。排名表万一漏了某位参赛者就按配置序补在末尾,
     // 行数恒等于参赛档数——一个模型一行,不因读不出或名次缺失而静默掉行。
     // 给了 `--pricing` 就多一列估算(与渠道自报那一列并列、不相加)。

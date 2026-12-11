@@ -229,6 +229,273 @@ export const strengthBoardOf = (
   entries: rankByStrength(matches, options),
 });
 
+/** 锚定强度口径的标识:结构化输出里用它回答「这一列锚在哪个冻结阵容上算的」。 */
+export const ANCHORED_STRENGTH_METHOD = "plackett-luce-anchored";
+
+/**
+ * `report.json` 的锚定强度段:算法标识 + 冻结锚阵容 + 逐参赛者的锚定读数。
+ *
+ * 与 `strength` 段的关系:同一套 Plackett-Luce,只是对局子集与中心化范围被钉死——
+ * 锚内成员只用四人全在锚内的对局拟合、并按锚均值中心化;非锚成员只用对阵锚的对局
+ * 单独估参、锚参数不动。加新模型不进入锚成员的似然也不改中心,故锚内读数恒定;
+ * 代价是新模型打锚成员的局不回流改进锚成员的精度(见 `anchoredStrengthBoardOf`)。
+ */
+export type AnchoredStrengthBoard = {
+  readonly method: string;
+  readonly bootstrapSamples: number;
+  /** 冻结锚阵容(按名升序)。换这份名单等于换一版指数,配置里改它须连同理由一起改。 */
+  readonly anchors: readonly string[];
+  readonly entries: readonly StrengthEntry[];
+};
+
+export type AnchoredStrengthOptions = StrengthOptions & {
+  /** 冻结锚阵容:必须是 `players` 的子集、至少 4 名(四人全锚内至少要有一局的可能)。 */
+  readonly anchors: readonly string[];
+};
+
+/**
+ * 一名非锚成员对固定锚参数的一参数 MM 拟合:轮换更新时只动这一人的 θ。
+ *
+ * 更新式同 `fitStrengths` 的逐人步(`θ ← θ + log(w/c)`,`c_i = Σ t·s_i/S⁰`),只是分母
+ * `S⁰` 里锚成员的强度是钉死的常数、只有本人的 `s` 在变。零局(没有对阵锚的局)恒为 0 =
+ * 没有证据,同主榜的零局纪律。
+ */
+const fitOneAgainstFixed = (
+  matches: readonly PreparedMatch[],
+  fixedTheta: Readonly<Float64Array>,
+  player: number,
+  initial: number,
+): number => {
+  let plays = 0;
+  for (const match of matches) {
+    for (const tier of match.tiers) {
+      if (tier.members.includes(player)) {
+        plays += 1;
+      }
+    }
+  }
+  if (plays === 0) {
+    return 0;
+  }
+  let theta = Math.min(THETA_LIMIT, Math.max(-THETA_LIMIT, initial));
+  for (let step = 0; step < FIT_ITERATIONS; step += 1) {
+    const strength = Math.exp(theta);
+    let exposure = 0;
+    for (const match of matches) {
+      for (const tier of match.tiers) {
+        if (!tier.risk.includes(player)) {
+          continue;
+        }
+        let denominator = strength;
+        for (const member of tier.risk) {
+          if (member !== player) {
+            denominator += Math.exp(fixedTheta[member] ?? 0);
+          }
+        }
+        exposure += (tier.members.length * strength) / denominator;
+      }
+    }
+    const next = Math.min(
+      THETA_LIMIT,
+      Math.max(-THETA_LIMIT, theta + Math.log(plays / (exposure || Number.MIN_VALUE))),
+    );
+    const delta = Math.abs(next - theta);
+    theta = next;
+    if (delta < FIT_TOLERANCE) {
+      break;
+    }
+  }
+  return theta;
+};
+
+/**
+ * 锚定强度:在各名成员外加了「身份冻结」的一条口径上拟合(纯函数,契约同 `rankByStrength`)。
+ *
+ * 不变性来自构造而非承诺:锚内成员的点估计只读四人全在锚内的对局、中心化只对锚做,
+ * 非锚成员的对局根本不进这份似然;非锚成员的估计只读自己对阵锚的对局且锚参数钉死。
+ * 任何新成员、以及新成员彼此之间的对局都不在输入里,加进来只多一行、不改旧行。
+ * 反过来不变性不覆盖换版:锚成员换存档(锚内对局变)或改锚名单,都等于一版新指数。
+ *
+ * 每行 `matchesPlayed` 是该行拟合实际吃进去的局数(锚成员为锚内局数、非锚为对阵锚局数),
+ * 与 `standings` 的有效局数不同义,同主榜 `matchesPlayed` 的旧纪律。
+ */
+export const anchoredStrengthBoardOf = (
+  matches: readonly RankedMatch[],
+  options: AnchoredStrengthOptions,
+): AnchoredStrengthBoard => {
+  const rankPoints = normalizedRankPoints(options.rankPoints);
+  const samples = options.bootstrapSamples ?? DEFAULT_BOOTSTRAP_SAMPLES;
+  if (!Number.isInteger(samples) || samples < 1) {
+    throw new Error(
+      `bootstrapSamples 必须是不小于 1 的整数,实际 ${String(options.bootstrapSamples)}`,
+    );
+  }
+  const anchors = [...new Set(options.anchors)].sort((left, right) => left.localeCompare(right));
+  if (anchors.length < 4) {
+    throw new Error(`锚阵容至少要有 4 名成员(四人全锚内),实际 ${anchors.length} 名`);
+  }
+
+  // ── 名册同 `rankByStrength`:名册在前、对局里多出来的补在后面(两种身份都不丢)──
+  const roster = [...new Set(options.players)].sort((left, right) => left.localeCompare(right));
+  const prepared = [...matches]
+    .sort((left, right) => left.matchId.localeCompare(right.matchId))
+    .map((match) => ({
+      matchId: match.matchId,
+      standings: match.standings,
+      tiers: prepareMatch(match),
+    }));
+  const extras = new Set<string>();
+  for (const { tiers } of prepared) {
+    for (const tier of tiers) {
+      for (const player of tier) {
+        extras.add(player);
+      }
+    }
+  }
+  const players = [...roster, ...[...extras].filter((player) => !roster.includes(player)).sort()];
+  const anchorSet = new Set(anchors);
+  for (const anchor of anchors) {
+    if (!players.includes(anchor)) {
+      throw new Error(`锚阵容成员 ${anchor} 不在本季参赛者名单里`);
+    }
+  }
+
+  // ── 锚内拟合:子集 = 四个座位全在锚内的局;下标只在锚内重编,中心化自然只对锚成立 ──
+  const anchorIndexOf = new Map(anchors.map((player, index) => [player, index]));
+  const anchorMatches = prepared
+    .filter(({ standings }) => standings.every((standing) => anchorSet.has(standing.player)))
+    .map(({ matchId, tiers }) => indexMatch(tiers, anchorIndexOf, matchId));
+  const anchorPlays = playsOf(anchorMatches, anchors.length);
+  const anchorTheta = fitStrengths(
+    anchorMatches,
+    anchors.length,
+    anchorPlays,
+    new Float64Array(anchors.length),
+    FIT_ITERATIONS,
+  );
+
+  // ── 非锚成员:只对「本人 + 三个锚」的局一参数拟合,锚 θ 钉死在全名册下标下 ──
+  const fullIndexOf = new Map(players.map((player, index) => [player, index]));
+  const fixedTheta = new Float64Array(players.length);
+  anchors.forEach((player, anchorIndex) => {
+    const fullIndex = fullIndexOf.get(player) ?? 0;
+    fixedTheta[fullIndex] = anchorTheta[anchorIndex] ?? 0;
+  });
+  type NewcomerFit = {
+    readonly player: string;
+    readonly index: number;
+    readonly matches: readonly PreparedMatch[];
+    readonly plays: number;
+    readonly theta: number;
+  };
+  const newcomers: NewcomerFit[] = [];
+  for (const player of players) {
+    if (anchorSet.has(player)) {
+      continue;
+    }
+    const index = fullIndexOf.get(player) ?? 0;
+    const own = prepared
+      .filter(
+        ({ standings }) =>
+          standings.some((standing) => standing.player === player) &&
+          standings.every(
+            (standing) => standing.player === player || anchorSet.has(standing.player),
+          ),
+      )
+      .map(({ matchId, tiers }) => indexMatch(tiers, fullIndexOf, matchId));
+    const plays = playsOf(own, players.length)[index] ?? 0;
+    newcomers.push({
+      player,
+      index,
+      matches: own,
+      plays,
+      theta: fitOneAgainstFixed(own, fixedTheta, index, 0),
+    });
+  }
+
+  // ── 区间:锚与非锚各在自己的对局子集上按局重抽(定种子,同一份输入逐字节可复现)──
+  const drawnAnchors: number[][] = Array.from({ length: anchors.length }, () => []);
+  const drawnNewcomers = newcomers.map(() => [] as number[]);
+  const random = makeRandom(BOOTSTRAP_SEED);
+  if (anchorMatches.length > 0) {
+    for (let sample = 0; sample < samples; sample += 1) {
+      const picked: PreparedMatch[] = [];
+      for (let draw = 0; draw < anchorMatches.length; draw += 1) {
+        picked.push(anchorMatches[Math.floor(random() * anchorMatches.length)] as PreparedMatch);
+      }
+      const plays = playsOf(picked, anchors.length);
+      const theta = fitStrengths(picked, anchors.length, plays, anchorTheta, BOOTSTRAP_ITERATIONS);
+      for (let anchorIndex = 0; anchorIndex < anchors.length; anchorIndex += 1) {
+        if ((plays[anchorIndex] ?? 0) === 0) {
+          continue;
+        }
+        drawnAnchors[anchorIndex]?.push(expectedPointsOf(theta[anchorIndex] ?? 0, rankPoints));
+      }
+    }
+  }
+  newcomers.forEach((newcomer, newcomerIndex) => {
+    if (newcomer.matches.length === 0) {
+      return;
+    }
+    for (let sample = 0; sample < samples; sample += 1) {
+      const picked: PreparedMatch[] = [];
+      for (let draw = 0; draw < newcomer.matches.length; draw += 1) {
+        picked.push(
+          newcomer.matches[Math.floor(random() * newcomer.matches.length)] as PreparedMatch,
+        );
+      }
+      let plays = 0;
+      for (const match of picked) {
+        for (const tier of match.tiers) {
+          if (tier.members.includes(newcomer.index)) {
+            plays += 1;
+          }
+        }
+      }
+      if (plays === 0) {
+        continue;
+      }
+      const theta = fitOneAgainstFixed(picked, fixedTheta, newcomer.index, newcomer.theta);
+      drawnNewcomers[newcomerIndex]?.push(expectedPointsOf(theta, rankPoints));
+    }
+  });
+
+  const entries: StrengthEntry[] = [
+    ...anchors.map((player, anchorIndex): StrengthEntry => {
+      const theta = anchorTheta[anchorIndex] ?? 0;
+      const point = expectedPointsOf(theta, rankPoints);
+      return {
+        player,
+        matchesPlayed: anchorPlays[anchorIndex] ?? 0,
+        rawStrength: theta,
+        strength: point,
+        interval: intervalOf(drawnAnchors[anchorIndex] ?? [], point),
+        rank: 0,
+        nextIndistinguishable: false,
+      };
+    }),
+    ...newcomers.map((newcomer, newcomerIndex): StrengthEntry => {
+      const point = expectedPointsOf(newcomer.theta, rankPoints);
+      return {
+        player: newcomer.player,
+        matchesPlayed: newcomer.plays,
+        rawStrength: newcomer.theta,
+        strength: point,
+        interval: intervalOf(drawnNewcomers[newcomerIndex] ?? [], point),
+        rank: 0,
+        nextIndistinguishable: false,
+      };
+    }),
+  ];
+
+  return {
+    method: ANCHORED_STRENGTH_METHOD,
+    bootstrapSamples: samples,
+    anchors,
+    entries: orderedByStrength(entries),
+  };
+};
+
 /** 强度 → 均分尺度:对阵 `rankPoints.length - 1` 名场平均对手(θ = 0)的期望名次积分。 */
 export const expectedPointsOf = (theta: number, rankPoints?: RankPoints): number => {
   const points = normalizedRankPoints(rankPoints);

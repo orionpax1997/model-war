@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """从一轮赛季的 report.json 生成完整排名表,并把花费预算回写进 report 数据。
 
-表 = 名次/总分/均分/强度分 + 胜场/胜率/前二率/平均名次/名次分布(从逐局记录现算)
+表 = 名次/总分/均分/强度分/战力指数(=锚定期望分×1000) + 胜场/胜率/前二率/平均名次/名次分布(从逐局记录现算)
       + 生成花费(见下口径)。
 
 花费口径(不改动原 `costMicroUsd` 渠道自报列,两列语义分开):
@@ -86,6 +86,9 @@ def main():
     strength_by_player = {
         e["player"]: e for e in report.get("strength", {}).get("entries", [])
     }
+    anchored_by_player = {
+        e["player"]: e for e in report.get("anchoredStrength", {}).get("entries", [])
+    }
     gen_by_archive = {g["archive"]: g for g in report.get("generationStats", [])}
 
     # 参考组平均缓存命中率(token 加权):按「有没有渠道自报价」定义参考组,不认任何具体渠道名。
@@ -110,6 +113,8 @@ def main():
         played = sum(counts.values()) or standing.get("countedMatches") or 0
         strength = strength_by_player.get(player, {})
         interval = strength.get("interval") or {}
+        anchored = anchored_by_player.get(player, {})
+        anchored_interval = anchored.get("interval") or {}
 
         input_tokens = (gen.get("input") or {}).get("value")
         output_tokens = (gen.get("output") or {}).get("value")
@@ -184,6 +189,10 @@ def main():
             "strength": strength.get("strength"),
             "strengthLower": interval.get("lower"),
             "strengthUpper": interval.get("upper"),
+            "powerIndex": round(anchored["strength"] * 1000, 2) if anchored.get("strength") is not None else None,
+            "powerIndexLower": round(anchored_interval["lower"] * 1000, 2) if anchored_interval.get("lower") is not None else None,
+            "powerIndexUpper": round(anchored_interval["upper"] * 1000, 2) if anchored_interval.get("upper") is not None else None,
+            "anchoredMatchesPlayed": anchored.get("matchesPlayed"),
             "wins": counts.get(1, 0),
             "winRate": counts.get(1, 0) / played if played else None,
             "secondPlace": counts.get(2, 0),
@@ -248,13 +257,13 @@ def main():
         f"共 {len(report.get('matches', []))} 局。花费 = 生成该参赛档的花费：渠道自报为响应自报标价"
         "（非账单），预算估算为 token × 单价表目录价（口径见 report.json 顶层 `costBudget`）。",
         "",
-        "| 名次 | 模型 | 总分 | 均分 | 强度分 | 胜率 | 胜场 | 前二率 | 平均名次 | 名次分布 1/2/3/4 | 花费 USD | 花费口径 | 输入/输出 token |",
-        "|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---|---|",
+        "| 名次 | 模型 | 总分 | 均分 | 强度分 | 战力指数 | 胜率 | 胜场 | 前二率 | 平均名次 | 名次分布 1/2/3/4 | 花费 USD | 花费口径 | 输入/输出 token |",
+        "|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---|---|---|",
     ]
     for r in rows:
         md_lines.append(
             f"| {r['rank']} | {r['model']} | {r['totalPoints']} | {r['averagePoints']:.2f} | "
-            f"{r['strength']:.2f} | {r['winRate'] * 100:.1f}% | {r['wins']}/{r['countedMatches']} | "
+            f"{r['strength']:.2f} | {format(r['powerIndex'], '.0f') if r['powerIndex'] is not None else '—'} | {r['winRate'] * 100:.1f}% | {r['wins']}/{r['countedMatches']} | "
             f"{r['top2Rate'] * 100:.1f}% | {r['averageRank']:.2f} | "
             f"{r['wins']}/{r['secondPlace']}/{r['thirdPlace']}/{r['fourthPlace']} | "
             f"{('$' + format(r['generationCostUsd'], '.4f')) if r['generationCostUsd'] is not None else '—'} | "
