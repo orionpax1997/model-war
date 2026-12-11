@@ -150,27 +150,25 @@ export const OPENING_FRAMES = FPS * 5;
 export const RESULT_FRAMES = FPS * 3;
 
 /**
- * 开场暗罩的不透明度:从 0.66 起(战场已隐约可见,不是黑场),到 3.87s 降到 0。
+ * 开场暗罩的不透明度:从 0.66 起(战场已隐约可见,不是黑场),到 4.7s 降到 0。
  *
- * 与原型 A 同一条曲线:原型用 `Image.blend(tint, base, 0.34 + 0.66*ease(0.95,3.87))`,
- * 即底色权重从 34% 升到 100%。等价地写成「暗罩不透明度从 0.66 降到 0」。
- * 前 0.95s 维持在 0.66——观众先看清四个人。
+ * 等价地写成:底色权重从 34% 升到 100%。前 1.9s 维持在 0.66——观众先看清四个人
+ * 与名字牌(停留加长,见 `showcaseAt`);随后随归位一起化开。
  */
 export const openingVeilAt = (at: number): number => {
   const time = at / FPS;
-  if (time <= 0.95) return 0.66;
-  const u = Math.min(1, (time - 0.95) / (3.87 - 0.95));
+  if (time <= 1.9) return 0.66;
+  const u = Math.min(1, (time - 1.9) / (4.7 - 1.9));
   return Math.max(0, 0.66 * (1 - u * u * (3 - 2 * u)));
 };
 
 /**
- * 归位进度:0.8 秒静止亮相(看清四个人),随后走到位。
- *
- * 与原型 A 的位移主段同一条区间:1.07s 起走,3.65s 到位。
+ * 归位进度:前 1.9 秒静止亮相——四个人与名字牌先定住让人看一眼,随后走到位,
+ * 4.4s 到位。与开场暗罩、名字牌淡出同一套节奏(名字牌 2.6s 起淡出,见 `drawOpening`)。
  */
 export const showcaseAt = (at: number): number => {
   const time = at / FPS;
-  const u = Math.max(0, Math.min(1, (time - 1.07) / (3.65 - 1.07)));
+  const u = Math.max(0, Math.min(1, (time - 1.9) / (4.4 - 1.9)));
   return u * u * (3 - 2 * u);
 };
 

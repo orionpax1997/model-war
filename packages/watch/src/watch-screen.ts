@@ -834,10 +834,10 @@ const HERO_HEIGHT = [372, 372, 385, 385] as const;
 const ARC = 12;
 
 export const OPENING_SEC = 5;
-/** 亮相定格:0..0.6s。 */
-export const OPENING_HOLD = 0.6;
-/** 终帧起点:4.18s 起就是纯 C2 板。 */
-export const OPENING_END = 4.18;
+/** 亮相定格:0..1.9s 四人不动、名字牌全显(给观众看一眼的时间)。 */
+export const OPENING_HOLD = 1.9;
+/** 终帧起点:4.5s 起就是纯 C2 板(归位 4.4s 已到位)。 */
+export const OPENING_END = 4.5;
 
 /** smoothstep:与原型 `ease(a,b,t)` 同一条曲线。 */
 export const ease = (a: number, b: number, t: number): number => {
@@ -876,16 +876,24 @@ const blend = (a: Canvas, b: Canvas, t: number): Canvas => {
 const TAG_NAME_SIZE = 34;
 const TAG_NAME_BASELINE = 26;
 const TAG_NOTE_SIZE = 24;
-const TAG_NOTE_LINE = 34;
+const TAG_NOTE_LINE = 44;
 const TAG_BAR = { dy: 8, width: 6, height: 22 } as const;
 const TAG_TEXT_DX = 18;
 const TAG_DY = -198;
-/** 名次顶替竖条时,名次与名字之间的间距(成片像素)。 */
-const RANK_NAME_GAP = 10;
+/** 名次的字号:放在名字左侧与名字同基线,是这块牌的等级标识,不再做右上角上标。 */
+const RANK_SIZE = 30;
+/** 名次与名字之间的间距(成片像素)。 */
+const RANK_NAME_GAP = 12;
+/** 标签语与数据行之间的额外行距(成片像素):两段之间留一条发丝线,「梗」与「数」不粘在一起。 */
+const NOTE_SPLIT_GAP = 18;
+/** 衬底牌相对文字块的外扩(成片像素):左、上、右、下。 */
+const TAG_PLATE = { left: 16, top: 18, right: 20, bottom: 16 } as const;
+/** 衬底牌左缘的阵营色侧条宽度(成片像素)。 */
+const TAG_PLATE_BAR = 5;
 
 /**
- * 小字第一行的名次前缀(`#2 · 总分 …` 的 `#2`):名次不留在数字流里,挪到名字前面占竖条的位置。
- * 认不出前缀(普通两行小字)时返回 `null`,走原来的竖条路径。
+ * 小字第一行的名次前缀(`#2 · …` 的 `#2`):名次不留在数字流里,挪到名字右上角做上标。
+ * 认不出前缀(普通小字)时返回 `null`,不画上标。
  */
 const rankPrefixOf = (line: string): { readonly rank: number; readonly rest: string } | null => {
   const match = /^#(\d+) · (.*)$/.exec(line);
@@ -900,28 +908,51 @@ const rankPrefixOf = (line: string): { readonly rank: number; readonly rest: str
  *
  * 右列座位(U 1 / 2)以块右缘对齐,只量名字就会让下面长长的小字探出立绘:所以宽度由
  * 整块最宽一行决定,对齐与绘图用同一个数(第二个家会在某次调字号时错开)。
+ *
+ * `grid` 是整场共用的列宽表(见 `noteGridOf`);缺省时按本块自己的行算一份。
  */
 export const nameTagWidthOf = (
   ctx: SKRSContext2D,
   name: string,
   lines: readonly string[],
+  grid?: NoteGrid,
 ): number => {
+  const prefix = lines[0] !== undefined ? rankPrefixOf(lines[0]) : null;
   ctx.font = font(TAG_NAME_SIZE);
   let width = ctx.measureText(name).width;
-  const prefix = lines[0] !== undefined ? rankPrefixOf(lines[0]) : null;
+  let rankW = 0;
   if (prefix !== null) {
-    width += ctx.measureText(`#${String(prefix.rank)}`).width + RANK_NAME_GAP;
+    ctx.font = font(RANK_SIZE);
+    rankW = ctx.measureText(`#${String(prefix.rank)}`).width;
+    width += RANK_NAME_GAP + rankW;
   }
-  ctx.font = font(TAG_NOTE_SIZE);
-  lines.forEach((line, index) => {
-    const text = index === 0 && prefix !== null ? prefix.rest : line;
-    width = Math.max(width, noteLineWidthOf(ctx, text));
-  });
-  return width;
+  const rows = noteRowsOf(lines);
+  if (rows !== null) {
+    width = Math.max(width, (grid ?? noteGridOf(ctx, [rows])).width);
+    // 标签语与名字同左缘起画(见 drawNoteRows 的 sloganX),它多长块就得多宽,
+    // 否则长标签语(如 Qwen 新文案)会探出右缘。名次占位与上行同测,防字号漂移。
+    ctx.font = font(TAG_NOTE_SIZE);
+    for (const row of rows) {
+      if ("slogan" in row) {
+        width = Math.max(
+          width,
+          rankW + (prefix === null ? 0 : RANK_NAME_GAP) + ctx.measureText(row.slogan).width,
+        );
+      }
+    }
+  } else {
+    ctx.font = font(TAG_NOTE_SIZE);
+    lines.forEach((line, index) => {
+      const text = index === 0 && prefix !== null ? prefix.rest : line;
+      width = Math.max(width, noteLineWidthOf(ctx, text));
+    });
+  }
+  // 返回值自竖条原点起量(竖条 + 间距 + 文字块):调用方按块右缘对齐时不用再补一层偏移。
+  return TAG_TEXT_DX + width;
 };
 
-/** 小字分段的角色:标签降亮、数值提亮、第 1 名次数金、第 4 名次数暗红。 */
-type NoteRunKind = "label" | "value" | "gold" | "last";
+/** 小字分段的角色:标签降亮、数值提亮、第 1 名次数金、第 4 名次数暗红、标签语金。 */
+type NoteRunKind = "label" | "value" | "gold" | "last" | "slogan";
 
 type NoteRun = { readonly text: string; readonly kind: NoteRunKind };
 
@@ -930,6 +961,7 @@ const NOTE_COLORS: Readonly<Record<NoteRunKind, string>> = {
   value: "rgb(244,247,222)",
   gold: "rgb(255,205,77)",
   last: "rgba(255,138,128,0.9)",
+  slogan: "rgb(255,205,77)",
 };
 
 /** 标签与数值之间的间距(不是一个空格——开屏两秒内要能一眼分清「名」和「数」)。 */
@@ -947,6 +979,11 @@ const noteRunsOf = (line: string): readonly NoteRun[] => {
   line.split(" · ").forEach((segment, index) => {
     if (index > 0) {
       runs.push({ text: " · ", kind: "label" });
+    }
+    if (segment.startsWith("「")) {
+      // 标签语整段金色:它不是数值也不是标签,是这块牌的「标题梗」,与数据行拉开一层。
+      runs.push({ text: segment, kind: "slogan" });
+      return;
     }
     const rankMatch = /^第([1-4]) (.+)$/.exec(segment);
     if (rankMatch !== null) {
@@ -996,12 +1033,245 @@ const drawNoteLine = (ctx: SKRSContext2D, line: string, x: number, base: number)
 };
 
 /**
- * 亮相时挂在人物内侧的名字牌:阵营色小竖条 + 名字 + 至多两行小字 + 影。
+ * 新口径小字的一格:四字标签 + 数值。
  *
- * 小字是**可选输入的显影**:没有 `lines` 时画出来的东西与加这一栏之前逐像素相同
- * (字型、坐标、颜色均未变),因此不带 `--record` 的渲染仍然与旧片逐字节一致。第一行带
- * `#N` 名次前缀时,名次挪到名字前面占竖条的位置(阵营色,与竖条同色),竖条只在没有名次前缀时画;
- * 此时两行小字的左缘与名次对齐(竖条的旧位置),不与名字对齐。
+ * 为什么不再「靠空格凑对齐」:比例字体里空格的宽度与数字不同,补出来的列是歪的;而且第二段
+ * 标签(平均名次 / 花费成本)的起点取决于第一段数值多宽,两张牌必然错开。列的位置改由绘制层
+ * 按实测宽度算(见 `noteGridOf`),`record.ts` 只管内容。
+ */
+type NoteCell = { readonly label: string; readonly value: string };
+
+/** 新口径小字的一行:要么是一句标签语(整行金色),要么是一到两格「标签 数值」。 */
+type NoteRow = { readonly slogan: string } | { readonly cells: readonly NoteCell[] };
+
+/**
+ * 把一块牌子的小字认成行。认不出的形状(旧口径的「第N 数」「数 标签」等)返回 `null`,
+ * 调用方走原来的逐段路径——新栅格只服务新口径,不猜。
+ */
+const noteRowsOf = (lines: readonly string[]): readonly NoteRow[] | null => {
+  const rows: NoteRow[] = [];
+  for (const [index, raw] of lines.entries()) {
+    const prefix = index === 0 ? rankPrefixOf(raw) : null;
+    const line = prefix === null ? raw : prefix.rest;
+    const quoted = line.startsWith("「") && line.endsWith("」");
+    // 标签语现已不带引号:首行名次之后若不含列分隔「 · 」,整行就是标签语
+    // (引号开头的旧形状继续认,绘制时剥掉——句首引号会把第一个字往右顶,乱了左缘)。
+    if (quoted || (index === 0 && prefix !== null && !line.includes(" · "))) {
+      rows.push({ slogan: quoted ? line.slice(1, -1) : line });
+      continue;
+    }
+    const cells: NoteCell[] = [];
+    for (const segment of line.split(" · ")) {
+      const gapAt = segment.indexOf(" ");
+      if (gapAt <= 0) {
+        return null;
+      }
+      const label = segment.slice(0, gapAt);
+      const value = segment.slice(gapAt + 1).trim();
+      if (value === "" || /^[0-9]/.test(label) || label.startsWith("第")) {
+        return null;
+      }
+      cells.push({ label, value });
+    }
+    if (cells.length === 0) {
+      return null;
+    }
+    rows.push({ cells });
+  }
+  return rows;
+};
+
+/** 列内标签与数值的间距、两列之间分隔带的宽度(成片像素)。 */
+const NOTE_COL_GAP = 12;
+const NOTE_SEP_W = 36;
+
+/** 一份列宽表:每列的标签宽与数值宽(数值右对齐,百分号与小数点成列)。 */
+type NoteGrid = {
+  readonly labelW: readonly number[];
+  readonly valueW: readonly number[];
+  readonly width: number;
+};
+
+/**
+ * 由**整场**四块牌的行算出共用列宽表:四块牌的列同宽,扫过去是同一张表,而不是四张各凑各的。
+ */
+const noteGridOf = (ctx: SKRSContext2D, rowsOfAll: readonly (readonly NoteRow[])[]): NoteGrid => {
+  ctx.font = font(TAG_NOTE_SIZE);
+  const labelW: number[] = [];
+  const valueW: number[] = [];
+  let columns = 0;
+  for (const rows of rowsOfAll) {
+    for (const row of rows) {
+      if (!("cells" in row)) {
+        continue;
+      }
+      columns = Math.max(columns, row.cells.length);
+      row.cells.forEach((cell, column) => {
+        labelW[column] = Math.max(labelW[column] ?? 0, ctx.measureText(cell.label).width);
+        valueW[column] = Math.max(valueW[column] ?? 0, ctx.measureText(cell.value).width);
+      });
+    }
+  }
+  let width = 0;
+  for (let column = 0; column < columns; column += 1) {
+    width += (labelW[column] ?? 0) + NOTE_COL_GAP + (valueW[column] ?? 0);
+    if (column > 0) {
+      width += NOTE_SEP_W;
+    }
+  }
+  return { labelW, valueW, width };
+};
+
+/**
+ * 座位色在深色衬底上的可读版:亮度不足时向白色提亮一截,够亮的原色不动。
+ * 只用在名次上标与牌面侧条——座位色本身(立绘描边等)不跟着变。
+ */
+const readableColorOf = (hex: string): string => {
+  const match = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (match === null) {
+    return hex;
+  }
+  const n = Number.parseInt(match[1] ?? "0", 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  if (luminance >= 0.42) {
+    return hex;
+  }
+  const lift = (c: number): number => Math.round(c + (255 - c) * 0.5);
+  const to2 = (c: number): string => lift(c).toString(16).padStart(2, "0");
+  return `#${to2(r)}${to2(g)}${to2(b)}`;
+};
+
+/** 影一遍、着色一遍:文字统一这样落,深色衬底上才有厚度。 */
+const drawTagText = (
+  ctx: SKRSContext2D,
+  text: string,
+  x: number,
+  base: number,
+  color: string,
+): void => {
+  ctx.fillStyle = "rgba(21,30,36,0.86)";
+  ctx.fillText(text, x + 1, base + 2);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, base);
+};
+
+/**
+ * 小字各行的基线。标签语下面还有数据行时,数据行整体下移 `NOTE_SPLIT_GAP`,
+ * 空出来的地方画一条发丝线(见 `drawNameTag`)。
+ */
+const noteBasesOf = (y: number, rows: readonly NoteRow[]): readonly number[] => {
+  const sloganAt = rows.findIndex((row) => "slogan" in row);
+  const split = sloganAt >= 0 && sloganAt < rows.length - 1;
+  return rows.map((_row, index) => {
+    const base = y + TAG_NAME_BASELINE + TAG_NOTE_LINE * (index + 1);
+    return split && index > sloganAt ? base + NOTE_SPLIT_GAP : base;
+  });
+};
+
+/**
+ * 游戏菜单式硬边面板:四角裁切的阶梯多边形,外圈深边 + 内圈亮线 + 深绿底。
+ * 轮廓口径借结算页面板(本文件不与 result-screen 互相借代码,只对齐视觉语言),
+ * 半径归零、不抗锯齿靠多边形阶梯——网页卡片的圆角与半透明描边就此去掉。
+ */
+const CUT_PANEL = {
+  edge: "#3d5a48",
+  inner: "#7d9b82",
+  fill: "#162522",
+  cut: 12,
+} as const;
+
+const cutPanelPath = (
+  ctx: SKRSContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  inset: number,
+): void => {
+  const c = Math.max(0, CUT_PANEL.cut - inset);
+  ctx.beginPath();
+  ctx.moveTo(x + inset + c, y + inset);
+  ctx.lineTo(x + w - inset - c, y + inset);
+  ctx.lineTo(x + w - inset, y + inset + c);
+  ctx.lineTo(x + w - inset, y + h - inset - c);
+  ctx.lineTo(x + w - inset - c, y + h - inset);
+  ctx.lineTo(x + inset + c, y + h - inset);
+  ctx.lineTo(x + inset, y + h - inset - c);
+  ctx.lineTo(x + inset, y + inset + c);
+  ctx.closePath();
+};
+
+const drawCutPanel = (ctx: SKRSContext2D, x: number, y: number, w: number, h: number): void => {
+  ctx.fillStyle = CUT_PANEL.edge;
+  cutPanelPath(ctx, x, y, w, h, 0);
+  ctx.fill();
+  ctx.fillStyle = CUT_PANEL.inner;
+  cutPanelPath(ctx, x, y, w, h, 2);
+  ctx.fill();
+  ctx.fillStyle = CUT_PANEL.fill;
+  cutPanelPath(ctx, x, y, w, h, 4);
+  ctx.fill();
+  // 顶部一道受光边:与石板牌同向的光,不是网页卡片的均匀描边。
+  ctx.fillStyle = "rgba(196,210,178,0.22)";
+  ctx.fillRect(x + CUT_PANEL.cut, y + 5, w - 2 * CUT_PANEL.cut, 2);
+};
+
+/** 按列宽表画一行行小字:标签靠左、数值右对齐、分隔点居中。标签语以 `sloganX` 起画。 */
+const drawNoteRows = (
+  ctx: SKRSContext2D,
+  rows: readonly NoteRow[],
+  grid: NoteGrid,
+  x: number,
+  bases: readonly number[],
+  sloganX?: number,
+): void => {
+  ctx.font = font(TAG_NOTE_SIZE);
+  const dotW = ctx.measureText("·").width;
+  rows.forEach((row, index) => {
+    const base = bases[index] ?? 0;
+    if ("slogan" in row) {
+      drawTagText(ctx, row.slogan, sloganX ?? x, base, NOTE_COLORS.slogan);
+      return;
+    }
+    let columnX = x;
+    row.cells.forEach((cell, column) => {
+      const labelW = grid.labelW[column] ?? 0;
+      const valueW = grid.valueW[column] ?? 0;
+      drawTagText(ctx, cell.label, columnX, base, NOTE_COLORS.label);
+      const cellValueW = ctx.measureText(cell.value).width;
+      drawTagText(
+        ctx,
+        cell.value,
+        columnX + labelW + NOTE_COL_GAP + valueW - cellValueW,
+        base,
+        NOTE_COLORS.value,
+      );
+      columnX += labelW + NOTE_COL_GAP + valueW;
+      if (column < row.cells.length - 1) {
+        drawTagText(ctx, "·", columnX + (NOTE_SEP_W - dotW) / 2, base, NOTE_COLORS.label);
+        columnX += NOTE_SEP_W;
+      }
+    });
+  });
+};
+
+/**
+ * 亮相时挂在人物内侧的名字牌:阵营色小竖条 + 名字 + 至多三行小字 + 影 + (有小字时)衬底牌。
+ *
+ * 小字是**可选输入的显影**:没有 `lines` 时只画竖条与名字,
+ * 与加这一栏之前逐像素相同(字型、坐标、颜色均未变),因此不带 `--record` 的渲染仍然与旧片
+ * 逐字节一致。有小字时:
+ *
+ * - 衬底是结算页同语言的裁角硬边面板(深绿底、双层边线、零圆角),标题栏一条短
+ *   阵营色竖条认人;
+ * - 名次落在名字左侧做等级标识(座位色),模型名与标签语同左缘对齐,数据行自牌左缘起;
+ * - 标签语整行金色(不带引号:句首引号会顶开与名字的对齐),下面一条发丝线与数据行隔开;
+ *   数据行按整场共用的列宽表落位。
+ *
+ * `grid` 缺省(或小字不是新口径)时按本块自己的行算,认不出的旧口径走逐段路径。
  */
 const drawNameTag = (
   ctx: SKRSContext2D,
@@ -1011,6 +1281,7 @@ const drawNameTag = (
   x: number,
   y: number,
   alpha: number,
+  grid?: NoteGrid,
 ): void => {
   void NOTE_SIZE;
   ctx.save();
@@ -1018,42 +1289,113 @@ const drawNameTag = (
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
   const prefix = lines[0] !== undefined ? rankPrefixOf(lines[0]) : null;
-  let textX = x + TAG_TEXT_DX;
-  ctx.font = font(TAG_NAME_SIZE);
-  if (prefix !== null) {
-    const rankText = `#${String(prefix.rank)}`;
-    const rankWidth = ctx.measureText(rankText).width;
-    ctx.fillStyle = "rgba(21,30,36,0.86)";
-    ctx.fillText(rankText, x + 1, y + TAG_NAME_BASELINE + 2);
-    ctx.fillStyle = color;
-    ctx.fillText(rankText, x, y + TAG_NAME_BASELINE);
-    textX = x + rankWidth + RANK_NAME_GAP;
+  const textX = x + TAG_TEXT_DX;
+  const rows = lines.length === 0 ? null : noteRowsOf(lines);
+  const ownGrid = rows === null ? undefined : (grid ?? noteGridOf(ctx, [rows]));
+  const bases = rows === null ? [] : noteBasesOf(y, rows);
+
+  const contentW = nameTagWidthOf(ctx, name, lines, ownGrid) - TAG_TEXT_DX;
+  const nameBase = y + TAG_NAME_BASELINE;
+
+  // 衬底牌:先量整块宽高再落板,板在文字之下。无小字时不画——那条路径与旧片逐字节一致。
+  if (lines.length > 0) {
+    const plateX = x - TAG_PLATE.left;
+    const plateY = y - TAG_PLATE.top;
+    const plateW = TAG_PLATE.left + TAG_TEXT_DX + contentW + TAG_PLATE.right;
+    const lastBase =
+      rows === null
+        ? y + TAG_NAME_BASELINE + TAG_NOTE_LINE * lines.length
+        : (bases.at(-1) ?? nameBase);
+    const plateH = lastBase + TAG_PLATE.bottom - plateY;
+    drawCutPanel(ctx, plateX, plateY, plateW, plateH);
+    // 阵营色短竖条贴标题栏:与左侧名次同色系认人,不再是通高边饰。
+    ctx.fillStyle = readableColorOf(color);
+    ctx.fillRect(plateX + 10, plateY + 12, TAG_PLATE_BAR, 40);
+    // 标签语与数据行之间的发丝线。
+    const sloganAt = rows === null ? -1 : rows.findIndex((row) => "slogan" in row);
+    if (rows !== null && sloganAt >= 0 && sloganAt < rows.length - 1) {
+      const lineY = (bases[sloganAt] ?? nameBase) + NOTE_SPLIT_GAP + 4;
+      ctx.fillStyle = "rgba(167,185,166,0.35)";
+      ctx.fillRect(textX, lineY, contentW, 1);
+    }
   } else {
     ctx.fillStyle = color;
     roundRect(ctx, x, y + TAG_BAR.dy, TAG_BAR.width, TAG_BAR.height, 2);
     ctx.fill();
   }
-  ctx.fillStyle = "rgba(21,30,36,0.86)";
-  ctx.fillText(name, textX + 1, y + TAG_NAME_BASELINE + 2);
-  ctx.fillStyle = "rgb(244,247,222)";
-  ctx.fillText(name, textX, y + TAG_NAME_BASELINE);
-  // 小字逐行往下排:比名字小一号;行内分段着色(标签降亮、数值提亮、第 1 金、第 4 暗红),
-  // 让它读起来是注释而不是第二个名字,同时两秒内分得清「名」与「数」。有名次前缀时
-  // 小字左缘与名次对齐(落在原竖条位置),不与名字(名次之后)对齐。
-  const noteX = prefix !== null ? x : textX;
-  ctx.font = font(TAG_NOTE_SIZE);
-  lines.forEach((line, index) => {
-    const base = y + TAG_NAME_BASELINE + TAG_NOTE_LINE * (index + 1);
-    drawNoteLine(ctx, index === 0 && prefix !== null ? prefix.rest : line, noteX, base);
-  });
+
+  // 名次落在名字左侧、同基线:它是等级,模型名紧随其右;标签语与模型名同左缘,
+  // 第一个字与名字对齐,不被名次或引号顶开。
+  let headingNameX = textX;
+  if (prefix !== null) {
+    ctx.font = font(RANK_SIZE);
+    const rankText = `#${String(prefix.rank)}`;
+    const rankW = ctx.measureText(rankText).width;
+    drawTagText(ctx, rankText, textX, nameBase, readableColorOf(color));
+    headingNameX = textX + rankW + RANK_NAME_GAP;
+  }
+  ctx.font = font(TAG_NAME_SIZE);
+  drawTagText(ctx, name, headingNameX, nameBase, "rgb(244,247,222)");
+  if (rows !== null && ownGrid !== undefined) {
+    drawNoteRows(ctx, rows, ownGrid, textX, bases, headingNameX);
+  } else {
+    ctx.font = font(TAG_NOTE_SIZE);
+    lines.forEach((line, index) => {
+      const base = y + TAG_NAME_BASELINE + TAG_NOTE_LINE * (index + 1);
+      drawNoteLine(ctx, index === 0 && prefix !== null ? prefix.rest : line, textX, base);
+    });
+  }
   ctx.restore();
 };
 
 /**
- * 画开场的一帧。曲线与原型 A 完全一致:
- * `go = ease(1.07,3.65)`,`q = ease(0.95,3.65)`,`slabIn = ease(2.22,3.48)`。
+ * 画开场的一帧。节奏:1.9s 内四人定格、名字牌全显;随后归位(`go = ease(1.9,4.4)`,
+ * 立绘缩放跟上 `q = ease(1.75,4.4)`),名字牌 2.6s 起淡出,石台在落位前淡入。
  * 立绘始终用大图重采样,`q ≥ 0.84` 后交叉淡化到缩略图,末帧与稳态板一致。
  */
+/** 赛季横幅的字号(顶部居中,两秒扫读的标题)与副标题字号。 */
+const SEASON_BANNER_SIZE = 42;
+const SEASON_NOTE_SIZE = 22;
+
+/**
+ * 开场顶部居中的赛季名牌(如「S1 赛季」):与名字牌同一套裁角硬边面板,
+ * 标题下可带一行副标题(如「15 模型 · 5460 局」)。只在亮相窗口内画
+ * (调用方以 `1 - tagOff` 淡出),settled 后战场恢复干净。
+ */
+const drawSeasonBanner = (
+  ctx: SKRSContext2D,
+  label: string,
+  alpha: number,
+  note?: string,
+): void => {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  const cx = FRAME_W / 2;
+  const top = 30;
+  ctx.font = font(SEASON_BANNER_SIZE);
+  const titleW = ctx.measureText(label).width;
+  ctx.font = font(SEASON_NOTE_SIZE);
+  const noteW = note === undefined || note === "" ? 0 : ctx.measureText(note).width;
+  const hasNote = noteW > 0;
+  const plateW = Math.max(titleW, noteW) + 64;
+  const plateH = hasNote ? 108 : 76;
+  drawCutPanel(ctx, cx - plateW / 2, top, plateW, plateH);
+  const titleBase = top + (hasNote ? 50 : 54);
+  ctx.font = font(SEASON_BANNER_SIZE);
+  ctx.fillStyle = "rgba(21,30,36,0.86)";
+  ctx.fillText(label, cx + 1, titleBase + 2);
+  ctx.fillStyle = "rgb(244,247,222)";
+  ctx.fillText(label, cx, titleBase);
+  if (hasNote) {
+    ctx.font = font(SEASON_NOTE_SIZE);
+    ctx.fillStyle = "#b8c7bc";
+    ctx.fillText(note ?? "", cx, top + 88);
+  }
+  ctx.restore();
+};
+
 export const drawOpening = (
   ctx: SKRSContext2D,
   stage: StageAssets | undefined,
@@ -1062,6 +1404,8 @@ export const drawOpening = (
   portraits: ReadonlyMap<number, Portrait>,
   timeSec: number,
   combat?: CombatPlan,
+  seasonLabel?: string,
+  seasonNote?: string,
 ): void => {
   const booths = boothsOf(seats);
   if (timeSec >= OPENING_END) {
@@ -1073,11 +1417,26 @@ export const drawOpening = (
     return;
   }
 
-  const go = ease(1.07, 3.65, timeSec);
-  const q = ease(0.95, 3.65, timeSec);
-  const slabIn = ease(2.22, 3.48, timeSec);
-  const tagOff = ease(0.84, 1.4, timeSec);
+  const go = ease(1.9, 4.4, timeSec);
+  const q = ease(1.75, 4.4, timeSec);
+  const slabIn = ease(3.1, 4.1, timeSec);
+  const tagOff = ease(2.6, 3.2, timeSec);
   const plateIn = ease(0.66, 1, go);
+
+  // 赛季横幅与名字牌同一可见窗口:亮相定格时在场,随名字牌一起淡出。
+  if (seasonLabel !== undefined && seasonLabel !== "" && tagOff < 1) {
+    drawSeasonBanner(ctx, seasonLabel, 1 - tagOff, seasonNote);
+  }
+
+  // 整场共用一份列宽表:四块牌的列扫过去是同一张表,而不是四张各凑各的。
+  // 任一块不是新口径形状就整场不用栅格(旧口径保持原样)。
+  const grid = ((): NoteGrid | undefined => {
+    const all = seats.map((seat) => noteRowsOf(seat.record ?? []));
+    if (all.some((rows) => rows === null)) {
+      return undefined;
+    }
+    return noteGridOf(ctx, all as readonly (readonly NoteRow[])[]);
+  })();
 
   for (const seat of seats) {
     const booth = booths.find((candidate) => candidate.seat === seat.seat);
@@ -1126,9 +1485,9 @@ export const drawOpening = (
     if (tagOff < 1) {
       const tag = labelOf(seat);
       const lines = seat.record ?? [];
-      const width = nameTagWidthOf(ctx, tag, lines);
+      const width = nameTagWidthOf(ctx, tag, lines, grid);
       const tagX = seat.seat === 0 || seat.seat === 3 ? start[0]! + 162 : start[0]! - 157 - width;
-      drawNameTag(ctx, tag, lines, seat.color, tagX, start[1]! + TAG_DY, 1 - tagOff);
+      drawNameTag(ctx, tag, lines, seat.color, tagX, start[1]! + TAG_DY, 1 - tagOff, grid);
     }
 
     // 数据牌:在最后 34% 位移里淡入。开场不表现任何出局态——还没有人出局,文案恒为三组数字。

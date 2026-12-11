@@ -34,7 +34,7 @@ import { motionPlanOf } from "./motion.js";
 import { clashesOf } from "./clash.js";
 import { matchContextOf } from "./match-context.js";
 import { renderManifestOf } from "./manifest.js";
-import { attachRecordsOf, RecordFormatError, recordLinesOf } from "./record.js";
+import { attachRecordsOf, RecordFormatError, recordLinesOf, seasonNoteOf } from "./record.js";
 import {
   familyOf,
   findMapByHash,
@@ -67,7 +67,7 @@ const DEFAULT_FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
 
 /** 命令行用法。缺参时原样打出去,让人照抄。 */
 export const USAGE =
-  "用法:modelwar render <replay.jsonl> -o <output.mp4> [--mode even|skip] [--speed <倍速>] [--record <report.json>] [--match-id <对局id>] [--no-audio] [--root <仓库根>]";
+  "用法:modelwar render <replay.jsonl> -o <output.mp4> [--mode even|skip] [--speed <倍速>] [--record <report.json>] [--season-label <赛季名>] [--season-note <副标题>] [--match-id <对局id>] [--no-audio] [--root <仓库根>]";
 
 /**
  * 比赛上下文包的落点:**与视频同名**,只把扩展名换掉(`c11.mp4` → `c11.match-context.json`)。
@@ -90,6 +90,10 @@ type Options = {
   readonly audio: boolean;
   /** 赛季战绩(`report.json`)的路径。缺省时不画开屏小字。 */
   readonly record?: string;
+  /** 开场顶部横幅的赛季名(如「S1 赛季」)。缺省不画横幅。 */
+  readonly seasonLabel?: string;
+  /** 横幅副标题(如「15 模型 · 5460 局」);缺省只有标题一行。 */
+  readonly seasonNote?: string;
   /** 对局 id(report 的 `matches[].matchId`)。给了就另写一份比赛上下文包;须与 `--record` 同给。 */
   readonly matchId?: string;
   readonly root: string;
@@ -119,6 +123,8 @@ const parseOptions = (args: readonly string[]): Options | undefined => {
       arg === "--mode" ||
       arg === "--speed" ||
       arg === "--record" ||
+      arg === "--season-label" ||
+      arg === "--season-note" ||
       arg === "--match-id" ||
       arg === "--root"
     ) {
@@ -171,6 +177,12 @@ const parseOptions = (args: readonly string[]): Options | undefined => {
     speed: Math.min(240, Math.round(speed)),
     audio: !toggles.has("--no-audio"),
     ...(flags.get("--record") === undefined ? {} : { record: resolve(flags.get("--record")!) }),
+    ...(flags.get("--season-label") === undefined
+      ? {}
+      : { seasonLabel: flags.get("--season-label")! }),
+    ...(flags.get("--season-note") === undefined
+      ? {}
+      : { seasonNote: flags.get("--season-note")! }),
     ...(flags.get("--match-id") === undefined ? {} : { matchId: flags.get("--match-id")! }),
     root: resolve(flags.get("--root") ?? process.cwd()),
   };
@@ -350,6 +362,8 @@ const renderNow = (options: Options): number => {
       speedOf: rules.speedOf,
       damageOf: rules.damageOf,
     }),
+    options.seasonLabel,
+    options.seasonNote ?? (recordSource === undefined ? undefined : seasonNoteOf(recordSource)),
   );
 
   // 动效与音效读同一份事实:推导一次,两个消费者各挑自己那份。

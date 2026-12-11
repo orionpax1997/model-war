@@ -311,6 +311,7 @@ it.skipIf(!hasFfmpeg)(
           entries: ["alpha", "beta", "gamma", "delta"].map((slug, at) => ({
             player: `archive/${slug}/r1`,
             rank: at + 1,
+            strength: [2.5, 1.5, 0.8, 0.2][at]!,
           })),
         },
         standings: [

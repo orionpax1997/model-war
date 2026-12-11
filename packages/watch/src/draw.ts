@@ -86,6 +86,10 @@ export type Surface = Battlefield & {
    * 没传时数据牌战绩退化成 `0/0`——单帧绘图与截图对比因此仍然只吃「战场 + 展位」。
    */
   readonly combat?: CombatPlan;
+  /** 开场顶部横幅的赛季名(如「S1 赛季」);缺省不画。 */
+  readonly seasonLabel?: string;
+  /** 横幅副标题(如「15 模型 · 5460 局」);缺省只有标题一行。 */
+  readonly seasonNote?: string;
   veil?: Canvas;
 };
 
@@ -98,6 +102,8 @@ export const createSurface = (
   stage?: StageAssets,
   eliminations?: EliminationPlan,
   combat?: CombatPlan,
+  seasonLabel?: string,
+  seasonNote?: string,
 ): Surface => {
   const loaded = pack ?? loadPack();
   const canvas = createCanvas(LOGIC_W, LOGIC_H);
@@ -127,6 +133,8 @@ export const createSurface = (
     stage,
     ...(eliminations === undefined ? {} : { eliminations }),
     ...(combat === undefined ? {} : { combat }),
+    ...(seasonLabel === undefined ? {} : { seasonLabel }),
+    ...(seasonNote === undefined ? {} : { seasonNote }),
   };
 };
 
@@ -286,6 +294,8 @@ export const paintFrame = (
       surface.portraits,
       paint.view.timeSec,
       surface.combat,
+      surface.seasonLabel,
+      surface.seasonNote,
     );
   } else {
     for (const booth of surface.booths) {
