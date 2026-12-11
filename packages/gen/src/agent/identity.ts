@@ -561,7 +561,7 @@ export const digestOf = (manifest: HarnessManifest): string =>
  *
  * `HARNESS_VERSION` **不动**:`tool-call/1.0` 说的是协议形状,上限与处方不换协议。
  */
-export const HARNESS_DIGEST = "564e3b61af7067708ab6ae992a5fcb0b5d4ea22e4d1b6eb0a7716c219c4d104d";
+export const HARNESS_DIGEST = "95d5d3898fb2e3f0d6397adb7c3db0306b0800acdb7d142c3cd34e0cde3753f4";
 
 /** 现算的身份:`harnessVersion` + `harnessDigest`,落进档案的就是这两个。 */
 export const harnessIdentity = (): { version: string; digest: string } => ({

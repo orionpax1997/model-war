@@ -14,7 +14,7 @@ import {
 
 it("步数与总墙钟是 ADR 定的那两个量级", () => {
   expect(AGENT_MAX_STEPS).toBe(120);
-  expect(AGENT_TOTAL_WALL_CLOCK_MS).toBe(1_800_000);
+  expect(AGENT_TOTAL_WALL_CLOCK_MS).toBe(3_600_000);
 });
 
 it("守卫用一对整数表达 80%:恰好到边界就触发", () => {
@@ -60,7 +60,7 @@ it("首条消息的预算那一句不写这两个数:真值只在本文件(它�
   const budgetLine = template.split("\n").find((line) => line.startsWith("3. **预算**"));
   expect(budgetLine, "首条消息里找不到「三条硬约束 · 预算」那一句").toBeDefined();
   expect(budgetLine).not.toContain(String(AGENT_MAX_STEPS));
-  expect(budgetLine).not.toContain("30 分钟");
+  expect(budgetLine).not.toContain("1 小时");
   // 而它仍要说清读数在哪:删掉数字不能顺带删掉「回显末尾」这件事。
   expect(budgetLine).toContain("回显");
 });
