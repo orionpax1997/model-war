@@ -2,6 +2,7 @@
   "name": "model-war",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "四人对称 RTS 对战平台:规则、引擎与复算工具链",
   "packageManager": "pnpm@12.8.1",
