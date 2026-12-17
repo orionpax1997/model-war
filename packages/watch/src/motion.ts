@@ -48,7 +48,7 @@
 
 import type { ReplayTickLine } from "@model-war/replay";
 
-import type { TimelineFrame } from "./timeline.js";
+import { holdFramesOf, OPENING_FRAMES, type TimelineFrame } from "./timeline.js";
 
 /**
  * 行进中的起伏(逻辑像素),按「该 tick 的第几帧」循环取用。
@@ -124,11 +124,11 @@ export type MotionPlanInput = {
   readonly speedOf: (type: string) => number;
 };
 
-/** 一个 tick 占的连续帧。`first` 是相位零点,`indices` 是它的帧号。 */
+/** 一个 tick 占的连续帧。`first` 是相位零点,`count` 是帧数(帧号 = first..first+count−1)。 */
 type FrameGroup = {
   readonly tick: ReplayTickLine;
   readonly first: number;
-  readonly indices: readonly number[];
+  readonly count: number;
 };
 
 /** 只有战斗帧参与:开场与结算停留是复用的画面,不是新事实。 */
@@ -140,18 +140,22 @@ const stridesIn = (frame: TimelineFrame): boolean =>
  * `skip` 模式丢掉的那些 tick 不在这里,所以「下一个」就是下一个真正被画出来的 tick。
  */
 const groupsOf = (frames: readonly TimelineFrame[]): readonly FrameGroup[] => {
-  const groups: { tick: ReplayTickLine; first: number; indices: number[] }[] = [];
+  const groups: { tick: ReplayTickLine; first: number; count: number }[] = [];
   for (const frame of frames) {
     if (!stridesIn(frame)) continue;
     const last = groups.at(-1);
     if (last !== undefined && last.tick.tick === frame.tick.tick) {
-      last.indices.push(frame.index);
+      last.count += 1;
       continue;
     }
-    groups.push({ tick: frame.tick, first: frame.index, indices: [frame.index] });
+    groups.push({ tick: frame.tick, first: frame.index, count: 1 });
   }
   return groups;
 };
+
+/** `anchored` 的前两帧不计入行走:这一组里真正走动的帧数。 */
+const walkingFramesOf = (anchored: boolean, count: number): number =>
+  anchored ? Math.max(0, count - 2) : count;
 
 /** 八方向的一步 = 切比雪夫距离 1。斜走与直走都是「一格」。 */
 const chebyshev = (a: { readonly x: number; readonly y: number }, b: { x: number; y: number }) =>
@@ -243,9 +247,13 @@ export const motionPlanOf = (input: MotionPlanInput): MotionPlan => {
       const facing = heading.get(unit.id);
       if (facing !== undefined) still.set(unit.id, facing);
     }
-    if (still.size > 0) for (const index of group.indices) facings.set(index, still);
+    if (still.size > 0) {
+      for (let index = group.first; index < group.first + group.count; index += 1) {
+        facings.set(index, still);
+      }
+    }
     if (steps.size === 0) return;
-    for (const index of group.indices) {
+    for (let index = group.first; index < group.first + group.count; index += 1) {
       const phase = index - group.first;
       const moved = new Map<number, MotionStep>();
       for (const [unitId, step] of steps) {
@@ -276,5 +284,108 @@ export const motionPlanOf = (input: MotionPlanInput): MotionPlan => {
   return {
     frameOf: (index) => plan.get(index),
     facingOf: (index) => facings.get(index),
+  };
+};
+
+/** 流式行进计划的输入:选中 tick 序列(与全量版同判据,只是不预展开逐帧 Map)。 */
+export type MotionStreamPlanInput = {
+  readonly picked: readonly ReplayTickLine[];
+  /** 每 tick 帧数(`--speed`,内部经 `holdFramesOf` 收口)。 */
+  readonly tickFrames: number;
+  readonly cellOf: MotionPlanInput["cellOf"];
+  readonly speedOf: MotionPlanInput["speedOf"];
+};
+
+/**
+ * 流式版行进计划:与 `motionPlanOf` **逐帧等价**,但不把每帧的 `Map` 预展开存全片。
+ *
+ * 全量版每帧一份 `Map<unitId, MotionStep>`(长局 speed 12 约 190MB);这里只持有当前
+ * tick 组的步进、组首的相位快照与跨 tick 的 `walked`/`heading` 两张单位表,
+ * 每帧现算、用完即弃。内存 O(单位数 + tick 组数),与总帧数无关。
+ *
+ * 取用契约:帧号必须**非递减**地问(渲染主循环天然如此)。跨到下一组时,上一组的行走
+ * 帧数一次性结算进 `walked`/`heading`——与全量版逐帧累加同一结果,因为组内相位只依赖
+ * 组首快照与本组内已走帧数。帧号回退时返回 `undefined`(调用方不得回头问)。
+ */
+export const motionStreamPlanOf = (input: MotionStreamPlanInput): MotionPlan => {
+  const speed = holdFramesOf(input.tickFrames);
+  const empty: MotionPlan = { frameOf: () => undefined, facingOf: () => undefined };
+  if (speed < 2 || input.picked.length === 0) return empty;
+  const span = speed - 1;
+  const stride = Math.max(1, span - 1);
+  const groups: readonly FrameGroup[] = input.picked.map((tick, at) => ({
+    tick,
+    first: OPENING_FRAMES + at * speed,
+    count: speed,
+  }));
+
+  const walked = new Map<number, number>();
+  const heading = new Map<number, -1 | 1>();
+  let current = -1;
+  let steps: ReadonlyMap<number, Step> = new Map();
+  let still: Map<number, -1 | 1> = new Map();
+  let baseWalked: ReadonlyMap<number, number> = new Map();
+
+  const finishGroup = (): void => {
+    if (current < 0) return;
+    const group = groups[current]!;
+    for (const [unitId, step] of steps) {
+      const total = walkingFramesOf(step.anchored, group.count);
+      if (total <= 0) continue;
+      walked.set(unitId, ((baseWalked.get(unitId) ?? 0) + total) % PHASE_LIMIT);
+      if (step.facing !== 0) heading.set(unitId, step.facing);
+    }
+  };
+
+  const enterGroup = (at: number): void => {
+    current = at;
+    const group = groups[at]!;
+    steps = stepsOf(group, groups[at - 1]?.tick, groups[at + 1]?.tick, input.cellOf, input.speedOf);
+    still = new Map<number, -1 | 1>();
+    for (const unit of group.tick.units) {
+      if (steps.has(unit.id)) continue;
+      const facing = heading.get(unit.id);
+      if (facing !== undefined) still.set(unit.id, facing);
+    }
+    baseWalked = new Map([...steps.keys()].map((unitId) => [unitId, walked.get(unitId) ?? 0]));
+  };
+
+  /** 把游标推到帧号所属组;帧不在任何战斗组内时返回 false。重复问同一帧是幂等的。 */
+  const resolve = (index: number): boolean => {
+    while (current + 1 < groups.length && groups[current + 1]!.first <= index) {
+      finishGroup();
+      enterGroup(current + 1);
+    }
+    if (current < 0) return false;
+    const group = groups[current]!;
+    return index >= group.first && index < group.first + group.count;
+  };
+
+  return {
+    frameOf: (index) => {
+      if (!resolve(index) || steps.size === 0) return undefined;
+      const group = groups[current]!;
+      const phase = index - group.first;
+      const moved = new Map<number, MotionStep>();
+      for (const [unitId, step] of steps) {
+        const walks = !step.anchored || phase > 1;
+        const before = step.anchored ? Math.max(0, phase - 2) : phase;
+        const sofar = ((baseWalked.get(unitId) ?? 0) + before) % PHASE_LIMIT;
+        const q = step.anchored
+          ? Math.min(1, Math.max(0, (phase - 1) / stride))
+          : Math.min(1, Math.max(0, phase / span));
+        moved.set(unitId, {
+          cell: [
+            Math.round(step.from[0] + (step.to[0] - step.from[0]) * q),
+            Math.round(step.from[1] + (step.to[1] - step.from[1]) * q),
+          ],
+          lift: step.anchored ? 0 : (MOVE_LIFT[phase % MOVE_LIFT.length] ?? 0),
+          facing: step.facing,
+          phase: walks ? sofar : Math.max(0, sofar - 1),
+        });
+      }
+      return moved;
+    },
+    facingOf: (index) => (resolve(index) && still.size > 0 ? still : undefined),
   };
 };

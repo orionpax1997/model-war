@@ -25,10 +25,15 @@ export {
   durationSecOf,
   FPS,
   framesOf,
+  holdFramesOf,
   OPENING_FRAMES,
   openingVeilAt,
+  outputFrameAt,
+  outputFramesOf,
+  pickedTicksOf,
   RESULT_FRAMES,
   showcaseAt,
+  totalFramesOf,
   withOpening,
   type FrameStage,
   type TimelineFrame,
@@ -57,6 +62,7 @@ export {
   AUDIO_RATE,
   renderAudio,
   wavOf,
+  writeWavFile,
   type AudioNote,
   type AudioPlan,
   type AudioPlanInput,
@@ -66,8 +72,12 @@ export {
   cuesOf,
   DAMAGE_FRAMES,
   FX_FRAMES,
+  fxStreamOf,
   planFx,
   statesOf,
+  tickStateProviderOf,
+  type FxStreamInput,
+  type TickStateProvider,
   type ActiveCue,
   type CaptureState,
   type Cue,
@@ -90,12 +100,21 @@ export {
   type ResultMapBox,
 } from "./battle-fx-draw.js";
 
-export { fxPlanOf, filmMotionOf, type FilmMotion, type FxPlan } from "./battle-fx-layer.js";
+export {
+  fxPlanOf,
+  fxStreamPlanOf,
+  filmMotionOf,
+  type FilmMotion,
+  type FxPlan,
+  type FxStreamPlanInput,
+} from "./battle-fx-layer.js";
 
 export {
   motionPlanOf,
+  motionStreamPlanOf,
   MOVE_LIFT,
   PHASE_LIMIT,
+  type MotionStreamPlanInput,
   type MotionFacing,
   type MotionFrame,
   type MotionPlan,
@@ -115,7 +134,9 @@ export {
 } from "./unit-art.js";
 
 export {
+  frameManifestOf,
   renderManifestOf,
+  writeRenderManifestFile,
   type FrameManifest,
   type RenderManifest,
   type ResultManifest,
@@ -157,6 +178,7 @@ export {
   eliminatedArtOf,
   eliminatedOf,
   eliminationPlanOf,
+  eliminationPlanOfPicked,
   loadStage,
   openingVeil,
   settledStateOf,

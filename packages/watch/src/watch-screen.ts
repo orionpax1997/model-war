@@ -26,7 +26,7 @@ import type { ReplayTickLine } from "@model-war/schema";
 import { FRAME_H, FRAME_W } from "./battlefield.js";
 import { type PackImage } from "./pixel-assets.js";
 import { familyOf, type SeatView } from "./replay-frame.js";
-import type { TimelineFrame } from "./timeline.js";
+import { holdFramesOf, OPENING_FRAMES, type TimelineFrame } from "./timeline.js";
 import { FONT_FAMILY } from "./watch-style.js";
 
 /** 展位中心(成片坐标)。与原型一致:左列 x=87、右列 1833,上排 y=236、下排 858。 */
@@ -711,6 +711,31 @@ export const settledStateOf = (tick: ReplayTickLine, seat: number, age: number):
 export type EliminationPlan = {
   /** 该座位这一刻出局了几帧。没出过局(或入口未传本计划)时是 0。 */
   readonly ageOf: (index: number, seat: number) => number;
+};
+
+/**
+ * 流式渲染的出局时间表:直接从选中 tick 序列按帧号公式算起点,不吃帧数组。
+ * 起点 = 开场帧数 + 该 tick 在选中序列中的位置 × 每 tick 帧数(即它第一个战斗帧),
+ * 与 `eliminationPlanOf` 对同一帧序列的结果逐座位相同。
+ */
+export const eliminationPlanOfPicked = (input: {
+  readonly picked: readonly ReplayTickLine[];
+  readonly tickFrames: number;
+}): EliminationPlan => {
+  const hold = holdFramesOf(input.tickFrames);
+  const starts = new Map<number, number>();
+  input.picked.forEach((tick, at) => {
+    for (const player of tick.players) {
+      if (player.alive || starts.has(player.index)) continue;
+      starts.set(player.index, OPENING_FRAMES + at * hold);
+    }
+  });
+  return {
+    ageOf: (index, seat) => {
+      const start = starts.get(seat);
+      return start === undefined ? 0 : Math.max(0, index - start);
+    },
+  };
 };
 
 export const eliminationPlanOf = (input: {

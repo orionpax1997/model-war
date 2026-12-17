@@ -68,6 +68,10 @@ render/**
 # 含完整提示词与工具声明，只服务本机排查，不入库
 .requests/
 
+# 渲染临时帧目录（`modelwar-watch-<随机后缀>/f_NNNNN.png`）：成片落 renders/ 后即弃，
+# 66M 级帧文件不入库，免得挂着让 `git status` 不干净。
+.rtmp/
+
 # 本机一次性脚本目录（不入库）：showcase 挑局脚本是娱乐条线剪辑辅助，
 # 凭证 wizard 是节点 J 的一次性人工前置（办完即可删）。业务脚本的家是
 # packages/tools/src/（见 3912008 迁移），这里只剩本机件，故整目录忽略——

@@ -298,19 +298,33 @@ export const cuesOf = (
   return cues;
 };
 
-/** 一个 tick 的持续性状态:农民姿态、占领进度弧、受击血条。 */
-export const statesOf = (
+/**
+ * 一个 tick 的持续性状态:农民姿态、占领进度弧、受击血条。
+ *
+ * 流式提供器:`stateAt(tick)` 按 tick 号**非递减**地问,内部顺序扫过全部 tick,
+ * 只留最近问到的那一份状态。`recent` 的内容与全量版 `statesOf` 逐 tick 相同
+ * (含从未被淘汰的受击记录),但全量版把每 tick 一份都存下来,长局内存随 tick 数涨;
+ * 流式版同时只持有一份。
+ */
+export type TickStateProvider = {
+  readonly stateAt: (tick: number) => TickState | undefined;
+};
+
+export const tickStateProviderOf = (
   ticks: readonly ReplayTickLine[],
   project: Project,
   colors: ReadonlyMap<number, string>,
-): ReadonlyMap<number, TickState> => {
-  const states = new Map<number, TickState>();
+): TickStateProvider => {
   const direction = new Map<number, -1 | 1>();
   const lastHit = new Map<number, number>();
   const at = (cell: { x: number; y: number }): Point => project([cell.x, cell.y]);
 
   let previous: ReplayTickLine | undefined;
-  for (const tick of ticks) {
+  let consumed = 0;
+  let heldTick: number | undefined;
+  let heldState: TickState | undefined;
+
+  const compute = (tick: ReplayTickLine): TickState => {
     const oldUnits = new Map<number, UnitRow>(
       (previous?.units ?? []).map((unit) => [unit.id, unit]),
     );
@@ -361,8 +375,42 @@ export const statesOf = (
       });
     }
 
-    states.set(tick.tick, { workers, capture, recent });
-    previous = tick;
+    return { workers, capture, recent };
+  };
+
+  return {
+    stateAt: (tick: number) => {
+      if (heldTick === tick) return heldState;
+      heldTick = undefined;
+      heldState = undefined;
+      while (consumed < ticks.length) {
+        const next = ticks[consumed]!;
+        consumed += 1;
+        const state = compute(next);
+        previous = next;
+        if (next.tick === tick) {
+          heldTick = tick;
+          heldState = state;
+          return state;
+        }
+        if (next.tick > tick) return undefined;
+      }
+      return undefined;
+    },
+  };
+};
+
+/** 一个 tick 的持续性状态(全量版,与流式提供器逐 tick 同源)。 */
+export const statesOf = (
+  ticks: readonly ReplayTickLine[],
+  project: Project,
+  colors: ReadonlyMap<number, string>,
+): ReadonlyMap<number, TickState> => {
+  const states = new Map<number, TickState>();
+  const provider = tickStateProviderOf(ticks, project, colors);
+  for (const tick of ticks) {
+    const state = provider.stateAt(tick.tick);
+    if (state !== undefined) states.set(tick.tick, state);
   }
   return states;
 };
@@ -461,4 +509,72 @@ export const planFx = (
     });
   }
   return plan;
+};
+
+/**
+ * 流式 FX 帧游标的输入:逐帧描述符与 tick 首帧号都按帧号/ tick 号现给,
+ * 不再把 `live` 展开表与逐帧 `FxFrame` 预存全片。
+ */
+export type FxStreamInput = {
+  /** `cuesOf` 的产物(tick 升序)。流式版只引用它,不复制。 */
+  readonly cues: readonly Cue[];
+  readonly states: TickStateProvider;
+  /** 全局帧号 → 帧描述符(开场/战斗/结算三段与时间轴的唯一真源在 `timeline.ts`)。 */
+  readonly frameAt: (index: number) => FrameLike | undefined;
+  /** tick → 它第一个战斗帧的帧号;未被渲染的 tick 返回 `undefined`。 */
+  readonly firstFrameOf: (tick: number) => number | undefined;
+};
+
+/**
+ * 流式版 `planFx`:与全量版**逐帧等价**,但只持有存活窗口内的 cue(≤21 帧跨度)
+ * 与当前 tick 的状态。取用契约:帧号非递减地问(渲染主循环天然如此);
+ * cue 按 tick 升序扫过一遍,过期的条目即出窗口,不会随片长累积。
+ *
+ * `damage` 与全量版同口径(含超过 `DAMAGE_FRAMES` 的条目,绘图层自己过滤),
+ * 所以游标帧与全量帧可以逐字段对拍。
+ */
+export const fxStreamOf = (input: FxStreamInput): ((index: number) => FxFrame | undefined) => {
+  let cueAt = 0;
+  let window: { readonly cue: Cue; readonly base: number; readonly span: number }[] = [];
+
+  return (index: number): FxFrame | undefined => {
+    const frame = input.frameAt(index);
+    if (frame === undefined) return undefined;
+    while (cueAt < input.cues.length) {
+      const cue = input.cues[cueAt]!;
+      const base = input.firstFrameOf(cue.tick);
+      if (base === undefined) {
+        cueAt += 1;
+        continue;
+      }
+      if (base > index) break;
+      const span = FX_FRAMES[cue.kind] ?? 0;
+      if (span > 0) window.push({ cue, base, span });
+      cueAt += 1;
+    }
+    window = window.filter((entry) => index - entry.base < entry.span);
+
+    const battle = frame.stage === "battle";
+    const baseline = input.firstFrameOf(frame.tick.tick) ?? frame.index;
+    const state = input.states.stateAt(frame.tick.tick);
+    const damage: DamageState[] = [];
+    for (const hurt of state?.recent ?? []) {
+      const hitFrame = input.firstFrameOf(hurt.sinceTick);
+      if (!battle || hitFrame === undefined) continue;
+      damage.push({
+        at: hurt.at,
+        unitId: hurt.unitId,
+        hp: hurt.hp,
+        type: hurt.type,
+        age: frame.index - hitFrame,
+      });
+    }
+    return {
+      active: battle ? window.map((entry) => ({ ...entry.cue, age: index - entry.base })) : [],
+      workers: state?.workers ?? new Map(),
+      capture: state?.capture ?? [],
+      damage,
+      since: Math.max(0, frame.index - baseline),
+    };
+  };
 };

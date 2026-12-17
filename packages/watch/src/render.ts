@@ -10,30 +10,34 @@
  * ── 为什么编码走 ffmpeg 而不是在 Node 里编 ──
  *
  * Node 没有 WebCodecs(`'VideoEncoder' in globalThis === false`,原型实测),
- * 而 `ffmpeg` 本机已带 libx264。于是逐帧 → PNG 序列 → `ffmpeg -framerate 30 -i f_%05d.png`
- * 是**唯一**一条不需要额外编码器依赖的确定性路线(同一份回放两次跑出逐字节相同的 PNG)。
+ * 而 `ffmpeg` 本机已带 libx264。逐帧 PNG 字节仍是编码输入(同一份回放两次跑出逐字节
+ * 相同的 PNG),但不再先把整段 PNG 序列写进临时目录:帧从绘图循环直接写进 ffmpeg 的
+ * stdin 管道(`image2pipe/png`),编码进程在旁边同步消费。落盘序列在长局会涨到数 GB,
+ * 还要先写完才能开编;管道的暂存只有被背压卡住的那一两帧。
  *
- * ── 中间帧落在临时目录,不落输出目录 ──
+ * ── 内存上限(按组件,不是按片长) ──
  *
- * 编码要读一整段 PNG 序列。落输出目录的话,一次 `ffmpeg` 失败就会在那里留下几千张半成品,
- * 而它们既不是产物也不好清理。落在 `mkdtemp` 的临时目录里,`finally` 一次删干净。
+ * 帧按固定大小的 chunk 顺序生成与绘制(chunk 内帧号仍是全局帧号)。行进与动效计划是
+ * 顺序游标(每帧现算、用完即弃),音频分块落盘,帧元数据流式写临时文件后 rename。
+ * 常驻的只有回放 tick 对象、按 tick 的紧凑索引(cue/战绩快照/首帧表)与单帧画布——
+ * 它们随 tick 数而非帧数增长,倍速拉长片子不涨内存。
  */
 
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { parseReplay, ReplayReadError } from "@model-war/replay";
+import { parseReplay, ReplayReadError, type ReplayTickLine } from "@model-war/replay";
 
-import { audioPlanOf, renderAudio, wavOf } from "./battle-audio.js";
-import { filmMotionOf, fxPlanOf } from "./battle-fx-layer.js";
+import { audioPlanOf, writeWavFile } from "./battle-audio.js";
+import { filmMotionOf, fxStreamPlanOf } from "./battle-fx-layer.js";
 import { cellCenter } from "./battlefield.js";
 import { createSurface, encodePng, paintFrame, registerFont, type Paint } from "./draw.js";
-import { motionPlanOf } from "./motion.js";
+import { motionStreamPlanOf } from "./motion.js";
 import { clashesOf } from "./clash.js";
 import { matchContextOf } from "./match-context.js";
-import { renderManifestOf } from "./manifest.js";
+import { writeRenderManifestFile } from "./manifest.js";
 import { attachRecordsOf, RecordFormatError, recordLinesOf, seasonNoteOf } from "./record.js";
 import {
   familyOf,
@@ -46,16 +50,23 @@ import {
 import { loadRenderRules, RulesetLookupError } from "./rules.js";
 import { loadPack, PackLookupError } from "./pixel-assets.js";
 import {
-  durationSecOf,
   FPS,
-  framesOf,
-  RESULT_FRAMES,
+  holdFramesOf,
+  OPENING_FRAMES,
+  outputFrameAt,
+  outputFramesOf,
+  pickedTicksOf,
   TICK_FRAMES,
-  withOpening,
-  type TimelineFrame,
+  totalFramesOf,
   type TimelineMode,
 } from "./timeline.js";
-import { combatPlanOf, eliminationPlanOf, loadStage, type Portrait } from "./watch-screen.js";
+import { combatPlanOf, eliminationPlanOfPicked, loadStage, type Portrait } from "./watch-screen.js";
+
+/**
+ * 一次最多连续绘制/发送的帧数。帧号、tick 与时间由全局帧号现算,chunk 边界不重置任何
+ * 计数——它只是主循环的显式节奏点(与测试里断言边界连续性用同一常量)。
+ */
+export const RENDER_CHUNK_FRAMES = 300;
 
 /** 退出码。与 hld §9 那张表同源,这里只列本命令会用到的三个。 */
 const EXIT_OK = 0;
@@ -203,7 +214,7 @@ export const renderWatchVideo = async (args: readonly string[]): Promise<number>
     return refuse(USAGE);
   }
   try {
-    return renderNow(options);
+    return await renderNow(options);
   } catch (cause) {
     if (cause instanceof ReplayReadError) {
       return refuse(cause.message);
@@ -240,17 +251,20 @@ const manifestPathOf = (outputPath: string): string => {
 };
 
 /**
- * 每个 tick 在成片时间轴上的**首帧起点**(秒)。音效挂在这个表上,不自己算一遍
- * `(开场帧数 + tick 号 × 倍速) / FPS`——那会给时间轴建第二个家。
+ * 每个选中 tick 在成片时间轴上的**首帧起点**(秒)。音效挂在这个表上,不自己算一遍。
  *
+ * 首帧号由帧号公式给出(`开场帧数 + 位置 × 每 tick 帧数`),与 `outputFrameAt` 同源。
  * 跳段模式丢掉的 tick 不在表里:那些 tick 没有画面,声音也就没有地方可挂。
  */
-const tickTimesOf = (frames: readonly TimelineFrame[]): ReadonlyMap<number, number> => {
+const tickTimesOf = (
+  picked: readonly ReplayTickLine[],
+  tickFrames: number,
+): ReadonlyMap<number, number> => {
+  const hold = holdFramesOf(tickFrames);
   const times = new Map<number, number>();
-  for (const frame of frames) {
-    if (frame.stage !== "battle" || frame.hold === true) continue;
-    if (!times.has(frame.tick.tick)) times.set(frame.tick.tick, frame.timeSec);
-  }
+  picked.forEach((tick, at) => {
+    if (!times.has(tick.tick)) times.set(tick.tick, (OPENING_FRAMES + at * hold) / FPS);
+  });
   return times;
 };
 
@@ -279,7 +293,7 @@ const loadRecordSource = (path: string): unknown => {
   }
 };
 
-const renderNow = (options: Options): number => {
+const renderNow = async (options: Options): Promise<number> => {
   const lines = parseReplay(options.replayPath);
   const meta = lines.find((line) => line.type === "meta");
   const ticks = lines.filter((line) => line.type === "tick");
@@ -310,28 +324,18 @@ const renderNow = (options: Options): number => {
     options.matchId === undefined || recordSource === undefined
       ? undefined
       : matchContextOf({ matchId: options.matchId, source: recordSource, meta, map, seats });
-  const battle = framesOf(ticks, options.mode, options.speed);
+  // 选中 tick 序列是流式渲染的唯一帧输入:逐帧描述符由全局帧号现算
+  // (`outputFrameAt`),三段共用一条时间轴与一个帧号序列,不再物化整条帧数组。
+  // 结算帧是**另一块画面**(左栏颁奖 + 终局战场),只是 `stage` 不同,帧数与时长不变。
+  const picked = pickedTicksOf(ticks, options.mode);
   const result = resultOf(lines);
-
-  // 开场帧在前,战斗帧在后;结算停留接在最后。三段共用一条时间轴与一个帧号序列。
-  const staged = withOpening(battle);
-  const last = staged.at(-1);
-  const hold = result === undefined || last === undefined ? 0 : RESULT_FRAMES;
-  const outputFrames: readonly TimelineFrame[] =
-    last === undefined || hold === 0
-      ? staged
-      : [
-          ...staged,
-          // 结算帧是**另一块画面**(左栏颁奖 + 终局战场),不是战斗帧加叠层:
-          // `stage` 换掉,帧数不变,时长与音轨长度因此逐字节不变。
-          ...Array.from({ length: hold }, (_, offset): TimelineFrame => ({
-            index: staged.length + offset,
-            timeSec: (staged.length + offset) / FPS,
-            tick: last.tick,
-            stage: "result",
-            hold: true,
-          })),
-        ];
+  const hasResult = result !== undefined;
+  const totalFrames = totalFramesOf({
+    pickedCount: picked.length,
+    tickFrames: options.speed,
+    hasResult,
+  });
+  const durationSec = totalFrames / FPS;
 
   const pack = loadPack();
   // 开场素材按模型族索引。缺 `stage.json` 时开场退化为无立绘版,不阻塞出片。
@@ -355,7 +359,7 @@ const renderNow = (options: Options): number => {
     pack,
     portraits,
     stage,
-    eliminationPlanOf({ frames: outputFrames }),
+    eliminationPlanOfPicked({ picked, tickFrames: options.speed }),
     combatPlanOf({
       ticks,
       rangeOf: rules.rangeOf,
@@ -367,9 +371,12 @@ const renderNow = (options: Options): number => {
   );
 
   // 动效与音效读同一份事实:推导一次,两个消费者各挑自己那份。
+  // 行进与动效都是顺序游标:按帧号非递减现算当帧条目,不预展开全片计划表。
   const colors = new Map(seats.map((seat) => [seat.seat, seat.color]));
-  const fx = fxPlanOf({
-    frames: outputFrames,
+  const fx = fxStreamPlanOf({
+    picked,
+    tickFrames: options.speed,
+    hasResult,
     ticks,
     map,
     pack,
@@ -377,21 +384,21 @@ const renderNow = (options: Options): number => {
     cellOf: (x, y) => cellCenter(surface, x, y),
   });
   const openingAt = 0;
-  // 行进插值只改「画在哪」:它读帧序列与格子几何,不碰时间轴、不碰 tick 对象。
-  // 结算帧(`hold === true`)不进计划——那份画面是终局快照,本来就不应该动。
-  const motion = motionPlanOf({
-    frames: outputFrames,
+  // 行进插值只改「画在哪」:它读 tick 序列与格子几何,不碰时间轴、不碰 tick 对象。
+  // 结算帧(`hold === true`)不在计划的组内——那份画面是终局快照,本来就不应该动。
+  const motion = motionStreamPlanOf({
+    picked,
+    tickFrames: options.speed,
     cellOf: (x, y) => cellCenter(surface, x, y),
-    speed: options.speed,
     // 兵种速度来自规则集:骑兵一 tick 走两格,插值判据不能按一格写死。
     speedOf: rules.speedOf,
   });
   const audio = options.audio
     ? audioPlanOf({
         cues: fx.cues,
-        tickTime: tickTimesOf(outputFrames),
+        tickTime: tickTimesOf(picked, options.speed),
         openingAt,
-        durationSec: durationSecOf(outputFrames),
+        durationSec,
       })
     : undefined;
   const stagingDir = mkdtempSync(join(tmpdir(), "modelwar-watch-"));
@@ -413,67 +420,82 @@ const renderNow = (options: Options): number => {
       : { motion: planned, fxMotion: film, ...face };
   };
 
+  const outputPath = resolve(options.outputPath);
   try {
-    outputFrames.forEach((frame, at) => {
-      paintFrame(
-        surface,
-        {
-          view: {
-            index: frame.index,
-            timeSec: frame.timeSec,
-            tick: frame.tick,
-            seats,
-          },
-          frameCount: outputFrames.length,
-          result,
-          maxHpOf: rules.maxHpOf,
-          captureTicks: rules.captureTicks,
-          stage: frame.stage ?? "battle",
-          ...(frame.veil === undefined ? {} : { veil: frame.veil }),
-          ...(frame.showcase === undefined ? {} : { showcase: frame.showcase }),
-          fx,
-          ...(fx === undefined ? {} : { skipWorkers: true }),
-          ...motionOf(frame.index),
-        },
-        options.mode,
-        options.replayPath,
-      );
-      writeFileSync(join(stagingDir, `f_${String(at).padStart(5, "0")}.png`), encodePng(surface));
-    });
-
-    const outputPath = resolve(options.outputPath);
     mkdirSync(dirname(outputPath), { recursive: true });
-    const encoded = encodeWithFfmpeg(
-      stagingDir,
-      outputPath,
-      audio === undefined ? undefined : renderAudio(audio, durationSecOf(outputFrames)),
-    );
+    // 音轨先分块落盘(块缓冲与时长无关),再作为 ffmpeg 的第二个输入文件与画面合流:
+    // 视频走 stdin、音频走文件,两路互不抢管道。
+    const wavPath = audio === undefined ? undefined : join(stagingDir, "battle.wav");
+    if (audio !== undefined && wavPath !== undefined) {
+      writeWavFile(wavPath, audio, durationSec);
+    }
+    const encoder = startFfmpegEncoder(outputPath, wavPath);
+    let encoded: number;
+    try {
+      // 按全局帧号分块绘制并送编:描述符、tick、时间都由帧号现算,chunk 边界不重置计数,
+      // 行进/动效游标也只按非递减帧号推进。PNG 只活到写进管道为止,不落 staging。
+      for (let chunkStart = 0; chunkStart < totalFrames; chunkStart += RENDER_CHUNK_FRAMES) {
+        const chunkEnd = Math.min(totalFrames, chunkStart + RENDER_CHUNK_FRAMES);
+        for (let index = chunkStart; index < chunkEnd; index += 1) {
+          const frame = outputFrameAt(index, picked, options.speed, hasResult)!;
+          paintFrame(
+            surface,
+            {
+              view: {
+                index: frame.index,
+                timeSec: frame.timeSec,
+                tick: frame.tick,
+                seats,
+              },
+              frameCount: totalFrames,
+              result,
+              maxHpOf: rules.maxHpOf,
+              captureTicks: rules.captureTicks,
+              stage: frame.stage ?? "battle",
+              ...(frame.veil === undefined ? {} : { veil: frame.veil }),
+              ...(frame.showcase === undefined ? {} : { showcase: frame.showcase }),
+              fx,
+              skipWorkers: true,
+              ...motionOf(frame.index),
+            },
+            options.mode,
+            options.replayPath,
+          );
+          await encoder.writeFrame(encodePng(surface));
+        }
+      }
+      encoded = await encoder.finish();
+    } catch (cause) {
+      await encoder.abort();
+      // 与编码失败同一条纪律:不留半成品 mp4 冒充成功。
+      rmSync(outputPath, { force: true });
+      throw cause;
+    }
     if (encoded !== EXIT_OK) {
+      // 编码失败不留半成品冒充成功:ffmpeg 已 ` -y` 写过目标文件,这里删掉它。
+      rmSync(outputPath, { force: true });
       return encoded;
     }
-    writeFileSync(
-      manifestPathOf(outputPath),
-      `${JSON.stringify(
-        renderManifestOf({
-          replay: options.replayPath,
-          map: map.name,
-          mapHash: meta.mapHash,
-          mode: options.mode,
-          frames: outputFrames,
-          seats,
-          result,
-          clashes,
-        }),
-        null,
-        2,
-      )}\n`,
-    );
+    // 帧元数据流式写临时文件,成功后 rename:失败不留「这场跑过了」的半份帧表。
+    const tmpManifest = join(stagingDir, "frames.manifest.json");
+    writeRenderManifestFile(tmpManifest, {
+      replay: options.replayPath,
+      map: map.name,
+      mapHash: meta.mapHash,
+      mode: options.mode,
+      frames: outputFramesOf(picked, options.speed, hasResult),
+      frameCount: totalFrames,
+      seats,
+      result,
+      clashes,
+    });
+    renameSync(tmpManifest, manifestPathOf(outputPath));
     if (matchContext !== undefined) {
       writeFileSync(matchContextPathOf(outputPath), `${JSON.stringify(matchContext, null, 2)}\n`);
     }
     process.stdout.write(
-      `modelwar render: ${options.mode} ${String(outputFrames.length)} 帧 ` +
-        `${durationSecOf(outputFrames).toFixed(1)}s → ${outputPath}\n` +
+      `modelwar render: ${options.mode} ${String(totalFrames)} 帧 ` +
+        `${durationSec.toFixed(1)}s → ${outputPath}\n` +
         `  帧元数据 → ${manifestPathOf(outputPath)}\n` +
         (matchContext === undefined ? "" : `  比赛上下文 → ${matchContextPathOf(outputPath)}\n`),
     );
@@ -484,24 +506,41 @@ const renderNow = (options: Options): number => {
 };
 
 /**
- * `ffmpeg` 编码 PNG 序列(可并一条音轨)。失败时把它的最后几行 stderr 带出去,否则只剩一个退出码。
+ * 流式编码器:ffmpeg 一边收 stdin 的 PNG 管道一边编码(可并一条已落盘的 WAV 音轨)。
  *
  * ── 为什么这里不再补一截 `tpad` ──
  *
- * 结算停留帧**已经**在 `outputFrames` 里(它是真实画出来的帧,manifest 也记着它)。早期版本
+ * 结算停留帧**已经**在帧序列里(它是真实画出来的帧,manifest 也记着它)。早期版本
  * 还额外用 `tpad=stop_mode=clone` 再克隆一截,于是成片比 manifest 长 3 秒、打印时长也短 3 秒,
  * 而音轨若按 manifest 对齐就会在尾部被截。现在只有一个真源:帧序列。
+ *
+ * ── 错误与背压 ──
+ *
+ * `writeFrame` 在管道写满时等 `drain`(或进程退出,二者先到者唤醒)——ffmpeg 若已死,
+ * `drain` 永不触发,单等它会挂死。stdin 的 `EPIPE` 只记成「已关」,真正的死因以进程
+ * 退出码与 stderr 末几行为准,避免二次错误盖住首因。`abort` 毁掉 stdin 并杀进程,
+ * 供绘图期异常时收尾(此时还没有成片可言,调用方删目标文件)。
  */
-const encodeWithFfmpeg = (
-  stagingDir: string,
-  outputPath: string,
-  samples: Float32Array | undefined,
-): number => {
-  const args = ["-y", "-framerate", String(FPS), "-i", join(stagingDir, "f_%05d.png")];
-  if (samples !== undefined) {
-    const wav = join(stagingDir, "battle.wav");
-    writeFileSync(wav, wavOf(samples));
-    args.push("-i", wav, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "160k");
+type FfmpegEncoder = {
+  readonly writeFrame: (png: Buffer) => Promise<void>;
+  readonly finish: () => Promise<number>;
+  readonly abort: () => Promise<void>;
+};
+
+const startFfmpegEncoder = (outputPath: string, wavPath: string | undefined): FfmpegEncoder => {
+  const args = [
+    "-y",
+    "-framerate",
+    String(FPS),
+    "-f",
+    "image2pipe",
+    "-vcodec",
+    "png",
+    "-i",
+    "pipe:0",
+  ];
+  if (wavPath !== undefined) {
+    args.push("-i", wavPath, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "160k");
   } else {
     args.push("-an");
   }
@@ -518,15 +557,72 @@ const encodeWithFfmpeg = (
     "+faststart",
     outputPath,
   );
-  const outcome = spawnSync("ffmpeg", args, { encoding: "utf8" });
-  if (outcome.error !== undefined) {
-    process.stderr.write(`modelwar render: 起不了 ffmpeg:${outcome.error.message}\n`);
+  const child: ChildProcess = spawn("ffmpeg", args, { stdio: ["pipe", "pipe", "pipe"] });
+  let stderrTail = "";
+  let spawnError: Error | undefined;
+  let closed = false;
+  let exitCode: number | null | undefined;
+  let settled: ((outcome: { readonly code: number | null }) => void) | undefined;
+  const closedPromise = new Promise<{ readonly code: number | null }>((resolveDone) => {
+    settled = resolveDone;
+  });
+  child.on("error", (cause) => {
+    spawnError ??= cause;
+  });
+  child.on("close", (code) => {
+    closed = true;
+    exitCode = code;
+    settled?.({ code });
+  });
+  child.stderr?.on("data", (chunk: Buffer | string) => {
+    stderrTail = (stderrTail + String(chunk)).slice(-8192);
+  });
+  // ffmpeg 提前退出时写端爆管(EPIPE):吞掉这一次,让退出码自己说话。
+  child.stdin?.on("error", () => {});
+
+  const reportFailure = (code: number | null): number => {
+    if (spawnError !== undefined) {
+      process.stderr.write(`modelwar render: 起不了 ffmpeg:${spawnError.message}\n`);
+      return EXIT_INTERNAL;
+    }
+    process.stderr.write(`modelwar render: ffmpeg 退出码 ${String(code)}\n`);
+    process.stderr.write(`${stderrTail.split("\n").slice(-8).join("\n")}\n`);
     return EXIT_INTERNAL;
-  }
-  if (outcome.status !== 0) {
-    process.stderr.write(`modelwar render: ffmpeg 退出码 ${String(outcome.status)}\n`);
-    process.stderr.write(`${outcome.stderr.split("\n").slice(-8).join("\n")}\n`);
-    return EXIT_INTERNAL;
-  }
-  return EXIT_OK;
+  };
+
+  return {
+    writeFrame: async (png) => {
+      if (spawnError !== undefined) throw spawnError;
+      if (closed || child.stdin === null) throw new Error("ffmpeg 已退出,无法继续送帧");
+      if (child.stdin.write(png)) return;
+      await new Promise<void>((resolveDone) => {
+        const done = (): void => {
+          child.stdin?.removeListener("drain", done);
+          resolveDone();
+        };
+        child.stdin?.once("drain", done);
+        void closedPromise.then(done);
+      });
+      if (spawnError !== undefined) throw spawnError;
+      if (closed)
+        throw new Error(
+          `ffmpeg 已退出(退出码 ${String(exitCode)}),无法继续送帧:${stderrTail.split("\n").slice(-3).join(" ")}`,
+        );
+    },
+    finish: async () => {
+      if (!closed) child.stdin?.end();
+      const { code } = await closedPromise;
+      if (spawnError !== undefined || code !== 0) return reportFailure(code);
+      return EXIT_OK;
+    },
+    abort: async () => {
+      try {
+        child.stdin?.destroy();
+      } catch {
+        // 已关的 stdin 销毁是无操作;收尾路径不让它盖住首因。
+      }
+      if (!closed) child.kill("SIGKILL");
+      await closedPromise;
+    },
+  };
 };

@@ -24,6 +24,8 @@
  * 仍是给**没有归因栏的旧事件**的兜底,不是主路。
  */
 
+import { closeSync, openSync, writeSync } from "node:fs";
+
 import type { ReplayEvent, ReplayResultLine, ReplayTickLine } from "@model-war/replay";
 
 import type { SeatView } from "./replay-frame.js";
@@ -77,7 +79,11 @@ export type RenderManifest = {
   readonly clashes?: readonly ClashManifest[];
 };
 
-const manifestOf = (frame: TimelineFrame, seats: readonly SeatView[]): FrameManifest => {
+/** 一帧的元数据行(首行导出:流式写帧表与全量组装共用同一份形状)。 */
+export const frameManifestOf = (
+  frame: TimelineFrame,
+  seats: readonly SeatView[],
+): FrameManifest => {
   const tick: ReplayTickLine = frame.tick;
   return {
     frame: frame.index,
@@ -119,6 +125,71 @@ export const renderManifestOf = (input: {
           territoryScores: input.result.territoryScores,
         },
       }),
-  manifest: input.frames.map((frame) => manifestOf(frame, input.seats)),
+  manifest: input.frames.map((frame) => frameManifestOf(frame, input.seats)),
   ...(input.clashes === undefined ? {} : { clashes: input.clashes }),
 });
+
+/** 把一段已带相对缩进的 JSON 文本嵌进外层:首行不加,后续每行加 `pad`。 */
+const indentDeep = (text: string, pad: string): string =>
+  text
+    .split("\n")
+    .map((line, at) => (at === 0 ? line : pad + line))
+    .join("\n");
+
+/**
+ * 流式写整份帧表:逐帧算、逐帧落盘,内存与帧数无关(全量版把每帧对象与整串都先建在内存里)。
+ *
+ * 输出与 `renderManifestOf` 的 `JSON.stringify(…, null, 2)` 逐字节相同、大括号与键序不变:
+ * 头部字段逐个写,帧行用同一份两空格缩进嵌进 `manifest` 数组。调用方把它写到临时路径,
+ * 编码成功后 rename 成正式名——失败时临时文件随 staging 一起删,不留半份帧表冒充成功。
+ */
+export const writeRenderManifestFile = (
+  path: string,
+  input: {
+    readonly replay: string;
+    readonly map: string;
+    readonly mapHash: string;
+    readonly mode: string;
+    readonly frames: Iterable<TimelineFrame>;
+    readonly frameCount: number;
+    readonly seats: readonly SeatView[];
+    readonly result?: ReplayResultLine | undefined;
+    readonly clashes?: readonly ClashManifest[] | undefined;
+  },
+): void => {
+  const fd = openSync(path, "w");
+  const put = (text: string): void => {
+    writeSync(fd, text);
+  };
+  try {
+    put("{\n");
+    put(`  "replay": ${JSON.stringify(input.replay)},\n`);
+    put(`  "map": ${JSON.stringify(input.map)},\n`);
+    put(`  "mapHash": ${JSON.stringify(input.mapHash)},\n`);
+    put(`  "mode": ${JSON.stringify(input.mode)},\n`);
+    put(`  "fps": ${String(FPS)},\n`);
+    put(`  "frames": ${String(input.frameCount)},\n`);
+    if (input.result !== undefined) {
+      const result = {
+        rankings: input.result.rankings,
+        reason: input.result.reason,
+        territoryScores: input.result.territoryScores,
+      };
+      put(`  "result": ${indentDeep(JSON.stringify(result, null, 2), "  ")},\n`);
+    }
+    put('  "manifest": [');
+    let first = true;
+    for (const frame of input.frames) {
+      const row = JSON.stringify(frameManifestOf(frame, input.seats), null, 2);
+      put(`${first ? "\n    " : ",\n    "}${indentDeep(row, "    ")}`);
+      first = false;
+    }
+    put(first ? "]" : "\n  ]");
+    if (input.clashes !== undefined) {
+      put(`,\n  "clashes": ${indentDeep(JSON.stringify(input.clashes, null, 2), "  ")}`);
+    }
+    put("\n}\n");
+  } finally {
+    closeSync(fd);
+  }
+};

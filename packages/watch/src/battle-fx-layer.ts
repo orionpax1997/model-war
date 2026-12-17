@@ -16,11 +16,12 @@ import type { MapDefinition, ReplayTickLine } from "@model-war/replay";
 
 import { LOGIC_H, LOGIC_W, SIDE, siteRoleOf, SITE_SCALE } from "./battlefield.js";
 import type { ActiveCue, Cue, FxFrame, Point } from "./battle-fx.js";
-import { cuesOf, planFx, statesOf } from "./battle-fx.js";
+import { cuesOf, fxStreamOf, planFx, statesOf, tickStateProviderOf } from "./battle-fx.js";
 import type { CaptureArt } from "./battle-fx-draw.js";
 import { silhouetteOf } from "./battle-fx-draw.js";
 import type { MotionFrame } from "./motion.js";
 import { paintArt, type Pack } from "./pixel-assets.js";
+import { holdFramesOf, OPENING_FRAMES, outputFrameAt } from "./timeline.js";
 
 /** 一条 `captured` 动效可以贴的剪影。 */
 type Silhouette = { readonly art: CaptureArt };
@@ -92,7 +93,7 @@ export const filmMotionOf = (motion: MotionFrame | undefined): FilmMotion | unde
 
 /** 一座据点该贴哪张图、贴在哪——与 `drawBattlefield` 完全同一套几何。 */
 const siteArtOf = (
-  input: FxPlanInput,
+  input: Pick<FxPlanInput, "map" | "pack" | "cellOf">,
   siteId: number,
   color: string | undefined,
 ): { readonly art: Canvas; readonly drawX: number; readonly foot: number } | undefined => {
@@ -113,17 +114,16 @@ const siteArtOf = (
 };
 
 /**
- * 装配。占点剪影按「tick:站点 id」缓存:同一处据点被反复夺走时,每次都取同一张已涂装图。
+ * 占点剪影按「tick:站点 id」缓存:同一处据点被反复夺走时,每次都取同一张已涂装图。
+ *
+ * 缓存有容量上限:超过就整表清空后重建——重涂是纯函数,清空只多花一次绘制时间,
+ * 像素不变。没有上限时它随捕获次数把 Canvas 留到渲染结束(长局数百张,数 MB 起)。
  */
-export const fxPlanOf = (input: FxPlanInput): FxPlan => {
-  const project = projectorOf(input.cellOf);
-  const cues = cuesOf(input.ticks, project, input.colors);
-  const states = statesOf(input.ticks, project, input.colors);
-  const frames = planFx(input.frames, cues, states);
+const SILHOUETTE_CACHE_LIMIT = 64;
 
+const silhouetteCacheOf = (input: Pick<FxPlanInput, "map" | "pack" | "cellOf">) => {
   const cache = new Map<string, Silhouette | undefined>();
-
-  const silhouetteOfCue = (cue: {
+  return (cue: {
     readonly tick: number;
     readonly siteId?: number;
     readonly color?: string;
@@ -131,6 +131,7 @@ export const fxPlanOf = (input: FxPlanInput): FxPlan => {
     const key = `${String(cue.tick)}:${String(cue.siteId ?? -1)}`;
     const hit = cache.get(key);
     if (hit !== undefined || cache.has(key)) return hit;
+    if (cache.size >= SILHOUETTE_CACHE_LIMIT) cache.clear();
     const site = cue.siteId === undefined ? undefined : siteArtOf(input, cue.siteId, cue.color);
     // 贴图左上角 → 成片坐标。贴图是逻辑像素,乘 2 与战场层的 2× 放大是同一件事。
     const made =
@@ -145,9 +146,60 @@ export const fxPlanOf = (input: FxPlanInput): FxPlan => {
     cache.set(key, made);
     return made;
   };
+};
+
+/**
+ * 装配。占点剪影按「tick:站点 id」缓存:同一处据点被反复夺走时,每次都取同一张已涂装图。
+ */
+export const fxPlanOf = (input: FxPlanInput): FxPlan => {
+  const project = projectorOf(input.cellOf);
+  const cues = cuesOf(input.ticks, project, input.colors);
+  const states = statesOf(input.ticks, project, input.colors);
+  const frames = planFx(input.frames, cues, states);
+  const silhouetteOfCue = silhouetteCacheOf(input);
 
   return {
     frameOf: (index) => frames.get(index),
+    cues,
+    colors: input.colors,
+    artOf: (cue) => silhouetteOfCue(cue)?.art,
+  };
+};
+
+/** 流式装配的输入:选中 tick 序列 + 倍速,不吃帧数组(逐帧描述符按帧号现算)。 */
+export type FxStreamPlanInput = {
+  readonly picked: readonly ReplayTickLine[];
+  readonly tickFrames: number;
+  readonly hasResult: boolean;
+  readonly ticks: readonly ReplayTickLine[];
+  readonly map: MapDefinition;
+  readonly pack: Pack;
+  readonly colors: ReadonlyMap<number, string>;
+  readonly cellOf: FxPlanInput["cellOf"];
+};
+
+/**
+ * 流式装配:与 `fxPlanOf` **逐帧等价**(同一份 cue、同一套状态推进),但 `frameOf`
+ * 是顺序游标——只持有存活窗口与当前 tick 状态,不预展开全片的 `FxFrame` 表。
+ * 取用契约同 `fxStreamOf`:帧号非递减地问。
+ */
+export const fxStreamPlanOf = (input: FxStreamPlanInput): FxPlan => {
+  const project = projectorOf(input.cellOf);
+  const cues = cuesOf(input.ticks, project, input.colors);
+  const hold = holdFramesOf(input.tickFrames);
+  const firstFrame = new Map<number, number>();
+  input.picked.forEach((tick, at) => {
+    if (!firstFrame.has(tick.tick)) firstFrame.set(tick.tick, OPENING_FRAMES + at * hold);
+  });
+  const frameOf = fxStreamOf({
+    cues,
+    states: tickStateProviderOf(input.ticks, project, input.colors),
+    frameAt: (index) => outputFrameAt(index, input.picked, input.tickFrames, input.hasResult),
+    firstFrameOf: (tick) => firstFrame.get(tick),
+  });
+  const silhouetteOfCue = silhouetteCacheOf(input);
+  return {
+    frameOf,
     cues,
     colors: input.colors,
     artOf: (cue) => silhouetteOfCue(cue)?.art,

@@ -91,16 +91,33 @@ export type TimelineFrame = {
  *
  * 空输入返回空数组:一场没有 tick 的回放在读入端就该被拒,这里不替它造帧。
  */
+/**
+ * 一个 tick 实际占几帧(把 `--speed` 的入参收成帧数)。
+ *
+ * `NaN` 会让循环一次都不跑(出零帧成片),`Infinity` 会让它不终止,这两个都不是「慢放」,
+ * 退回一 tick 一帧;真正的用法校验在 `render` 的 parseOptions。流式渲染与 `framesOf`
+ * 共用这一处收口,不各写一份倍速判据。
+ */
+export const holdFramesOf = (tickFrames: number): number =>
+  Number.isFinite(tickFrames) && tickFrames >= 1 ? Math.min(240, Math.trunc(tickFrames)) : 1;
+
+/**
+ * 模式选中的 tick 序列(`even` 全留,`skip` 只留三表变化的首帧 + 末帧)。
+ *
+ * 这是流式渲染的输入:它只引用 tick 对象(不复制),规模 O(选中 tick 数),与帧数无关。
+ */
+export const pickedTicksOf = (
+  ticks: readonly ReplayTickLine[],
+  mode: TimelineMode,
+): readonly ReplayTickLine[] => (mode === "even" ? [...ticks] : skipTicks(ticks));
+
 export const framesOf = (
   ticks: readonly ReplayTickLine[],
   mode: TimelineMode,
   tickFrames: number = TICK_FRAMES,
 ): readonly TimelineFrame[] => {
-  const picked = mode === "even" ? [...ticks] : skipTicks(ticks);
-  // `NaN` 会让下面的循环一次都不跑(出零帧成片),`Infinity` 会让它不终止。
-  // 这两个都不是「慢放」,退回一 tick 一帧;真正的用法校验在 `render` 的 parseOptions。
-  const hold =
-    Number.isFinite(tickFrames) && tickFrames >= 1 ? Math.min(240, Math.trunc(tickFrames)) : 1;
+  const picked = pickedTicksOf(ticks, mode);
+  const hold = holdFramesOf(tickFrames);
   // 每个保留的 tick 重复 `hold` 帧:同一 tick 的画面多停几帧,回放事实不变。
   const frames: TimelineFrame[] = [];
   for (const tick of picked) {
@@ -198,3 +215,68 @@ export const withOpening = (frames: readonly TimelineFrame[]): readonly Timeline
   }));
   return [...opening, ...battle];
 };
+
+/**
+ * 成片总帧数:开场 + 选中 tick 数 × 每 tick 帧数 + 结算停留(有 result 行时)。
+ * 与 `outputFrameAt` 是同一个公式的两个面:前者给上界,后者逐帧取值。
+ */
+export const totalFramesOf = (input: {
+  readonly pickedCount: number;
+  readonly tickFrames: number;
+  readonly hasResult: boolean;
+}): number =>
+  OPENING_FRAMES +
+  input.pickedCount * holdFramesOf(input.tickFrames) +
+  (input.hasResult ? RESULT_FRAMES : 0);
+
+/**
+ * 全局帧号 → 帧描述符(流式渲染逐帧取用,不物化整条帧序列)。
+ *
+ * 与 `[...withOpening(framesOf(ticks, mode, speed)), ...result 帧]` 逐帧等价:
+ * 开场帧复用首个选中 tick,战斗帧按 `(index − 开场帧数) / 每 tick 帧数` 落位,
+ * 结算帧复用末个选中 tick 且 `hold: true`。索引越界返回 `undefined`。
+ *
+ * 时间轴仍只由帧号决定(`timeSec = index / FPS`),chunk 边界不重置任何计数。
+ */
+export const outputFrameAt = (
+  index: number,
+  picked: readonly ReplayTickLine[],
+  tickFrames: number,
+  hasResult: boolean,
+): TimelineFrame | undefined => {
+  const first = picked[0];
+  if (first === undefined || !Number.isInteger(index) || index < 0) return undefined;
+  if (index < OPENING_FRAMES) {
+    return {
+      index,
+      tick: first,
+      timeSec: index / FPS,
+      stage: "opening",
+      veil: openingVeilAt(index),
+      showcase: showcaseAt(index),
+    };
+  }
+  const hold = holdFramesOf(tickFrames);
+  const battleIndex = index - OPENING_FRAMES;
+  const at = Math.floor(battleIndex / hold);
+  const tick = picked[at];
+  if (tick !== undefined) {
+    return { index, tick, timeSec: index / FPS, stage: "battle" };
+  }
+  if (!hasResult || battleIndex - picked.length * hold >= RESULT_FRAMES) return undefined;
+  const last = picked.at(-1)!;
+  return { index, tick: last, timeSec: index / FPS, stage: "result", hold: true };
+};
+
+/** 按全局帧号顺序产出全部帧描述符(供流式写帧元数据;与逐帧 `outputFrameAt` 同源)。 */
+export function* outputFramesOf(
+  picked: readonly ReplayTickLine[],
+  tickFrames: number,
+  hasResult: boolean,
+): Generator<TimelineFrame> {
+  const total = totalFramesOf({ pickedCount: picked.length, tickFrames, hasResult });
+  for (let index = 0; index < total; index += 1) {
+    const frame = outputFrameAt(index, picked, tickFrames, hasResult);
+    if (frame !== undefined) yield frame;
+  }
+}

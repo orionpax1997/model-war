@@ -29,6 +29,8 @@
  * Node 里塞一个音频库。写成单声道/立体声 PCM 之后 `-c:a aac` 交给 ffmpeg。
  */
 
+import { closeSync, openSync, writeSync } from "node:fs";
+
 import type { Cue, CueKind } from "./battle-fx.js";
 
 /** 采样率。32kHz 足够这些短促的中频音,比 44.1k 少 27% 的合成量。 */
@@ -500,12 +502,18 @@ const clipOf = (layers: readonly Layer[], seed: number): Float64Array => {
  * 声像按 `pan` 做**等功率**分配(±3dB 居中),所以左右声道加起来能量恒定:一个声音从哪边来
  * 只改变方向,不改变响度。收尾 `tanh` 软限幅:叠多了是圆一点的峰,不是硬削波的破音。
  */
-export const renderAudio = (plan: AudioPlan, durationSec: number): Float32Array => {
+/** 全部音色片段(单声道短波,各自独立合成一次)。每次渲染新合成,不跨渲染留存。 */
+const clipsOf = (): ReadonlyMap<string, Float64Array> => {
   const clips = new Map<string, Float64Array>();
   let seed = 1;
   for (const [name, layers] of Object.entries(RECIPES)) {
     clips.set(name, clipOf(layers, (seed += 0x9e37)));
   }
+  return clips;
+};
+
+export const renderAudio = (plan: AudioPlan, durationSec: number): Float32Array => {
+  const clips = clipsOf();
   const frames = Math.max(1, Math.round(durationSec * AUDIO_RATE));
   const left = new Float64Array(frames);
   const right = new Float64Array(frames);
@@ -532,6 +540,86 @@ export const renderAudio = (plan: AudioPlan, durationSec: number): Float32Array 
     out[i * 2 + 1] = Math.tanh((right[i] ?? 0) * 1.02) * 0.68;
   }
   return out;
+};
+
+/**
+ * 分块合成并写 WAV 文件:与 `wavOf(renderAudio(plan, durationSec))` **逐字节相同**,
+ * 但中间缓冲只与块长有关,不随总时长涨。
+ *
+ * 全长版同时持有左右两条 Float64 累加器 + Float32 成品 + WAV 拷贝,
+ * 488 秒时长约 375MB 起;分块版每块只建一对块级累加器,合成完立刻写盘丢弃。
+ * 逐样本的累加顺序不变(notes 仍按时间序逐条加进同一个样本),软限幅仍在块内做完再量化,
+ * 所以同一份输入两次落盘的字节与全长版一致——块边界只是「何时把这一段样本写出去」。
+ *
+ * `blockSec` 默认 1 秒(块缓冲约 0.5MB);测试可以传小值把块边界压到 clip 内部验证拼接。
+ */
+export const writeWavFile = (
+  path: string,
+  plan: AudioPlan,
+  durationSec: number,
+  blockSec = 1,
+): void => {
+  const clips = clipsOf();
+  const frames = Math.max(1, Math.round(durationSec * AUDIO_RATE));
+  const blockFrames = Math.max(1, Math.round(blockSec * AUDIO_RATE));
+  const fd = openSync(path, "w");
+  try {
+    const header = Buffer.alloc(44);
+    const dataBytes = frames * 2 * 2;
+    header.write("RIFF", 0, "ascii");
+    header.writeUInt32LE(36 + dataBytes, 4);
+    header.write("WAVE", 8, "ascii");
+    header.write("fmt ", 12, "ascii");
+    header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20);
+    header.writeUInt16LE(2, 22);
+    header.writeUInt32LE(AUDIO_RATE, 24);
+    header.writeUInt32LE(AUDIO_RATE * 2 * 2, 28);
+    header.writeUInt16LE(2 * 2, 32);
+    header.writeUInt16LE(16, 34);
+    header.write("data", 36, "ascii");
+    header.writeUInt32LE(dataBytes, 40);
+    writeSync(fd, header);
+
+    const left = new Float64Array(blockFrames);
+    const right = new Float64Array(blockFrames);
+    const pcm = Buffer.alloc(blockFrames * 2 * 2);
+    for (let blockStart = 0; blockStart < frames; blockStart += blockFrames) {
+      const blockEnd = Math.min(frames, blockStart + blockFrames);
+      const size = blockEnd - blockStart;
+      left.fill(0);
+      right.fill(0);
+      for (const note of plan.notes) {
+        const clip = clips.get(note.cue);
+        if (clip === undefined) continue;
+        const start = Math.round(note.time * AUDIO_RATE);
+        const from = Math.max(0, blockStart - start);
+        const to = Math.min(clip.length, blockEnd - start);
+        if (to <= from) continue;
+        const pan = Math.max(-1, Math.min(1, note.pan));
+        const leftGain = note.gain * Math.sqrt(1 - pan);
+        const rightGain = note.gain * Math.sqrt(1 + pan);
+        for (let i = from; i < to; i += 1) {
+          const at = start + i - blockStart;
+          const value = clip[i] ?? 0;
+          left[at] = (left[at] ?? 0) + value * leftGain;
+          right[at] = (right[at] ?? 0) + value * rightGain;
+        }
+      }
+      for (let i = 0; i < size; i += 1) {
+        // 与全长版逐字节一致的关键一步:成品先经 Float32 舍入(wavOf 读到的就是
+        // `renderAudio` 存进 Float32Array 的值),再钳位量化。跳过这一步会在整数量化
+        // 边界上差 1 LSB。
+        const l = Math.max(-1, Math.min(1, Math.fround(Math.tanh((left[i] ?? 0) * 1.02) * 0.68)));
+        const r = Math.max(-1, Math.min(1, Math.fround(Math.tanh((right[i] ?? 0) * 1.02) * 0.68)));
+        pcm.writeInt16LE(Math.round(l * 32767), i * 4);
+        pcm.writeInt16LE(Math.round(r * 32767), i * 4 + 2);
+      }
+      writeSync(fd, pcm.subarray(0, size * 4));
+    }
+  } finally {
+    closeSync(fd);
+  }
 };
 
 /** 立体声交错 PCM → 16 bit WAV 字节。 */
