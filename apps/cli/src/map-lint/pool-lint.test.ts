@@ -317,6 +317,13 @@ it("目录里混进非地图文件不算地图,也不让一次 lint 失败", () 
   ]);
 });
 
+it("showcase- 前缀的展示图不进池", () => {
+  // 展示图故意放弃对称与归属公平性约束,只被 showcase 配置点名加载(见 pool.ts 文件头注)。
+  expect(poolMapFileNames(["open-clash.json", "showcase-duel-split.json"])).toEqual([
+    "open-clash.json",
+  ]);
+});
+
 it("进池顺序按文件名升序,与调用方给的顺序无关", () => {
   // 入口喂的是 `readdirSync` 的结果,而文件系统不承诺枚举顺序。池层拿池内第一张当
   // `size` 比对的基准、并把两图名字写进 Jaccard 诊断,所以顺序不定会让同一份代码

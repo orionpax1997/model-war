@@ -98,10 +98,15 @@ export const MAX_WALL_JACCARD = 0.15;
  *
  * 跳过之后池里一张都没有,交给 `poolViolations([])` 判失败(而不是静默通过):
  * 「没找到地图」与「地图都合规」在退出码上必须分得开。
+ *
+ * `showcase-` 前缀的文件不进池(2026-12-12):展示图是叙事工具,故意放弃四角对称
+ * 与最近一圈归属之类公平性约束(例如左右两半软隔离、各半区结构各异),只被
+ * showcase 配置按名点名加载,永不进赛季池。故在「哪些文件算池内地图」这一
+ * 处排除,lint 与 landed-pool 测试同走这条缝,两边一起豁免。
  */
 export const poolMapFileNames = (fileNames: readonly string[]): readonly string[] =>
   fileNames
-    .filter((name) => name.endsWith(".json"))
+    .filter((name) => name.endsWith(".json") && !name.startsWith("showcase-"))
     .sort((left, right) => left.localeCompare(right));
 
 /** Chebyshev 距离(理论距离:直接算坐标差,与墙无关)。只服务「最近一圈归属」那条判据。 */
