@@ -204,13 +204,19 @@ describe("motionStreamPlanOf 与全量版逐帧对拍", () => {
     for (let index = 0; index < frames.length; index += 1) {
       const a = full.frameOf(index);
       const b = streamed.frameOf(index);
-      expect(b === undefined ? undefined : [...b.entries()].sort(), `frame ${index}`).toEqual(
-        a === undefined ? undefined : [...a.entries()].sort(),
+      expect(
+        b === undefined ? undefined : [...b.entries()].sort((left, right) => left[0] - right[0]),
+        `frame ${index}`,
+      ).toEqual(
+        a === undefined ? undefined : [...a.entries()].sort((left, right) => left[0] - right[0]),
       );
       const fa = full.facingOf(index);
       const fb = streamed.facingOf(index);
-      expect(fb === undefined ? undefined : [...fb.entries()].sort(), `facing ${index}`).toEqual(
-        fa === undefined ? undefined : [...fa.entries()].sort(),
+      expect(
+        fb === undefined ? undefined : [...fb.entries()].sort((left, right) => left[0] - right[0]),
+        `facing ${index}`,
+      ).toEqual(
+        fa === undefined ? undefined : [...fa.entries()].sort((left, right) => left[0] - right[0]),
       );
     }
   });
@@ -271,7 +277,9 @@ describe("fxStreamOf 与 planFx 逐帧对拍(含状态提供器)", () => {
     for (const row of ticks) {
       const got = provider.stateAt(row.tick);
       const want = full.get(row.tick)!;
-      expect([...got!.workers.entries()].sort()).toEqual([...want.workers.entries()].sort());
+      expect([...got!.workers.entries()].sort((left, right) => left[0] - right[0])).toEqual(
+        [...want.workers.entries()].sort((left, right) => left[0] - right[0]),
+      );
       expect(got!.capture).toEqual(want.capture);
       expect(got!.recent).toEqual(want.recent);
     }
@@ -296,9 +304,10 @@ describe("fxStreamOf 与 planFx 逐帧对拍(含状态提供器)", () => {
       expect(got.capture, `capture ${index}`).toEqual(want.capture);
       expect(got.damage, `damage ${index}`).toEqual(want.damage);
       expect(got.since, `since ${index}`).toEqual(want.since);
-      expect([...got.workers.entries()].sort(), `workers ${index}`).toEqual(
-        [...want.workers.entries()].sort(),
-      );
+      expect(
+        [...got.workers.entries()].sort((left, right) => left[0] - right[0]),
+        `workers ${index}`,
+      ).toEqual([...want.workers.entries()].sort((left, right) => left[0] - right[0]));
     }
   });
 });
