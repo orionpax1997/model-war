@@ -209,6 +209,21 @@ export const RADIUS: readonly Radius[] = [
     why: "散文;取值由 gate:prose 盯、契约由 gate:contract 盯,都在 gate:static 里",
   },
   {
+    area: "LICENSE",
+    suites: [],
+    why: "许可文本是仓库事实,改它不需要跑测试",
+  },
+  {
+    area: "LICENSE-CONTENT",
+    suites: [],
+    why: "内容许可摘要,同上:仓库事实,不触发测试族",
+  },
+  {
+    area: "benchmark",
+    suites: [],
+    why: "S1 榜单页生成器、模板与成页(Python 生成,无 vitest 面);对错看重跑生成器,不进选择链",
+  },
+  {
     area: "prompts",
     suites: [],
     why: "提示词清单与命令由 gate:prompt:* 盯,都在 gate:static 里",
