@@ -14,7 +14,7 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import {
   estimateCostOf,
-  readPricingTable,
+  readPricingTableOrDefault,
   type PricingTable,
   type ReportCostEstimate,
   type RoundCostUnpricedReason,
@@ -2859,7 +2859,7 @@ export const runArchiveReport = async (
         model: { type: "string" },
         "run-id": { type: "string" },
         json: { type: "boolean" },
-        /** 外部单价表（相对 `--root` 解析）；不给就不出估算。 */
+        /** 外部单价表（相对 `--root` 解析）；不给就看约定路径 `runs/pricing.json`，仍没有才不出估算。 */
         pricing: { type: "string" },
       },
       strict: true,
@@ -2869,15 +2869,15 @@ export const runArchiveReport = async (
     /**
      * 单价表读不懂就 **断言失败**（退出码 1），不降级成「没给表」：
      * 把一份错的表当成没有表，报告会安静地少一列估算，而读者会以为「渠道没报、也没法估」。
+     * 没传 `--pricing` 时认约定路径 `runs/pricing.json`（见 `readPricingTableOrDefault`），
+     * 约定文件同样读不懂就失败；只有约定位置也没有表时才整格不出估算。
      */
     let pricing: PricingTable | undefined;
-    if (values.pricing !== undefined) {
-      try {
-        pricing = readPricingTable(resolve(root, values.pricing));
-      } catch (cause) {
-        io.stderr(`modelwar report: ${cause instanceof Error ? cause.message : String(cause)}\n`);
-        return 1;
-      }
+    try {
+      pricing = readPricingTableOrDefault(root, values.pricing);
+    } catch (cause) {
+      io.stderr(`modelwar report: ${cause instanceof Error ? cause.message : String(cause)}\n`);
+      return 1;
     }
     const readIssues: ArchiveReportReadIssue[] = [];
     const reports = readArchiveReports(root, {

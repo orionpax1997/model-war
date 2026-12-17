@@ -15,6 +15,7 @@
 export type CommandName =
   | "gen"
   | "run"
+  | "backfill"
   | "report"
   | "match"
   | "replay"
@@ -67,6 +68,15 @@ export const COMMANDS: readonly CommandSpec[] = [
     summary: "整轮赛季 + 报告",
     provider: "@model-war/runner",
     handler: "runSeason",
+    load: () => import("@model-war/runner"),
+  },
+  {
+    name: "backfill",
+    usage:
+      "modelwar backfill --season-report <report.json 路径> [--root <仓库根>] [--pricing <单价表.json>]",
+    summary: "只补算赛季报告的估算成本并原地写回（不重跑对局）",
+    provider: "@model-war/runner",
+    handler: "backfillSeasonReport",
     load: () => import("@model-war/runner"),
   },
   {

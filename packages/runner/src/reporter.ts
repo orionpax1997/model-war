@@ -866,6 +866,66 @@ export const writeReportMarkdown = (filePath: string, input: ReportMarkdownInput
 };
 
 /**
+ * 只补算一份**已有**赛季报告的生成侧估算,就地写回 `report.json` 与同目录 `report.md`。
+ *
+ * 为什么有这条路:`run` 的报告组装埋在整季执行末尾——就算每一局都命中断点续跑、不真的重打,
+ * 它仍要逐局整读回放做续跑判据、整季重拟合两个强度口径(重抽样)、整季重读回放重写叙事,
+ * 慢的从来不是对局本身。补算估算只需要两样输入:旧报告里每档的归档引用,与归档 `generationLog`
+ * 的逐轮用量,所以这里只做这一件事:重读生成侧统计并把单价表取证写回,其余字段逐字保留。
+ *
+ * `report.md` 跟着重写(生成侧统计表在里面),但 `narrative/*.md` 不动:叙事与估算无关,
+ * 代表性对局的摘要直接读已落盘的叙事文件,不为此重读一遍回放。
+ * 没给表时与整季跑同一语义:整格缺席——旧报告若带着取证,这里一并摘掉。
+ */
+export const backfillSeasonReportEstimates = (
+  root: string,
+  reportPath: string,
+  pricing: PricingTable | undefined,
+): SeasonReport => {
+  const report: SeasonReport = JSON.parse(readFileSync(reportPath, "utf8"));
+  const updated: SeasonReport = {
+    runId: report.runId,
+    ruleset: report.ruleset,
+    masterSeed: report.masterSeed,
+    rankPoints: report.rankPoints,
+    matches: report.matches,
+    standings: report.standings,
+    strength: report.strength,
+    ...(report.anchoredStrength === undefined ? {} : { anchoredStrength: report.anchoredStrength }),
+    generationStats: readGenerationStats(
+      root,
+      report.generationStats.map((entry) => entry.archive),
+      pricing,
+    ),
+    ...(pricing === undefined
+      ? {}
+      : { pricing: { source: pricing.source, retrievedAt: pricing.retrievedAt } }),
+    validationFailures: report.validationFailures,
+    matchIssues: report.matchIssues,
+  };
+  writeReportJson(reportPath, updated);
+  const outputDir = dirname(reportPath);
+  const representatives = selectRepresentativeMatches(updated).map((matchId) => ({
+    matchId,
+    summary: summarizeNarrative(readTextFileOrEmpty(join(outputDir, "narrative", `${matchId}.md`))),
+  }));
+  writeTextFile(
+    join(outputDir, "report.md"),
+    renderReportMarkdown({ report: updated, representatives }),
+  );
+  return updated;
+};
+
+/** 读一份已落盘叙事的全文;读不到当空摘要(与整季路径的 `narratives.get(...) ?? ""` 同一降级)。 */
+const readTextFileOrEmpty = (filePath: string): string => {
+  try {
+    return readFileSync(filePath, "utf8");
+  } catch {
+    return "";
+  }
+};
+
+/**
  * 扫 `archive/<slug>/failed-*.json` 读出校验失败名单(本季没拿到参赛资格)。
  *
  * 只按文件名前缀 `failed-` 与目录结构找记录,**不猜 runId**:赛季的 runId 与 gen 的 runId

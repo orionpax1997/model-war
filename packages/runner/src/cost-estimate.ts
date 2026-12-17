@@ -21,7 +21,8 @@
  * `token 数 × 单价 = 微美元`（1 token × 1 美元/百万 token = 1e-6 美元 = 1 微美元），
  * 金额因此可以整数落账、可精确相加，与仓库的计数口径一致。四舍五入只发生一次（逐轮一次）。
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { total, type ReportTotal } from "./report-total.js";
 
 /** 一类 token 的单价（美元 / 百万 token）。 */
@@ -209,6 +210,30 @@ export const readPricingTable = (filePath: string): PricingTable => {
     );
   }
   return parsePricingTable(raw);
+};
+
+/** 约定单价表在仓库根下的相对位置：`<root>/runs/pricing.json`。 */
+export const DEFAULT_PRICING_RELATIVE_PATH = "runs/pricing.json";
+
+/**
+ * 给 CLI 薄壳定单价表：显式 `--pricing` 优先；没传时看约定路径 `<root>/runs/pricing.json`，
+ * 有就用它，没有才保持「整格缺席」的旧语义。
+ *
+ * 约定路径放在 `runs/` 下是故意的：`runs/**` 被 gitignore，表仍是外部输入、仍不入库、
+ * 仍由使用者按渠道目录自维护——只是把「每次手传路径」换成「在约定位置放一份、平时不用再传」。
+ * 约定文件存在但读不懂时与显式传参一样抛错，绝不降级成「没给表」：那会让报告安静地少一列，
+ * 读者会以为渠道没报、也没法估。库层（`estimateCostOf` 与各报告函数）不感知这个缺省，
+ * 「不给表」在库层依然是整格缺席。
+ */
+export const readPricingTableOrDefault = (
+  root: string,
+  explicitPath: string | undefined,
+): PricingTable | undefined => {
+  if (explicitPath !== undefined) {
+    return readPricingTable(resolve(root, explicitPath));
+  }
+  const defaultPath = join(root, ...DEFAULT_PRICING_RELATIVE_PATH.split("/"));
+  return existsSync(defaultPath) ? readPricingTable(defaultPath) : undefined;
 };
 
 /** 一轮的 token 读数（只搬数字，缺项是 `null`——这一层不补 0）。 */

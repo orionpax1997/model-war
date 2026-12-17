@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, expect, it } from "vitest";
 
 import { readArchiveReports, runArchiveReport } from "./archive-report.js";
+import { backfillSeasonReport } from "./scheduler.js";
 import { parsePricingTable, readPricingTable, type PricingTable } from "./cost-estimate.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "modelwar-cost-estimate-"));
@@ -424,6 +425,124 @@ it("不给 --pricing 时 Markdown 里没有任何估算字样（没有表就没�
   writeArchive(root, "glm-5.4", [openaiRound({ round: 1, prompt: 1000, cached: 400, output: 20 })]);
   const markdown = await markdownOf(root);
   expect(markdown).not.toContain("估算");
+});
+
+// ── 缺省约定路径：不传 --pricing 时认 <root>/runs/pricing.json ──────────────
+
+/** 把入库夹具原样放到临时根的约定位置，模拟使用者在 runs/ 下维护的那份表。 */
+const writeDefaultPricing = (root: string): void => {
+  mkdirSync(join(root, "runs"), { recursive: true });
+  writeFileSync(join(root, "runs", "pricing.json"), readFileSync(PRICING_PATH, "utf8"));
+};
+
+it("不传 --pricing 时默认加载约定路径的单价表并出估算", async () => {
+  const root = rootOf();
+  writeArchive(root, "glm-5.4", [openaiRound({ round: 1, prompt: 1000, cached: 400, output: 20 })]);
+  writeDefaultPricing(root);
+  const markdown = await markdownOf(root);
+  expect(markdown).toContain("估算成本（微美元）：448");
+  expect(markdown).toContain("来源：测试夹具");
+});
+
+it("显式 --pricing 优先于约定路径的单价表", async () => {
+  const root = rootOf();
+  writeArchive(root, "glm-5.4", [openaiRound({ round: 1, prompt: 1000, cached: 400, output: 20 })]);
+  writeDefaultPricing(root);
+  writeFileSync(
+    join(root, "explicit-pricing.json"),
+    JSON.stringify({
+      source: "显式表",
+      retrievedAt: "2026-12-07",
+      currency: "USD",
+      priceUnit: "usd_per_million_tokens",
+      models: { "glm-5.4": { input: 1, cacheRead: 0.1, output: 2 } },
+    }),
+  );
+  // 未缓存 600 × 1 + 缓存读 400 × 0.1 + 输出 20 × 2 = 680。
+  const markdown = await markdownOf(root, ["--pricing", "explicit-pricing.json"]);
+  expect(markdown).toContain("估算成本（微美元）：680");
+  expect(markdown).toContain("来源：显式表");
+  expect(markdown).not.toContain("来源：测试夹具");
+});
+
+it("约定路径的单价表读不懂就非零退出，不降级成没有表", async () => {
+  const root = rootOf();
+  writeArchive(root, "glm-5.4", [openaiRound({ round: 1, prompt: 1000, cached: 400, output: 20 })]);
+  mkdirSync(join(root, "runs"), { recursive: true });
+  writeFileSync(join(root, "runs", "pricing.json"), "不是 JSON");
+  let stderr = "";
+  const code = await runArchiveReport(["--root", root], {
+    stdout: () => {},
+    stderr: (text) => {
+      stderr += text;
+    },
+  });
+  expect(code).toBe(1);
+  expect(stderr).toContain("pricing.json");
+  expect(stderr).toContain("不是合法 JSON");
+});
+
+// ── 赛季报告离线补算：只写生成侧估算、对局与强度逐字不动 ─────────────────────
+
+/** 写一份最小赛季报告（补算只读 `generationStats[].archive`，其余字段原样保留）。 */
+const writeSeasonReport = (root: string): string => {
+  const dir = join(root, "runs", "2026-s1");
+  mkdirSync(dir, { recursive: true });
+  const reportPath = join(dir, "report.json");
+  writeFileSync(
+    reportPath,
+    JSON.stringify({
+      runId: "r1",
+      ruleset: "v2",
+      masterSeed: "m",
+      rankPoints: [3, 2, 1, 0],
+      matches: [],
+      standings: [],
+      strength: { method: "fixture", bootstrapSamples: 1, entries: [] },
+      generationStats: [{ archive: "archive/glm-5.4/r1" }],
+      validationFailures: [],
+      matchIssues: [],
+    }),
+  );
+  return reportPath;
+};
+
+it("backfill 只补算估算字段写回 report.json/report.md，其余字段不动", async () => {
+  const root = rootOf();
+  writeArchive(root, "glm-5.4", [openaiRound({ round: 1, prompt: 1000, cached: 400, output: 20 })]);
+  const reportPath = writeSeasonReport(root);
+  writeDefaultPricing(root);
+
+  const code = await backfillSeasonReport([
+    "--root",
+    root,
+    "--season-report",
+    "runs/2026-s1/report.json",
+  ]);
+  expect(code).toBe(0);
+
+  const written = JSON.parse(readFileSync(reportPath, "utf8")) as {
+    strength: unknown;
+    pricing?: { source: string };
+    generationStats: readonly { estimatedCostMicroUsd?: { value: number | null } }[];
+  };
+  expect(written.pricing?.source).toContain("测试夹具");
+  expect(written.generationStats[0]?.estimatedCostMicroUsd?.value).toBe(448);
+  expect(written.strength).toEqual({ method: "fixture", bootstrapSamples: 1, entries: [] });
+  expect(readFileSync(join(root, "runs", "2026-s1", "report.md"), "utf8")).toContain("估算");
+});
+
+it("backfill 没有任何单价表时非零退出，不空跑一趟还报成功", async () => {
+  const root = rootOf();
+  writeArchive(root, "glm-5.4", [openaiRound({ round: 1, prompt: 1000, cached: 400, output: 20 })]);
+  writeSeasonReport(root);
+  const code = await backfillSeasonReport([
+    "--root",
+    root,
+    "--season-report",
+    "runs/2026-s1/report.json",
+  ]);
+  expect(code).toBe(1);
 });
 
 // ── 单价表本身：读不懂就报错，不降级成「没给表」 ────────────────────────────

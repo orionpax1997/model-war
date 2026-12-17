@@ -77,13 +77,14 @@ import {
 } from "@model-war/schema";
 import { optimizationMetaOf } from "./archive-optimization.js";
 import type { PricingTable } from "./cost-estimate.js";
-import { readPricingTable } from "./cost-estimate.js";
+import { readPricingTableOrDefault } from "./cost-estimate.js";
 import { selectionSeedsOf } from "./selection.js";
 import { enumerateMatchUps, slugOf, type MatchUp } from "./enumerate.js";
 import { DEFAULT_RANK_POINTS, perMatchScores, rankSeason, type MatchStanding } from "./ranker.js";
 import { anchoredStrengthBoardOf, strengthBoardOf } from "./strength.js";
 import type { MatchIssue, MatchIssueReason, SeasonMatchReport, SeasonReport } from "./reporter.js";
 import {
+  backfillSeasonReportEstimates,
   readFailureRecords,
   readGenerationStats,
   writeReportArtifacts,
@@ -746,7 +747,7 @@ export const scheduleSeason = async (
 type RunArgs = {
   readonly root: string | undefined;
   readonly config: string | undefined;
-  /** 外部单价表路径(相对根);不给就不出估算列。 */
+  /** 外部单价表路径(相对根);不给就看约定路径 `runs/pricing.json`,仍没有才不出估算列。 */
   readonly pricing: string | undefined;
 };
 
@@ -840,13 +841,12 @@ export const runSeason = async (args: readonly string[]): Promise<number> => {
   }
 
   // 单价表在跑赛季**之前**读:表坏了就该当场拒跑,而不是跑完一整季才在出报告时失败。
+  // 没传 --pricing 时认约定路径 runs/pricing.json(见 readPricingTableOrDefault)。
   let pricing: PricingTable | undefined;
-  if (parsed.pricing !== undefined) {
-    try {
-      pricing = readPricingTable(resolve(root, parsed.pricing));
-    } catch (cause) {
-      return writeFailure(messageOf(cause));
-    }
+  try {
+    pricing = readPricingTableOrDefault(root, parsed.pricing);
+  } catch (cause) {
+    return writeFailure(messageOf(cause));
   }
 
   try {
@@ -854,6 +854,92 @@ export const runSeason = async (args: readonly string[]): Promise<number> => {
       { root, configPath: parsed.config, ...(pricing === undefined ? {} : { pricing }) },
       { spawnMatch: (inputPath) => spawnMatchProcess(binPath, root, inputPath) },
     );
+  } catch (cause) {
+    return writeFailure(messageOf(cause));
+  }
+};
+
+/** `backfill` 的选项;只认 `--root` / `--pricing` / `--season-report`。 */
+type BackfillArgs = {
+  readonly root: string | undefined;
+  /** 外部单价表路径(相对根);不给就看约定路径 `runs/pricing.json`。 */
+  readonly pricing: string | undefined;
+  /** 要补算的赛季 `report.json` 路径(相对根)。 */
+  readonly seasonReport: string | undefined;
+};
+
+const parseBackfillArgs = (args: readonly string[]): BackfillArgs => {
+  const parsed: {
+    root: string | undefined;
+    pricing: string | undefined;
+    seasonReport: string | undefined;
+  } = {
+    root: undefined,
+    pricing: undefined,
+    seasonReport: undefined,
+  };
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === undefined || !arg.startsWith("-")) {
+      throw new Error(`backfill 不接受位置参数:${String(arg)}`);
+    }
+    const value = args[index + 1];
+    if (value === undefined) {
+      throw new Error(`${arg} 缺值`);
+    }
+    index += 1;
+    if (arg === "--root") {
+      parsed.root = value;
+    } else if (arg === "--pricing") {
+      parsed.pricing = value;
+    } else if (arg === "--season-report") {
+      parsed.seasonReport = value;
+    } else {
+      throw new Error(`未知参数:${arg}`);
+    }
+  }
+  return parsed;
+};
+
+/**
+ * CLI 处理器:`modelwar backfill --season-report <report.json>`——只补算一份已有赛季报告的
+ * 估算成本并原地写回 `report.json` / `report.md`,不重跑对局、不重拟合强度(理由见
+ * `backfillSeasonReportEstimates`)。单价表与 `run` / `report` 同一缺省:显式 `--pricing` 优先,
+ * 没有就看约定路径 `runs/pricing.json`;两边都没有时报错退出——补算命令没有表就没有事可做,
+ * 不静默地把报告重写成一模一样还报成功。
+ */
+export const backfillSeasonReport = async (args: readonly string[]): Promise<number> => {
+  let parsed: BackfillArgs;
+  try {
+    parsed = parseBackfillArgs(args);
+  } catch (cause) {
+    return writeFailure(messageOf(cause));
+  }
+  if (parsed.seasonReport === undefined) {
+    return writeFailure(
+      "缺 --season-report <report.json 路径>(用法:modelwar backfill --season-report runs/2026-s1/report.json)",
+    );
+  }
+  const root = resolve(parsed.root ?? process.cwd());
+  let pricing: PricingTable | undefined;
+  try {
+    pricing = readPricingTableOrDefault(root, parsed.pricing);
+  } catch (cause) {
+    return writeFailure(messageOf(cause));
+  }
+  if (pricing === undefined) {
+    return writeFailure("没有单价表:传 --pricing,或在 runs/pricing.json 放一份(见 --help)");
+  }
+  try {
+    const report = backfillSeasonReportEstimates(root, resolve(root, parsed.seasonReport), pricing);
+    const complete = report.generationStats.filter((entry) => {
+      const estimated = entry.estimatedCostMicroUsd;
+      return estimated !== undefined && estimated !== null && estimated.value !== null;
+    }).length;
+    process.stdout.write(
+      `已补算 ${parsed.seasonReport}:${report.generationStats.length} 档中 ${complete} 档有完整估算(来源:${pricing.source})\n`,
+    );
+    return EXIT_OK;
   } catch (cause) {
     return writeFailure(messageOf(cause));
   }
