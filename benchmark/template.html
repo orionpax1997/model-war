@@ -60,7 +60,7 @@ const fmt = x => n.format(x);
 const pct = (x,total) => (100*x/total).toFixed(1)+'%';
 const dollar = x => x == null ? '—' : '$'+(x / 1e6).toFixed(3);
 const names = {gpt:'GPT',claude:'Claude',deepseek:'DeepSeek',gemini:'Gemini',glm:'GLM',hy4:'HY4',kimi:'Kimi',mimo:'MiMo',minimax:'MiniMax',muse:'Muse',qwen4:'Qwen4'};
-const pretty = m => ({'claude-fable-5-2':'Claude Fable 5.2','claude-opus-5-5':'Claude Opus 5.5','claude-haiku-5-5':'Claude Haiku 5.5','muse-ember-1.1-free':'Muse Ember 1.1'}[m.slug] || names[m.family]+m.slug.slice(m.family.length).split('-').filter(Boolean).map(s=>' '+s[0].toUpperCase()+s.slice(1)).join('')); 
+const pretty = m => ({'claude-fable-5-2':'Claude Fable 5.2','claude-opus-5-5':'Claude Opus 5.5','claude-opus-5-6':'Claude Opus 5.6','claude-haiku-5-5':'Claude Haiku 5.5','muse-ember-1.1-free':'Muse Ember 1.1'}[m.slug] || names[m.family]+m.slug.slice(m.family.length).split('-').filter(Boolean).map(s=>' '+s[0].toUpperCase()+s.slice(1)).join('')); 
 const portrait = m => `<img class="portrait" decoding="async" src="${d.avatars[m.family]}" alt="">`;
 const costDisplay = m => `<span class="num">${dollar(m.cost)}</span>`;
 const pad = x => String(x).padStart(2,'0');
