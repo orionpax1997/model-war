@@ -1,6 +1,6 @@
 # Agent Skills
 
-This repository uses Matt Pocock's engineering skills (installed under `.pi/skills/`).
+This repository uses Matt Pocock's engineering skills (installed under `.agents/skills/`).
 
 ## Git
 
@@ -31,7 +31,7 @@ This repository uses Matt Pocock's engineering skills (installed under `.pi/skil
 
 ### 工作分支
 
-`.pi/skills/implement-spec/SKILL.md` 保持原样；以下三节覆盖该技能中分支、提交、合并、清理四步。
+`.agents/skills/implement-spec/SKILL.md` 保持原样；以下三节覆盖该技能中分支、提交、合并、清理四步。
 
 | 分支             | 切自           | 生命期                                               |
 | ---------------- | -------------- | ---------------------------------------------------- |

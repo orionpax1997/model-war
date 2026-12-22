@@ -271,7 +271,12 @@ export const RADIUS: readonly Radius[] = [
   {
     area: ".pi",
     suites: [],
-    why: "agent 的技能与配置,按路径读、不参与运行时",
+    why: "agent 配置(.pi/agents 等;技能已迁至 .agents/skills),按路径读、不参与运行时",
+  },
+  {
+    area: ".agents",
+    suites: [],
+    why: "agent 的技能(skills 从 .pi/skills 迁来),按路径读、不参与运行时",
   },
   {
     area: "package.json",
