@@ -102,7 +102,7 @@ for i, score in enumerate(anchor['entries']):
     slug = short(ref)
     stat = generation[ref]
     models.append({
-        'id': i, 'slug': slug, 'family': slug.split('-')[0], 'rank': score['rank'],
+        'id': i, 'slug': slug, 'family': slug.split('-')[0].split('.')[0], 'rank': score['rank'],
         'index': round(score['strength'] * 1000), 'ci': [round(score['interval'][k] * 1000) for k in ('lower', 'upper')],
         'fitMatches': score['matchesPlayed'], 'anchor': ref in anchor['anchors'], 'seasonStrength': round(full_strength[ref]['strength'], 3),
         'games': standings[ref]['countedMatches'], 'points': standings[ref]['totalPoints'],
